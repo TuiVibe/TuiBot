@@ -52,6 +52,16 @@ export async function telegramApi(method, body, { token = required("TELEGRAM_BOT
   return payload.result;
 }
 
+export function isResourceIdentifier(name, value) {
+  if (name === 'D1_DATABASE_ID') return isUuid(value);
+  if (name === 'JOBS_QUEUE_ID' || name === 'DLQ_QUEUE_ID') {
+    // Cloudflare's Queue API returns a compact 32-hex identifier, without
+    // the hyphens found in D1's canonical UUID. Preserve that exact ID.
+    return typeof value === 'string' && (/^[a-f\d]{32}$/i.test(value) || isUuid(value));
+  }
+  return false;
+}
+
 export async function jsonResponse(request) {
   const response = await request;
   if (!response.ok) throw new Error(`HTTP request failed with status ${response.status}`);

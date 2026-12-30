@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const databaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const jobsId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-const dlqId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const jobsId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const dlqId = "cccccccccccccccccccccccccccccccc";
 const secretsForTest = {
   CLOUDFLARE_API_TOKEN: "dummy-cloudflare-token-not-real",
   CLOUDFLARE_ACCOUNT_ID: "test-account",
@@ -40,13 +40,22 @@ function validation(provision, missingIds = false) {
   return output;
 }
 
+test("Cloudflare compact Queue IDs are valid while D1 keeps canonical UUIDs", async () => {
+  const { isResourceIdentifier } = await import("../scripts/ci/lib.mjs");
+  assert.ok(isResourceIdentifier("D1_DATABASE_ID", databaseId));
+  assert.ok(isResourceIdentifier("JOBS_QUEUE_ID", jobsId));
+  assert.ok(isResourceIdentifier("DLQ_QUEUE_ID", dlqId));
+  assert.equal(isResourceIdentifier("D1_DATABASE_ID", jobsId), false);
+  assert.equal(isResourceIdentifier("JOBS_QUEUE_ID", "not-a-cloudflare-id"), false);
+});
+
 test("first bootstrap accepts missing resource UUIDs only during provisioning", () => {
   assert.doesNotThrow(() => validation(true));
   assert.doesNotThrow(() => validation(false));
 });
 
 test("ordinary deployment still rejects missing resource UUIDs", () => {
-  assert.throws(() => validation(false, true), /D1_DATABASE_ID is missing or not a resource UUID/);
+  assert.throws(() => validation(false, true), /D1_DATABASE_ID is missing or has an invalid Cloudflare resource identifier/);
 });
 
 function fakeEnvironment() {
