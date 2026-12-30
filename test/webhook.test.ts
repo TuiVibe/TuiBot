@@ -10,6 +10,7 @@ import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts"
 beforeEach(async () => {
   resetQueueMock();
   await testEnv.DB.batch([
+    testEnv.DB.prepare("DELETE FROM recent_links"),
     testEnv.DB.prepare("DELETE FROM outcomes"),
     testEnv.DB.prepare("DELETE FROM links"),
     testEnv.DB.prepare("DELETE FROM jobs"),

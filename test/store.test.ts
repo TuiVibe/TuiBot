@@ -13,6 +13,7 @@ const job: LinkJob = {
 beforeEach(async () => {
   resetQueueMock();
   await env.DB.batch([
+    env.DB.prepare("DELETE FROM recent_links"),
     env.DB.prepare("DELETE FROM outcomes"),
     env.DB.prepare("DELETE FROM links"),
     env.DB.prepare("DELETE FROM dead_letters"),

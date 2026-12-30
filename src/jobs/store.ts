@@ -16,39 +16,56 @@ export function parseJob(payload: string): LinkJob {
   return value;
 }
 
+async function releaseLinkClaims(env: Env, job: LinkJob, claimId: string): Promise<void> {
+  const statements = job.links.map((link) => env.DB.prepare(
+    "DELETE FROM recent_links WHERE chat_id = ? AND canonical_url = ? AND claim_id = ?",
+  ).bind(job.chatId, link.canonicalUrl, claimId));
+  if (statements.length) await env.DB.batch(statements);
+}
+
 export async function createJob(env: Env, job: LinkJob): Promise<boolean> {
   if (!job.links.length || job.links.length > 3 || !job.id || !Number.isSafeInteger(job.updateId)) return false;
+  const existing = await env.DB.prepare("SELECT 1 AS found FROM jobs WHERE id = ? OR update_id = ? LIMIT 1")
+    .bind(job.id, job.updateId).first<{ found: number }>();
+  if (existing) return false;
+
   const now = Math.floor(Date.now() / 1000);
-  // The recent-link predicate and parent/child writes share one atomic D1
-  // batch. A new comment after this window can publish again, whereas a
-  // retry of the same Telegram update is rejected by jobs.update_id.
+  const claimId = crypto.randomUUID();
+  try {
+    // Each canonical URL is won in one conditional upsert. A concurrent
+    // contender cannot overwrite it during the remaining 30-second window.
+    const claims = await env.DB.batch(job.links.map((link) => env.DB.prepare(
+      `INSERT INTO recent_links (chat_id, canonical_url, claim_id, observed_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(chat_id, canonical_url) DO UPDATE SET
+         claim_id = excluded.claim_id,
+         observed_at = excluded.observed_at
+       WHERE recent_links.observed_at <= excluded.observed_at - ${LINK_DEDUPE_WINDOW_SECONDS}`,
+    ).bind(job.chatId, link.canonicalUrl, claimId, now)));
+    if (!claims.every((claim) => claim?.meta.changes === 1)) {
+      await releaseLinkClaims(env, job, claimId);
+      return false;
+    }
+  } catch (error) {
+    await releaseLinkClaims(env, job, claimId);
+    throw error;
+  }
+
+  // Preserve the previously validated parent/child D1 transaction and all FKs.
   const insert = env.DB.prepare(
     `INSERT INTO jobs (id, update_id, chat_id, message_id, thread_id, payload, status, attempt, created_at, updated_at)
-     SELECT ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?
-     WHERE NOT EXISTS (
-       SELECT 1 FROM links
-       JOIN jobs AS previous_job
-         ON previous_job.id = links.job_id AND previous_job.chat_id = links.chat_id
-       WHERE links.chat_id = ?
-         AND previous_job.created_at > ?
-         AND links.canonical_url IN (SELECT value FROM json_each(?))
-     )
-     ON CONFLICT DO NOTHING RETURNING id`,
-  ).bind(
-    job.id, job.updateId, job.chatId, job.messageId, job.threadId,
-    JSON.stringify(job), job.attempt, now, now,
-    job.chatId, now - LINK_DEDUPE_WINDOW_SECONDS,
-    JSON.stringify(job.links.map((link) => link.canonicalUrl)),
-  );
+     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?) ON CONFLICT(update_id) DO NOTHING RETURNING id`,
+  ).bind(job.id, job.updateId, job.chatId, job.messageId, job.threadId, JSON.stringify(job), job.attempt, now, now);
   const links = job.links.map((link) => env.DB.prepare(
     "INSERT INTO links (job_id, chat_id, position, canonical_url, source_kind) VALUES (?, ?, ?, ?, ?)",
   ).bind(job.id, job.chatId, link.position, link.canonicalUrl, link.kind));
   try {
     const [result] = await env.DB.batch([insert, ...links]);
-    return result?.results.length === 1;
+    const accepted = result?.results.length === 1;
+    if (!accepted) await releaseLinkClaims(env, job, claimId);
+    return accepted;
   } catch (error) {
-    // Duplicate Telegram updates and per-job link conflicts are expected
-    // idempotency conflicts. Other D1 failures are never hidden as duplicates.
+    await releaseLinkClaims(env, job, claimId);
     const message = error instanceof Error ? error.message : String(error);
     if (!message.toLowerCase().includes("unique constraint failed")) throw error;
     return false;
@@ -128,6 +145,7 @@ export async function recordOutcome(
 
 export async function cleanupJobs(env: Env, now = Math.floor(Date.now() / 1000)): Promise<number> {
   const cutoff = now - 7 * 86_400;
+  await env.DB.prepare("DELETE FROM recent_links WHERE observed_at < ?").bind(cutoff).run();
   const rows = await env.DB.prepare("SELECT id FROM jobs WHERE updated_at < ? AND status IN ('done', 'failed', 'cancelled') LIMIT 100").bind(cutoff).all<{ id: string }>();
   for (const { id } of rows.results) {
     await env.DB.batch([
