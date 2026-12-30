@@ -40,4 +40,5 @@ jobs:
       - name: Report deployment rehearsal failures
         if: failure()
         run: node scripts/ci/report-test-failure.mjs "${RUNNER_TEMP}/deployment-rehearsal.log"
+      - run: bash -n scripts/ci/verify-health.sh
       - run: ./node_modules/.bin/wrangler deploy --dry-run --config wrangler.generated.json
