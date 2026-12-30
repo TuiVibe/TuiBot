@@ -6,7 +6,8 @@ import { DOWNLOAD_FAILED_TEXT } from "./telegram/client.ts";
 import type { Env, LinkJob, SourceLink } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
 import { deleteTopicMessage, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
-import { inspectFacebookDirect, resolveFacebookDirect } from "./resolver/facebook-direct.ts";
+import { inspectFacebookDirect } from "./resolver/facebook-direct.ts";
+import { resolvePost } from "./resolver/index.ts";
 
 const MAX_QUEUE_ATTEMPTS = 4; // initial delivery + max_retries (3) from wrangler.template.jsonc
 
@@ -80,12 +81,13 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
   }
   let resolved: Record<string, unknown>;
   try {
-    const post = await resolveFacebookDirect(link);
+    const post = await resolvePost(link, runtimeConfig(env).facebedOrigin);
     resolved = {
       ok: true,
       completeness: post.completeness,
       mediaCount: post.media.length,
       author: post.author ?? null,
+      description: post.description ? post.description.slice(0, 120) : null,
       media: post.media.slice(0, 10).map((item) => ({ kind: item.kind, url: item.url, host: new URL(item.url).hostname })),
     };
   } catch (error) {
