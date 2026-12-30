@@ -1,0 +1,141 @@
+import { parseAllowedChats, required } from "./lib.mjs";
+
+const rawLink = (process.env.DIAGNOSE_LINK || "").trim();
+if (!rawLink) {
+  console.log("No DIAGNOSE_LINK provided; nothing to do.");
+  process.exit(0);
+}
+const origin = (process.env.DIAGNOSE_WORKER_ORIGIN || "https://tui-bot.example.workers.dev").replace(/\/+$/, "");
+const secret = required("TELEGRAM_WEBHOOK_SECRET");
+
+// 1. Ask the deployed Worker what it actually gets from Facebook.
+const response = await fetch(`${origin}/diag/facebook`, {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
+  body: JSON.stringify({ link: rawLink }),
+  signal: AbortSignal.timeout(90_000),
+});
+const payload = await response.json().catch(() => null);
+if (!payload) {
+  console.log(JSON.stringify({ stage: "worker_diag", httpStatus: response.status, error: "non_json_response" }));
+  process.exit(1);
+}
+const media = Array.isArray(payload?.resolved?.media)
+  ? payload.resolved.media.filter((item) => item && typeof item.url === "string")
+  : [];
+console.log(JSON.stringify({
+  stage: "worker_diag",
+  httpStatus: response.status,
+  canonical: payload.canonical ?? null,
+  kind: payload.kind ?? null,
+  inspect: payload.inspect ?? null,
+  resolved: payload.resolved
+    ? {
+      ...payload.resolved,
+      media: Array.isArray(payload.resolved.media)
+        ? payload.resolved.media.map((item) => ({ kind: item.kind, host: item.host, urlLength: typeof item.url === "string" ? item.url.length : null }))
+        : undefined,
+    }
+    : null,
+  probe: payload.probe ?? null,
+}, null, 2));
+
+if (!media.length) {
+  console.log(JSON.stringify({ stage: "telegram_skip", reason: "worker_resolved_no_media" }));
+  process.exit(1);
+}
+
+// 2. Send the exact URLs returned by the Worker through Telegram (silent,
+// immediately deleted) to confirm Telegram can download what the Worker sends.
+const token = required("TELEGRAM_BOT_TOKEN");
+const allowedChats = parseAllowedChats(process.env.ALLOWED_CHAT_IDS || "");
+
+async function telegram(method, body) {
+  let lastError;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    let res;
+    try {
+      res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(45_000),
+      });
+    } catch (error) {
+      lastError = error;
+      if (attempt < 4) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+        continue;
+      }
+      break;
+    }
+    if (res.status === 429 || res.status >= 500) {
+      lastError = new Error(`HTTP ${res.status}`);
+      await res.body?.cancel().catch(() => {});
+      if (attempt < 4) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+        continue;
+      }
+      break;
+    }
+    const data = await res.json().catch(() => null);
+    return {
+      httpStatus: res.status,
+      ok: data?.ok === true,
+      error_code: data?.error_code ?? null,
+      description: typeof data?.description === "string" ? data.description : null,
+      messages: Array.isArray(data?.result)
+        ? data.result.map((entry) => entry?.message_id).filter(Number.isInteger)
+        : Number.isInteger(data?.result?.message_id) ? [data.result.message_id] : [],
+    };
+  }
+  return { httpStatus: 0, ok: false, description: `network_error: ${lastError instanceof Error ? lastError.name : "unknown"}`, messages: [] };
+}
+
+async function cleanup(chatId, ids) {
+  for (const id of ids) await telegram("deleteMessage", { chat_id: chatId, message_id: id });
+}
+
+const chatId = allowedChats[0];
+const anchor = await telegram("sendMessage", {
+  chat_id: chatId,
+  text: "TuiBot diagnostic (auto-delete)",
+  disable_notification: true,
+  disable_web_page_preview: true,
+});
+if (!anchor.ok) {
+  console.log(JSON.stringify({ stage: "telegram_anchor", ok: false, error_code: anchor.error_code, description: anchor.description }));
+  process.exit(1);
+}
+const anchorId = anchor.messages[0];
+
+let allOk = true;
+for (const [index, item] of media.slice(0, 3).entries()) {
+  const result = await telegram(item.kind === "video" ? "sendVideo" : "sendPhoto", {
+    chat_id: chatId,
+    ...(item.kind === "video" ? { video: item.url, supports_streaming: true } : { photo: item.url }),
+    disable_notification: true,
+    reply_parameters: { message_id: anchorId, allow_sending_without_reply: true },
+  });
+  console.log(JSON.stringify({ stage: "telegram_worker_media", index, kind: item.kind, host: item.host, ...result }));
+  if (!result.ok) allOk = false;
+  await cleanup(chatId, result.messages);
+}
+if (media.length > 1) {
+  const group = await telegram("sendMediaGroup", {
+    chat_id: chatId,
+    media: media.slice(0, Math.min(media.length, 3)).map((item, index) => ({
+      type: item.kind === "video" ? "video" : "photo",
+      media: item.url,
+      ...(item.kind === "video" ? { supports_streaming: true } : {}),
+      ...(index === 0 ? { caption: "TuiBot diagnostic (auto-delete)" } : {}),
+    })),
+    disable_notification: true,
+    reply_parameters: { message_id: anchorId, allow_sending_without_reply: true },
+  });
+  console.log(JSON.stringify({ stage: "telegram_worker_group", count: Math.min(media.length, 3), ...group }));
+  if (!group.ok) allOk = false;
+  await cleanup(chatId, group.messages);
+}
+await cleanup(chatId, [anchorId]);
+process.exit(allOk ? 0 : 1);

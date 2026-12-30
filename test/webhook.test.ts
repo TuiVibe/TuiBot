@@ -194,4 +194,61 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     expect(await response.text()).toBe('{"status":"ok"}');
     await waitOnExecutionContext(ctx);
   });
+
+  it("does not expose the Facebook diagnostic route without the webhook secret", async () => {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/facebook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ link: "https://www.facebook.com/share/p/1DemoGrpDd/" }),
+    }), testEnv, ctx);
+    expect(response.status).toBe(404);
+    await waitOnExecutionContext(ctx);
+  });
+
+  it("diagnoses a Facebook link from the Worker and returns only its media summary", async () => {
+    network.use(
+      http.get("https://www.facebook.com/share/p/1DemoGrpDd/", () => HttpResponse.html(
+        '<meta property="og:title" content="Diagnostic Author | Facebook"><meta property="og:image" content="https://scontent.xx.fbcdn.net/diag.jpg?sig=1">',
+      )),
+      http.all("https://scontent.xx.fbcdn.net/diag.jpg?sig=1", () => new HttpResponse(null, {
+        status: 200,
+        headers: { "content-type": "image/jpeg", "content-length": "1234" },
+      })),
+    );
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/facebook", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+      body: JSON.stringify({ link: "https://www.facebook.com/share/p/1DemoGrpDd/" }),
+    }), testEnv, ctx);
+    expect(response.status).toBe(200);
+    const payload = await response.json() as {
+      canonical: string; kind: string;
+      inspect: { stage: string; previewCount: number; author: string | null };
+      resolved: { ok: boolean; mediaCount: number; media: { host: string }[] };
+      probe: { status: number; contentType: string } | null;
+    };
+    await waitOnExecutionContext(ctx);
+    expect(payload.canonical).toBe("https://www.facebook.com/share/p/1DemoGrpDd/");
+    expect(payload.kind).toBe("photo_post");
+    expect(payload.inspect.stage).toBe("parsed");
+    expect(payload.inspect.previewCount).toBe(1);
+    expect(payload.inspect.author).toBe("Diagnostic Author");
+    expect(payload.resolved.ok).toBe(true);
+    expect(payload.resolved.mediaCount).toBe(1);
+    expect(payload.resolved.media[0]!.host).toBe("scontent.xx.fbcdn.net");
+    expect(payload.probe).toMatchObject({ status: 200, contentType: "image/jpeg" });
+  });
+
+  it("rejects non-Facebook links on the diagnostic route", async () => {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/facebook", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+      body: JSON.stringify({ link: "https://example.com/not-facebook" }),
+    }), testEnv, ctx);
+    expect(response.status).toBe(400);
+    await waitOnExecutionContext(ctx);
+  });
 });

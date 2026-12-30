@@ -1,11 +1,12 @@
 import { isAdmin, runtimeConfig } from "./config.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
-import { extractSocialLinks, hasSocialUrl } from "./links.ts";
+import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure } from "./jobs/process.ts";
 import { DOWNLOAD_FAILED_TEXT } from "./telegram/client.ts";
-import type { Env, LinkJob } from "./types.ts";
+import type { Env, LinkJob, SourceLink } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
 import { deleteTopicMessage, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
+import { inspectFacebookDirect, resolveFacebookDirect } from "./resolver/facebook-direct.ts";
 
 const MAX_QUEUE_ATTEMPTS = 4; // initial delivery + max_retries (3) from wrangler.template.jsonc
 
@@ -15,6 +16,9 @@ const worker: ExportedHandler<Env, LinkJob> = {
       const url = new URL(request.url);
       if (url.pathname === "/healthz") {
         return request.method === "GET" ? Response.json({ status: "ok" }) : new Response("Method not allowed", { status: 405 });
+      }
+      if (url.pathname === "/diag/facebook") {
+        return request.method === "POST" ? await handleDiagFacebook(request, env) : new Response("Method not allowed", { status: 405 });
       }
       if (url.pathname !== "/telegram/webhook") return new Response("Not found", { status: 404 });
       return await handleTelegram(request, env);
@@ -52,6 +56,63 @@ const worker: ExportedHandler<Env, LinkJob> = {
     }
   },
 };
+
+async function handleDiagFacebook(request: Request, env: Env): Promise<Response> {
+  if (!(await verifySecret(request.headers.get("x-telegram-bot-api-secret-token"), env.TELEGRAM_WEBHOOK_SECRET))) {
+    return new Response("Not found", { status: 404 });
+  }
+  const raw = await readTextBounded(request, 8_000);
+  let body: { link?: unknown };
+  try {
+    body = JSON.parse(raw) as { link?: unknown };
+  } catch {
+    return new Response("Bad request", { status: 400 });
+  }
+  if (typeof body.link !== "string" || body.link.length > 2_000) return new Response("Bad request", { status: 400 });
+  const parsed = canonicalSocialUrl(body.link);
+  if (!parsed || parsed.provider !== "facebook") return new Response("Bad request", { status: 400 });
+  const link: SourceLink = { originalUrl: parsed.url, canonicalUrl: parsed.url, kind: parsed.kind, provider: parsed.provider, position: 0 };
+  let inspect: Record<string, unknown>;
+  try {
+    inspect = await inspectFacebookDirect(link);
+  } catch (error) {
+    inspect = { stage: "inspect", ok: false, code: safePublicError(error) };
+  }
+  let resolved: Record<string, unknown>;
+  try {
+    const post = await resolveFacebookDirect(link);
+    resolved = {
+      ok: true,
+      completeness: post.completeness,
+      mediaCount: post.media.length,
+      author: post.author ?? null,
+      media: post.media.slice(0, 10).map((item) => ({ kind: item.kind, url: item.url, host: new URL(item.url).hostname })),
+    };
+  } catch (error) {
+    resolved = {
+      ok: false,
+      code: error instanceof OperationError ? error.code : safePublicError(error),
+      message: error instanceof OperationError ? error.message : "resolution failed",
+    };
+  }
+  let probe: Record<string, unknown> | null = null;
+  const first = Array.isArray(resolved.media) ? resolved.media[0] as { url?: string } | undefined : undefined;
+  if (first?.url) {
+    try {
+      const response = await fetch(first.url, { method: "HEAD", headers: { "user-agent": "TelegramBot (like TwitterBot)" }, redirect: "follow", signal: AbortSignal.timeout(15_000) });
+      probe = {
+        status: response.status,
+        contentType: response.headers.get("content-type"),
+        length: response.headers.get("content-length"),
+        finalHost: new URL(response.url).hostname,
+      };
+      await response.body?.cancel().catch(() => {});
+    } catch (error) {
+      probe = { error: error instanceof Error ? error.name : "fetch_error" };
+    }
+  }
+  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe });
+}
 
 async function handleTelegram(request: Request, env: Env): Promise<Response> {
   const config = runtimeConfig(env);

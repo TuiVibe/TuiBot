@@ -101,6 +101,7 @@ Unit tests on a GitHub runner simulate Queue and external HTTP. They are **not**
 ## Operations
 
 - **Rotate a token/secret/admin ID:** replace its value in GitHub secrets and approve a production deployment. Do not insert secrets in workflow YAML. Revoke the old bot token in BotFather if compromised.
+- **Diagnose one Facebook link:** run the `Read-only production diagnostics` workflow with `facebook_link`; it reports Telegram status, direct HTML/Facebed/Telegram checks and calls the secret-protected `/diag/facebook` Worker route which shows exactly what the deployed Worker resolves (test media is sent silently to the allowlisted group and deleted immediately).
 - **No job operations:** there is no stored job ID, `/status`, `/retry` or `/cancel`. Re-post a link to process it again (duplicates possible). Queue retries are controlled by Cloudflare Queue consumer configuration in `wrangler.template.jsonc` and the Worker only retries a job when processing has not sent any media yet.
 - **Rollback:** use Cloudflare Dashboard's deployment/version rollback for `tui-bot`, then validate origin and `getWebhookInfo`. There are no D1 migrations in this build.
 - **Change an allowlist:** modify `ALLOWED_CHAT_IDS` and redeploy. A removed group's queued job is ignored instead of posting to an unallowed destination.

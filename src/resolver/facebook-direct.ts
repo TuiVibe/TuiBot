@@ -101,6 +101,48 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
   throw new OperationError("Facebook public HTML did not expose a photo album", "no_media", false);
 }
 
+/** Diagnostic summary for the secret-protected /diag/facebook Worker route. */
+export async function inspectFacebookDirect(link: SourceLink, timeoutMs = 20_000): Promise<Record<string, unknown>> {
+  const source = new URL(link.canonicalUrl);
+  if (source.hostname !== "www.facebook.com") {
+    source.protocol = "https:";
+    source.hostname = "www.facebook.com";
+    source.port = "";
+  }
+  source.hash = "";
+  let page: PublicPage;
+  try {
+    page = await fetchPublicHtml(source, timeoutMs);
+  } catch (error) {
+    return {
+      stage: "fetch",
+      ok: false,
+      code: error instanceof OperationError ? error.code : "fetch_error",
+      message: error instanceof OperationError ? error.message : "fetch failed",
+    };
+  }
+  const metadata = parseOpenGraph(page.html);
+  const album = extractMainAlbum(page.html);
+  const videos = extractNativeVideos(page.html, mainVideoIds(link, metadata, page.finalUrl));
+  const preview = previewMediaFromMetadata(metadata);
+  const media = album && album !== "unsupported"
+    ? album.nodes.map((node) => ({ kind: "image" as const, url: node.url }))
+    : videos.length ? videos : preview;
+  return {
+    stage: "parsed",
+    ok: true,
+    finalHost: page.finalUrl.hostname,
+    finalPath: page.finalUrl.pathname,
+    length: page.html.length,
+    album: album === "unsupported" ? "unsupported" : album ? { count: album.count, nodes: album.nodes.length, hasToken: Boolean(album.token) } : null,
+    videoCount: videos.length,
+    previewCount: preview.length,
+    mediaHosts: [...new Set(media.map((item) => new URL(item.url).hostname))],
+    media: media.slice(0, 10).map((item) => ({ kind: item.kind, url: item.url, host: new URL(item.url).hostname })),
+    author: parseFacebookAuthor(metadata.get("og:title")?.[0]) ?? null,
+  };
+}
+
 async function fetchPublicHtml(url: URL, timeoutMs: number): Promise<PublicPage> {
   const response = await fetchWithBudget(url, {
     headers: { "user-agent": FACEBOOK_PUBLIC_UA, accept: "text/html" },
