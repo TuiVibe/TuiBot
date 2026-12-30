@@ -76,6 +76,15 @@ export function setOutput(name, value) {
   }
 }
 
+export function setEnvironment(name, value) {
+  if (!RESOURCE_VARIABLES.includes(name)) throw new Error(`Refusing to write unapproved environment variable ${name}`);
+  const output = process.env.GITHUB_ENV;
+  if (output) {
+    const { appendFileSync } = requireFs();
+    appendFileSync(output, `${name}=${value}\n`, { mode: 0o600 });
+  }
+}
+
 function requireFs() {
   // The runner is Node, not a Worker. Static imports are unnecessary here.
   return globalThis.process.getBuiltinModule("node:fs");

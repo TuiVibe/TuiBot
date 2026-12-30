@@ -1,4 +1,4 @@
-import { cloudflareApi, isUuid, setOutput } from './lib.mjs';
+import { cloudflareApi, isUuid, setOutput, setEnvironment } from './lib.mjs';
 
 const setup = process.argv.includes('--setup');
 const found = await Promise.all([
@@ -8,6 +8,7 @@ const found = await Promise.all([
 ]);
 for (const item of found) {
   setOutput(item.name, item.id);
+  setEnvironment(item.name, item.id);
   console.log(`${item.name}: ${item.id}`);
 }
 // The declarations are intentionally local to this script; no account contacts,
