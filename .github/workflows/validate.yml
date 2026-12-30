@@ -24,5 +24,12 @@ jobs:
       - run: node scripts/ci/validate-setup.mjs --dry-run
       - run: node scripts/ci/wrangler-config.mjs --test
       - run: npm run check
-      - run: npm test -- --reporter=github-actions
+      - name: Run Workers Vitest
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test -- --reporter=github-actions 2>&1 | tee "${RUNNER_TEMP}/vitest.log"
+      - name: Report runtime test errors as annotations
+        if: failure()
+        run: node scripts/ci/report-test-failure.mjs "${RUNNER_TEMP}/vitest.log"
       - run: ./node_modules/.bin/wrangler deploy --dry-run --config wrangler.generated.json
