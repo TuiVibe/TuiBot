@@ -80,6 +80,23 @@ describe("Facebook URL extraction", () => {
     expect(canonicalSocialUrl("https://x.com/DemoAccount")).toBeNull();
   });
 
+  it("recognizes Facebook story.php post links and strips post_id tracking", () => {
+    const pfbid = "pfbid0DemoStoryFbid0001";
+    const share = "https://www.facebook.com/story.php?story_fbid=" + pfbid + "&id=1000000000000004&post_id=1000000000000004_" + pfbid;
+    expect(canonicalSocialUrl(share)).toEqual({
+      url: `https://www.facebook.com/story.php?story_fbid=${pfbid}&id=1000000000000004`,
+      kind: "photo_post",
+      provider: "facebook",
+    });
+    expect(extractSocialLinks({ text: share })[0]?.canonicalUrl).toBe(`https://www.facebook.com/story.php?story_fbid=${pfbid}&id=1000000000000004`);
+    expect(canonicalSocialUrl("https://www.facebook.com/story.php?story_fbid=123456789&id=1000000000000004&ref=share")?.url)
+      .toBe("https://www.facebook.com/story.php?story_fbid=123456789&id=1000000000000004");
+    expect(canonicalSocialUrl(`https://m.facebook.com/story.php?story_fbid=${pfbid}&id=1000000000000004`)?.url)
+      .toBe(`https://www.facebook.com/story.php?story_fbid=${pfbid}&id=1000000000000004`);
+    expect(canonicalSocialUrl("https://www.facebook.com/story.php?id=1000000000000004")).toBeNull();
+    expect(canonicalSocialUrl("https://www.facebook.com/story.php?story_fbid=123456789")).toBeNull();
+  });
+
   it("recognizes group permalink and group post links and canonicalizes them", () => {
     expect(canonicalSocialUrl("https://www.facebook.com/groups/1000000000000001/permalink/2000000000000001/")).toEqual({
       url: "https://www.facebook.com/groups/1000000000000001/posts/2000000000000001/",

@@ -69,6 +69,17 @@ function parseFacebookUrl(value: string): ParsedLink | null {
   if (/^\/share\/(?:r|v)\/[^/]+$/i.test(path) || /^\/reel\/\d+$/i.test(path) || /^\/[^/]+\/(?:videos|reel)\/\d+$/i.test(path)) kind = "reel";
   if (/^\/watch$/i.test(path) && /^\d+$/.test(url.searchParams.get("v") || "")) kind = "reel";
   if (/^\/(?:posts\/pfbid[^/]+|[^/]+\/posts\/[^/]+|permalink\.php)$/i.test(path)) kind = "photo_post";
+  // Legacy/permalink story.php links: /story.php?story_fbid=<pfbid...|numeric>&id=<owner>.
+  // Facebed and the direct public fallback resolve this route without requiring login.
+  if (/^\/story\.php$/i.test(path)) {
+    const storyFbid = url.searchParams.get("story_fbid") || "";
+    const ownerId = url.searchParams.get("id") || "";
+    const validFbid = /^(?:pfbid[0-9A-Za-z]+|\d+)$/.test(storyFbid);
+    const validOwner = ownerId !== "" && /^\d+$/.test(ownerId);
+    if (!validFbid || ownerId !== "" && !validOwner || ownerId === "" && !storyFbid.startsWith("pfbid")) return null;
+    kind = "photo_post";
+    canonicalPath = "/story.php";
+  }
   // Public group post links: /groups/<group>/permalink/<post>/ or /groups/<group>/posts/<post>/.
   // Facebed and the direct fallback both resolve the canonical /posts/ form.
   const groupPost = path.match(/^\/groups\/([^/]+)\/(?:permalink|posts)\/([^/]+)$/i);
@@ -82,7 +93,7 @@ function parseFacebookUrl(value: string): ParsedLink | null {
     const preserved = ["v", "story_fbid", "id"];
     for (const key of [...url.searchParams.keys()]) if (!preserved.includes(key)) url.searchParams.delete(key);
   }
-  url.pathname = canonicalPath.endsWith("/") ? canonicalPath : `${canonicalPath}/`;
+  url.pathname = canonicalPath.endsWith("/") || canonicalPath.endsWith(".php") ? canonicalPath : `${canonicalPath}/`;
   return { url: url.toString(), kind, provider: "facebook" };
 }
 

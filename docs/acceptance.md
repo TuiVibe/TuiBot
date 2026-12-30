@@ -21,6 +21,7 @@ Post `https://www.facebook.com/share/p/1DemoFbPost/` in topic A.
 - [ ] Facebed accessibility from the deployed Cloudflare network is confirmed.
 - [ ] Group permalink `https://www.facebook.com/groups/1000000000000001/permalink/2000000000000001/` is recognized and its complete 9-photo album is sent (Facebed returns 4 + `contains 4+ images`; the direct public HTML fallback recovers the remaining full-resolution images via `media/set`).
 - [ ] Profile post `https://www.facebook.com/1000000000000006/posts/pfbid0DemoStoryFbid0003/` resolves its 3 JPEGs and sends them into the original thread.
+- [ ] `https://www.facebook.com/story.php?story_fbid=pfbid0DemoStoryFbid0001&id=1000000000000004&post_id=1000000000000004_pfbid0DemoStoryFbid0001` is recognized and publishes the same post as `https://www.facebook.com/share/1DemoOrigEe/`.
 - [ ] Telegram receives the album in topic A, not topic B or the other group.
 - [ ] Inspect the Facebook source: the three images are genuinely the entire original post, not just a preview/truncated subset.
 - [ ] Where the resolver exposes them, the concise caption shows `👤 <author>`, `📝 <post text>` truncated to 50 characters plus `...` when longer, and ends with `🔗 <original source link>`; empty metadata does not create placeholder caption text.
