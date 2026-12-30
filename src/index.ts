@@ -8,6 +8,7 @@ import type { TelegramMessage, TelegramUpdate } from "./links.ts";
 import { deleteTopicMessage, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
 import { inspectFacebookDirect } from "./resolver/facebook-direct.ts";
 import { resolvePost } from "./resolver/index.ts";
+import { resolveMedia } from "./media/probe.ts";
 
 const MAX_QUEUE_ATTEMPTS = 4; // initial delivery + max_retries (3) from wrangler.template.jsonc
 
@@ -98,6 +99,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
     };
   }
   let probe: Record<string, unknown> | null = null;
+  let probed: Record<string, unknown> | null = null;
   const first = Array.isArray(resolved.media) ? resolved.media[0] as { url?: string } | undefined : undefined;
   if (first?.url) {
     try {
@@ -113,7 +115,29 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
       probe = { error: error instanceof Error ? error.name : "fetch_error" };
     }
   }
-  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe });
+  if (resolved.ok === true) {
+    try {
+      const post = await resolvePost(link, runtimeConfig(env).facebedOrigin);
+      const media = await resolveMedia(post);
+      probed = {
+        ok: true,
+        count: media.length,
+        media: media.map((item) => ({
+          kind: item.kind,
+          size: item.size,
+          contentType: item.contentType,
+          host: new URL(item.sourceUrl).hostname,
+        })),
+      };
+    } catch (error) {
+      probed = {
+        ok: false,
+        code: error instanceof OperationError ? error.code : safePublicError(error),
+        message: error instanceof OperationError ? error.message : "media probe failed",
+      };
+    }
+  }
+  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe, probed });
 }
 
 async function handleTelegram(request: Request, env: Env): Promise<Response> {

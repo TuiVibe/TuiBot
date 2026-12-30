@@ -38,6 +38,7 @@ console.log(JSON.stringify({
     }
     : null,
   probe: payload.probe ?? null,
+  probed: payload.probed ?? null,
 }, null, 2));
 
 if (!media.length) {
@@ -121,19 +122,34 @@ for (const [index, item] of media.slice(0, 3).entries()) {
   if (!result.ok) allOk = false;
   await cleanup(chatId, result.messages);
 }
-if (media.length > 1) {
+for (const [chunkIndex, offset] of [0, 10].entries()) {
+  const chunk = media.slice(offset, offset + 10);
+  if (!chunk.length) continue;
+  if (chunk.length === 1) {
+    const item = chunk[0];
+    const result = await telegram(item.kind === "video" ? "sendVideo" : "sendPhoto", {
+      chat_id: chatId,
+      ...(item.kind === "video" ? { video: item.url, supports_streaming: true } : { photo: item.url }),
+      disable_notification: true,
+      reply_parameters: { message_id: anchorId, allow_sending_without_reply: true },
+    });
+    console.log(JSON.stringify({ stage: "telegram_worker_single_chunk", chunkIndex, kind: item.kind, host: item.host, ...result }));
+    if (!result.ok) allOk = false;
+    await cleanup(chatId, result.messages);
+    continue;
+  }
   const group = await telegram("sendMediaGroup", {
     chat_id: chatId,
-    media: media.slice(0, Math.min(media.length, 3)).map((item, index) => ({
+    media: chunk.map((item, index) => ({
       type: item.kind === "video" ? "video" : "photo",
       media: item.url,
       ...(item.kind === "video" ? { supports_streaming: true } : {}),
-      ...(index === 0 ? { caption: "TuiBot diagnostic (auto-delete)" } : {}),
+      ...(offset === 0 && index === 0 ? { caption: "TuiBot diagnostic (auto-delete)" } : {}),
     })),
     disable_notification: true,
     reply_parameters: { message_id: anchorId, allow_sending_without_reply: true },
   });
-  console.log(JSON.stringify({ stage: "telegram_worker_group", count: Math.min(media.length, 3), ...group }));
+  console.log(JSON.stringify({ stage: "telegram_worker_group", chunkIndex, count: chunk.length, ...group }));
   if (!group.ok) allOk = false;
   await cleanup(chatId, group.messages);
 }
