@@ -13,7 +13,7 @@ on:
     inputs:
       provision:
         type: boolean
-        description: Create missing reserved D1/Queue resources after approval
+        description: Create missing reserved Queue resources after approval
         required: true
         default: true
 
@@ -43,7 +43,6 @@ jobs:
       ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
       ALLOW_PARTIAL: ${{ vars.ALLOW_PARTIAL || 'false' }}
       BROWSER_ENABLED: false
-      D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
       JOBS_QUEUE_ID: ${{ vars.JOBS_QUEUE_ID }}
       DLQ_QUEUE_ID: ${{ vars.DLQ_QUEUE_ID }}
       CLOUDFLARE_WORKER_URL: ${{ vars.CLOUDFLARE_WORKER_URL }}
@@ -99,13 +98,11 @@ jobs:
         run: node scripts/ci/version-upload.mjs
         env:
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/tuibot-version-upload.ndjson
-      - name: Apply backward-compatible D1 migrations
-        run: ./node_modules/.bin/wrangler d1 migrations apply tui-bot --remote --config wrangler.generated.json
       - name: Activate exactly the uploaded version, without interactive input
         run: ./node_modules/.bin/wrangler versions deploy "${TUI_BOT_VERSION_ID}@100%" -y --config wrangler.generated.json
       # Version activation and routes/triggers are separate systems. Deploy
-      # the workers.dev route and the scheduled cleanup trigger explicitly.
-      - name: Deploy workers.dev route and scheduled triggers
+      # the workers.dev route explicitly (this build has no scheduled cron).
+      - name: Deploy workers.dev route
         run: ./node_modules/.bin/wrangler triggers deploy --config wrangler.generated.json --name tui-bot
       - name: Resolve the verified Worker origin
         id: origin

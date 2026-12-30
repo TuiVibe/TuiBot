@@ -6,21 +6,22 @@ import { resolveMedia } from "../media/probe.ts";
 import { publishPost, sendTopicMessage } from "../telegram/publisher.ts";
 import { captionForPost } from "../telegram/presentation.ts";
 import { limitationMessages } from "../telegram/client.ts";
-import { finishJob, hasOutcome, recordOutcome } from "./store.ts";
 
 export async function processJob(env: Env, job: LinkJob): Promise<void> {
   const config = runtimeConfig(env);
-  if (!config.allowedChats.has(job.chatId)) {
-    await finishJob(env, job, new OperationError("Group was removed from the allowlist", "access_denied", false));
-    return;
-  }
+  if (!config.allowedChats.has(job.chatId)) return;
+
+  // Without a database, retrying a partially processed multi-link job could
+  // resend media already delivered for an earlier link. Retry the whole job
+  // only before any link has been attempted; after that report and finish.
+  let attemptedAny = false;
   for (const link of [...job.links].sort((a, b) => a.position - b.position)) {
-    if (!await hasOutcome(env, job.id, link.canonicalUrl)) await processLink(env, job, link.canonicalUrl);
+    await processLink(env, job, link.canonicalUrl, !attemptedAny);
+    attemptedAny = true;
   }
-  await finishJob(env, job);
 }
 
-async function processLink(env: Env, job: LinkJob, canonicalUrl: string): Promise<void> {
+async function processLink(env: Env, job: LinkJob, canonicalUrl: string, canRetry: boolean): Promise<void> {
   const topic = { chatId: job.chatId, threadId: job.threadId };
   const link = job.links.find((item) => item.canonicalUrl === canonicalUrl)!;
   try {
@@ -31,24 +32,19 @@ async function processLink(env: Env, job: LinkJob, canonicalUrl: string): Promis
       await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages.truncated!);
     }
     const media = await resolveMedia(post);
-    const result = await publishPost(env.TELEGRAM_BOT_TOKEN, topic, media, fetch, { caption: captionForPost(post), replyToMessageId: job.messageId });
-    try {
-      await recordOutcome(env, job.id, canonicalUrl, { status: "published", telegramMessageIds: result.messageIds, fileId: result.fileId });
-    } catch (error) {
-      // An outcome write failure after successful Telegram delivery must stop
-      // automatic retries. Without this guard the next Queue attempt can repost.
-      await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, "Media có thể đã được gửi nhưng chưa lưu được trạng thái. Bot sẽ dừng job để tránh đăng trùng; admin cần kiểm tra.").catch(() => undefined);
-      throw new OperationError("Media was sent but its outcome could not be stored", "publication_unknown", false);
-    }
+    await publishPost(env.TELEGRAM_BOT_TOKEN, topic, media, fetch, { caption: captionForPost(post), replyToMessageId: job.messageId });
   } catch (error) {
     if (error instanceof OperationError && error.code === "publication_unknown") {
       await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages.publication_unknown!);
-      await recordOutcome(env, job.id, canonicalUrl, { status: "unknown", reason: "publication_unknown" });
-      throw error;
+      return;
     }
-    if (error instanceof OperationError && error.retryable) throw error;
+    if (error instanceof OperationError && error.retryable) {
+      if (canRetry) throw error;
+      const code = error.code === "telegram_network_error" ? "publication_unknown" : "retry_exhausted";
+      await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages[code]!);
+      return;
+    }
     const code = safePublicError(error);
     await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages[code] || limitationMessages.unexpected_error!);
-    await recordOutcome(env, job.id, canonicalUrl, { status: "skipped", reason: code });
   }
 }

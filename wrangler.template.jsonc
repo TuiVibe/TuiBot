@@ -1,22 +1,13 @@
 {
-  // CI generates wrangler.generated.json from this template and real resource IDs.
+  // CI generates wrangler.generated.json from this template; the two Queue IDs are discovered separately.
   "name": "tui-bot",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-30",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "tui-bot",
-      "database_id": "__D1_DATABASE_ID__",
-      "migrations_table": "d1_migrations"
-    }
-  ],
   "queues": {
     "producers": [
-      { "binding": "JOBS", "queue": "tui-bot-jobs" },
-      { "binding": "JOBS_DLQ", "queue": "tui-bot-dlq" }
+      { "binding": "JOBS", "queue": "tui-bot-jobs" }
     ],
     "consumers": [
       {
@@ -30,7 +21,6 @@
       }
     ]
   },
-  "triggers": { "crons": ["17 3 * * *"] },
   "vars": {
     "FACEBED_BASE_URL": "https://facebed.com",
     "ALLOW_PARTIAL": "false",

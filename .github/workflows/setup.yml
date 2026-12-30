@@ -2,6 +2,7 @@ name: Bootstrap TuiBot from GitHub
 
 # Run manually after adding the six repository secrets and the required
 # variables. Production approval still applies in the called workflow.
+# This Queue-only build needs no D1 database.
 on:
   workflow_dispatch:
 

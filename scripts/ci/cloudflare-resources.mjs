@@ -2,7 +2,6 @@ import { cloudflareApi, isResourceIdentifier, setOutput, setEnvironment } from '
 
 const setup = process.argv.includes('--setup');
 const found = await Promise.all([
-  namedResource('D1_DATABASE_ID', '/d1/database?per_page=100', 'tui-bot', 'name', 'uuid'),
   namedResource('JOBS_QUEUE_ID', '/queues?per_page=100', 'tui-bot-jobs', 'queue_name', 'queue_id'),
   namedResource('DLQ_QUEUE_ID', '/queues?per_page=100', 'tui-bot-dlq', 'queue_name', 'queue_id'),
 ]);
@@ -11,8 +10,8 @@ for (const item of found) {
   setEnvironment(item.name, item.id);
   console.log(`${item.name}: ${item.id}`);
 }
-// The declarations are intentionally local to this script; no account contacts,
-// bot messages, Facebook sessions, or tokens are stored in D1.
+// There is no database binding in this build. Only the two Queue resources
+// used by the producer/consumer and its dead-letter queue are discovered.
 
 async function namedResource(variable, path, resourceName, nameField, idField) {
   const rows = await cloudflareApi(path);
@@ -21,10 +20,9 @@ async function namedResource(variable, path, resourceName, nameField, idField) {
   const existing = matches[0];
   const configured = process.env[variable];
   if (!existing) {
-    if (configured) throw new Error(`${variable} refers to a resource that was not found. Reconcile it in Cloudflare/GitHub UI instead of silently changing ownership.`);
+    if (configured) throw new Error(`${variable} refers to a resource that was not found. Reconcile it in Cloudflare UI instead of silently changing ownership.`);
     if (!setup) throw new Error(`Resource ${resourceName} does not exist. Run Setup workflow with bootstrap permission.`);
-    const create = path.startsWith('/d1/') ? { name: resourceName } : { queue_name: resourceName };
-    const created = await cloudflareApi(path.split('?')[0], { method: 'POST', body: create });
+    const created = await cloudflareApi(path.split('?')[0], { method: 'POST', body: { queue_name: resourceName } });
     if (!created || !isResourceIdentifier(variable, created[idField])) throw new Error(`Cloudflare did not return a valid identifier for ${resourceName}. Identifier metadata: ${JSON.stringify(resourceMetadata(created))}`);
     return { name: variable, id: created[idField] };
   }

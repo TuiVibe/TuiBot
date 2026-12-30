@@ -3,7 +3,6 @@ import { isAdmin, parseChatIds, runtimeConfig } from "../src/config.ts";
 import type { Env } from "../src/types.ts";
 
 const env: Env = {
-  DB: {} as D1Database,
   JOBS: {} as Env["JOBS"],
   TELEGRAM_BOT_TOKEN: "test",
   TELEGRAM_WEBHOOK_SECRET: "test-secret",

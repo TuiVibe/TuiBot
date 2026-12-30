@@ -16,7 +16,7 @@ export function groupUpdate(updateId = 100_000, threadId: number | null = 42) {
   };
 }
 
-export function privateAdminUpdate(fromId = 123456789, text = "/status", updateId = 200_000) {
+export function privateAdminUpdate(fromId = 123456789, text = "/help", updateId = 200_000) {
   return {
     update_id: updateId,
     message: {

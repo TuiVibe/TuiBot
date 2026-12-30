@@ -1,15 +1,10 @@
 import { env as cloudflareEnv } from "cloudflare:workers";
 import { vi } from "vitest";
-import type { applyD1Migrations } from "cloudflare:test";
 import type { Env, LinkJob } from "../src/types.ts";
 
-type TestEnv = Env & {
-  TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1];
-};
-
-// The Queue, D1, Telegram fixtures and migration list are configured through
-// the Cloudflare test worker, not a Node object pretending to be a binding.
-export const env = cloudflareEnv as TestEnv;
+// Queue and Telegram fixtures are configured through the Cloudflare test
+// worker. There is no database binding in the Queue-only build.
+export const env = cloudflareEnv as Env;
 export const testEnv = env;
 export const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 

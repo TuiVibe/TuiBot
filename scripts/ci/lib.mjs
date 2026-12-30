@@ -1,8 +1,7 @@
 export const REQUIRED_SECRETS = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_ADMIN_ID", "ALLOWED_CHAT_IDS"];
-export const RESOURCE_VARIABLES = ["D1_DATABASE_ID", "JOBS_QUEUE_ID", "DLQ_QUEUE_ID"];
-export const TEST_DATABASE_ID = "11111111-1111-4111-8111-111111111111";
-export const TEST_JOBS_QUEUE_ID = "22222222-2222-4222-8222-222222222222";
-export const TEST_DLQ_QUEUE_ID = "33333333-3333-4333-8333-333333333333";
+export const RESOURCE_VARIABLES = ["JOBS_QUEUE_ID", "DLQ_QUEUE_ID"];
+export const TEST_JOBS_QUEUE_ID = "22222222222222222222222222222222";
+export const TEST_DLQ_QUEUE_ID = "33333333333333333333333333333333";
 
 export function requiredEnvironment({ dryRun = false } = {}) {
   const missing = REQUIRED_SECRETS.filter((name) => !process.env[name]);
@@ -53,10 +52,9 @@ export async function telegramApi(method, body, { token = required("TELEGRAM_BOT
 }
 
 export function isResourceIdentifier(name, value) {
-  if (name === 'D1_DATABASE_ID') return isUuid(value);
   if (name === 'JOBS_QUEUE_ID' || name === 'DLQ_QUEUE_ID') {
     // Cloudflare's Queue API returns a compact 32-hex identifier, without
-    // the hyphens found in D1's canonical UUID. Preserve that exact ID.
+    // hyphens. Preserve that exact ID.
     return typeof value === 'string' && (/^[a-f\d]{32}$/i.test(value) || isUuid(value));
   }
   return false;

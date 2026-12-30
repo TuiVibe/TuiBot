@@ -1,4 +1,4 @@
-import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig(async () => ({
@@ -13,7 +13,6 @@ export default defineConfig(async () => ({
           TELEGRAM_WEBHOOK_SECRET: "test-webhook-secret",
           TELEGRAM_ADMIN_ID: "123456789",
           ALLOWED_CHAT_IDS: "-1001234567890",
-          TEST_MIGRATIONS: await readD1Migrations("./migrations"),
         },
       },
     }),

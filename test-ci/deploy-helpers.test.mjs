@@ -7,7 +7,6 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const databaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const jobsId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const dlqId = "cccccccccccccccccccccccccccccccc";
 const secretsForTest = {
@@ -30,8 +29,7 @@ function validation(provision, missingIds = false, invalidId = false) {
       BROWSER_ENABLED: "false",
       ALLOW_PARTIAL: "false",
       PROVISION: provision ? "true" : "false",
-      D1_DATABASE_ID: invalidId ? "not-a-cloudflare-id" : provision || missingIds ? "" : databaseId,
-      JOBS_QUEUE_ID: provision || missingIds ? "" : jobsId,
+      JOBS_QUEUE_ID: invalidId ? "not-a-cloudflare-id" : provision || missingIds ? "" : jobsId,
       DLQ_QUEUE_ID: provision || missingIds ? "" : dlqId,
       GITHUB_ENV: "",
       GITHUB_OUTPUT: "",
@@ -40,12 +38,10 @@ function validation(provision, missingIds = false, invalidId = false) {
   return output;
 }
 
-test("Cloudflare compact Queue IDs are valid while D1 keeps canonical UUIDs", async () => {
+test("Cloudflare compact Queue IDs are valid identifiers", async () => {
   const { isResourceIdentifier } = await import("../scripts/ci/lib.mjs");
-  assert.ok(isResourceIdentifier("D1_DATABASE_ID", databaseId));
   assert.ok(isResourceIdentifier("JOBS_QUEUE_ID", jobsId));
   assert.ok(isResourceIdentifier("DLQ_QUEUE_ID", dlqId));
-  assert.equal(isResourceIdentifier("D1_DATABASE_ID", jobsId), false);
   assert.equal(isResourceIdentifier("JOBS_QUEUE_ID", "not-a-cloudflare-id"), false);
 });
 
@@ -56,7 +52,21 @@ test("resource IDs can be discovered without cached GitHub variables", () => {
 
 test("missing resource cache is allowed but an invalid configured ID is rejected", () => {
   assert.doesNotThrow(() => validation(false, true));
-  assert.throws(() => validation(false, false, true), /D1_DATABASE_ID has an invalid Cloudflare resource identifier/);
+  assert.throws(() => validation(false, false, true), /JOBS_QUEUE_ID has an invalid Cloudflare resource identifier/);
+});
+
+test("generated Wrangler config has queues but no D1 binding", () => {
+  const generatedPath = join(root, "wrangler.generated.json");
+  execFileSync(process.execPath, ["scripts/ci/wrangler-config.mjs", "--test"], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { PATH: process.env.PATH, ...secretsForTest },
+  });
+  const generated = JSON.parse(readFileSync(generatedPath, "utf8"));
+  assert.equal(generated.d1_databases, undefined);
+  assert.equal(generated.queues.producers[0].binding, "JOBS");
+  assert.equal(generated.queues.consumers[0].dead_letter_queue, "tui-bot-dlq");
 });
 
 function fakeEnvironment() {
@@ -64,7 +74,7 @@ function fakeEnvironment() {
   const previous = new Map();
   const names = [
     "GITHUB_ENV", "GITHUB_OUTPUT", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
-    "D1_DATABASE_ID", "JOBS_QUEUE_ID", "DLQ_QUEUE_ID", "GITHUB_REPOSITORY", "GITHUB_TOKEN",
+    "JOBS_QUEUE_ID", "DLQ_QUEUE_ID", "GITHUB_REPOSITORY", "GITHUB_TOKEN",
   ];
   const argv = process.argv;
   const originalFetch = globalThis.fetch;
@@ -102,10 +112,6 @@ test("resource creation writes IDs to the next job and never hits real APIs", as
       requests.push({ hostname: target.hostname, path: target.pathname, method, body });
       assert.equal(target.hostname, "api.cloudflare.com");
       if (method === "GET") return Response.json({ success: true, result: [] });
-      if (target.pathname.endsWith("/d1/database")) {
-        assert.equal(body.name, "tui-bot");
-        return Response.json({ success: true, result: { uuid: databaseId } });
-      }
       if (target.pathname.endsWith("/queues")) {
         return Response.json({ success: true, result: { queue_id: body.queue_name === "tui-bot-jobs" ? jobsId : dlqId } });
       }
@@ -114,9 +120,9 @@ test("resource creation writes IDs to the next job and never hits real APIs", as
     process.argv = [process.execPath, "cloudflare-resources.mjs", "--setup"];
     await import("../scripts/ci/cloudflare-resources.mjs?test-first-provision");
 
-    assert.equal(requests.filter((entry) => entry.hostname === "api.cloudflare.com" && entry.method === "POST").length, 3);
+    assert.equal(requests.filter((entry) => entry.hostname === "api.cloudflare.com" && entry.method === "POST").length, 2);
+    assert.ok(requests.every((entry) => entry.path === "/client/v4/accounts/test-account/queues"));
     const handoff = readFileSync(process.env.GITHUB_ENV, "utf8");
-    assert.match(handoff, new RegExp(`D1_DATABASE_ID=${databaseId}`));
     assert.match(handoff, new RegExp(`JOBS_QUEUE_ID=${jobsId}`));
     assert.match(handoff, new RegExp(`DLQ_QUEUE_ID=${dlqId}`));
     assert.ok(requests.every((entry) => entry.hostname === "api.cloudflare.com"));
@@ -125,7 +131,7 @@ test("resource creation writes IDs to the next job and never hits real APIs", as
   }
 });
 
-test("existing reserved resources are reused without creating new ones", async () => {
+test("existing reserved queues are reused without creating new ones", async () => {
   const fixture = fakeEnvironment();
   const posts = [];
   try {
@@ -135,19 +141,18 @@ test("existing reserved resources are reused without creating new ones", async (
         posts.push(target.pathname);
         return new Response("{}", { status: 201 });
       }
-      const result = target.pathname.endsWith("/d1/database")
-        ? [{ uuid: databaseId, name: "tui-bot" }]
-        : [
-            { queue_id: jobsId, queue_name: "tui-bot-jobs" },
-            { queue_id: dlqId, queue_name: "tui-bot-dlq" },
-          ];
-      return Response.json({ success: true, result });
+      return Response.json({
+        success: true,
+        result: [
+          { queue_id: jobsId, queue_name: "tui-bot-jobs" },
+          { queue_id: dlqId, queue_name: "tui-bot-dlq" },
+        ],
+      });
     };
     process.argv = [process.execPath, "cloudflare-resources.mjs"];
     await import("../scripts/ci/cloudflare-resources.mjs?test-existing-provision");
     assert.equal(posts.length, 0);
     const handoff = readFileSync(process.env.GITHUB_ENV, "utf8");
-    assert.match(handoff, new RegExp(`D1_DATABASE_ID=${databaseId}`));
     assert.match(handoff, new RegExp(`JOBS_QUEUE_ID=${jobsId}`));
     assert.match(handoff, new RegExp(`DLQ_QUEUE_ID=${dlqId}`));
   } finally {
