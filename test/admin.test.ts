@@ -3,13 +3,13 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import worker from "../src/index.ts";
 import { network } from "./network.ts";
-import { testEnv } from "./test-env.ts";
+import { testEnv, IncomingRequest } from "./test-env.ts";
 import type { LinkJob } from "../src/types.ts";
 
 async function run(message: unknown) {
   const context = createExecutionContext();
   try {
-    return await worker.fetch(new Request("https://tui-bot.example.workers.dev/telegram/webhook", {
+    return await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/telegram/webhook", {
       method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" }, body: JSON.stringify(message),
     }), testEnv, context);
   } finally {
