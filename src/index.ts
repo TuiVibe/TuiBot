@@ -7,7 +7,7 @@ import type { Env, LinkJob } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
 import { sendTopicMessage } from "./telegram/publisher.ts";
 
-export default {
+const worker: ExportedHandler<Env, LinkJob> = {
   fetch: async (request: Request<unknown, IncomingRequestCfProperties<unknown>>, env: Env): Promise<Response> => {
     try {
       const url = new URL(request.url);
@@ -50,7 +50,7 @@ export default {
   scheduled: async (_event: ScheduledController, env: Env, ctx: ExecutionContext) => {
     ctx.waitUntil(cleanupJobs(env));
   },
-} satisfies ExportedHandler<Env, LinkJob>;
+};
 
 async function handleTelegram(request: Request, env: Env): Promise<Response> {
   const config = runtimeConfig(env);
@@ -136,3 +136,5 @@ function allowedChatsJson(env: Env): string {
 function parsedAllowedChats(env: Env): string[] {
   return env.ALLOWED_CHAT_IDS.split(",").map((id) => id.trim()).filter(Boolean);
 }
+
+export default worker;
