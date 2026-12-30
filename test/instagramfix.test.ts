@@ -77,7 +77,7 @@ describe("InstagramFix resolver", () => {
 
   it("rejects a post when InstagramFix redirects to Instagram instead of serving the embed", async () => {
     network.use(
-      http.get("https://instagramfix.com/p/MISSING/", () => HttpResponse.redirect("https://www.instagram.com/p/MISSING/", 302)),,
+      http.get("https://instagramfix.com/p/MISSING/", () => HttpResponse.redirect("https://www.instagram.com/p/MISSING/", 302)),
       http.get("https://www.instagram.com/p/MISSING/", () => HttpResponse.html("<html>Instagram login page</html>")),
     );
     await expect(resolveInstagramfix(link("photo_post", "/p/MISSING/"))).rejects.toMatchObject({ code: "access_denied" });
