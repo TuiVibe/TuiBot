@@ -78,7 +78,12 @@ describe("D1 durable jobs", () => {
         messageId: 3,
       }),
     ]);
-    expect(results.filter(Boolean)).toHaveLength(1);
+    const observations = (await Promise.all([
+      env.DB.prepare("SELECT id, update_id, status FROM jobs ORDER BY update_id").all(),
+      env.DB.prepare("SELECT claim_id, observed_at, canonical_url FROM recent_links").all(),
+    ])).map((result) => result.results);
+    console.log("concurrent-dedupe-debug", JSON.stringify({ results, observations }));
+    expect(results.filter(Boolean), JSON.stringify({ results, observations })).toHaveLength(1);
     expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(2);
   });
 
