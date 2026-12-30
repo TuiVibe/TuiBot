@@ -143,6 +143,29 @@ describe("Facebook direct public fallback", () => {
     expect(post.completeness).toBe("complete");
   });
 
+  it("uses Facebook's public og:image preview for a removed/restricted post and upgrades it", async () => {
+    const canonical = "https://www.facebook.com/groups/1000000000000002/posts/2000000000000002/";
+    const preview = "https://scontent.demo10-2.fna.fbcdn.net/v/preview.jpg?stp=dst-jpg_tt6&amp;cstp=mx1365x2047&amp;ctp=p600x600&amp;sig=1";
+    const html = [
+      '<meta property="og:type" content="video.other">',
+      '<meta property="og:title" content="Demo Author | Facebook">',
+      '<meta property="og:description" content="When this happens, it&#x27;s usually because the owner only shared it with a small group of people, changed who can see it, or it&#x27;s been deleted.">',
+      `<meta property="og:image" content="${preview}">`,
+      `<script type="application/json">${JSON.stringify({ data: { attachments: [{ all_subattachments: { nodes: [] } }] } })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect(groupLink("1000000000000002", "2000000000000002"));
+    expect(post.author).toBe("Demo Author");
+    expect(post.description).toBeUndefined();
+    expect(post.completeness).toBe("complete");
+    expect(post.media).toHaveLength(1);
+    const url = new URL(post.media[0]!.url);
+    expect(url.hostname).toBe("scontent.demo10-2.fna.fbcdn.net");
+    expect(url.searchParams.get("cstp")).toBe("mx1365x2047");
+    expect(url.searchParams.get("ctp")).toBe("s1365x2047");
+    expect(post.media[0]).toMatchObject({ kind: "image", width: 1365, height: 2047 });
+  });
+
   it("rejects non-photo attachments instead of returning a video thumbnail as an image", async () => {
     const html = '<meta property="og:title" content="Video post">' +
       `<script type="application/json">${JSON.stringify({ all_subattachments: { count: 1, nodes: [{

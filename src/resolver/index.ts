@@ -50,7 +50,7 @@ async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: stri
   }
   if (direct) {
     if (!facebed) return direct;
-    if (direct.media.length > facebed.media.length || direct.completeness === "complete") {
+    if (direct.media.length > facebed.media.length || (direct.media.length === facebed.media.length && direct.completeness === "complete")) {
       return {
         ...direct,
         author: facebed.author ?? direct.author,

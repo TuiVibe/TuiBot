@@ -1,6 +1,7 @@
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { parseOpenGraph } from "./policy.ts";
 import { validateFacebookMediaUrl } from "./media-url.ts";
+import { isUnavailableNotice } from "./text.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export { validateFacebookMediaUrl };
@@ -48,5 +49,6 @@ export async function resolveFacebed(link: SourceLink, origin: string, timeoutMs
   const truncated = !videoUrls.length
     && imageUrls.length >= 4
     && /contains\s+(?:\d+\+?|more)\s+images/i.test(allMetadataText);
-  return { link, media, completeness: truncated ? "truncated" : "complete", author: title || undefined, description: metadata.get("og:description")?.[0]?.trim() || undefined };
+  const rawDescription = metadata.get("og:description")?.[0]?.trim() || undefined;
+  return { link, media, completeness: truncated ? "truncated" : "complete", author: title || undefined, description: rawDescription && !isUnavailableNotice(rawDescription) ? rawDescription : undefined };
 }

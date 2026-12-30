@@ -7,6 +7,19 @@ export function cleanCaptionText(value: string | undefined): string | undefined 
   return cleaned || undefined;
 }
 
+const UNAVAILABLE_NOTICE_PATTERNS = [
+  /^when this happens, it['’]?s usually because/i,
+  /^this content isn['’]?t available/i,
+  /^nội dung này hiện không hiển thị/i,
+  /^lỗi này thường do chủ sở hữu/i,
+];
+
+/** True when metadata only carries Facebook's removed/restricted-post notice. */
+export function isUnavailableNotice(value: string | undefined): boolean {
+  const cleaned = (value || "").replace(/\s+/g, " ").trim();
+  return Boolean(cleaned) && UNAVAILABLE_NOTICE_PATTERNS.some((pattern) => pattern.test(cleaned));
+}
+
 const STATS_LINE = /^\s*(?:[^\p{L}\p{N}\s]+\s*\d[\d.,KkMm]*\s*){2,}$/u;
 
 function isStatsLine(line: string): boolean {

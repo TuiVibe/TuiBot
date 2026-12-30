@@ -1,7 +1,7 @@
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { parseOpenGraph } from "./policy.ts";
 import { validateFacebookMediaUrl } from "./media-url.ts";
-import { cleanCaptionText } from "./text.ts";
+import { cleanCaptionText, isUnavailableNotice } from "./text.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const FACEBOOK_PUBLIC_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
@@ -37,9 +37,17 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
   const page = await fetchPublicHtml(source, timeoutMs);
   const metadata = parseOpenGraph(page);
   const author = officialTitle(metadata.get("og:title")?.[0]);
-  const description = cleanCaptionText(metadata.get("og:description")?.[0]);
+  const rawDescription = cleanCaptionText(metadata.get("og:description")?.[0]);
+  const description = rawDescription && !isUnavailableNotice(rawDescription) ? rawDescription : undefined;
   const album = extractMainAlbum(page);
+  if (album === "unsupported") {
+    throw new OperationError("Facebook post exposes only non-image attachments", "no_media", false);
+  }
   if (!album) {
+    // Removed or restricted posts can still publish a public og:image preview
+    // (Facebook keeps it for link previews). Use it instead of failing.
+    const preview = previewMediaFromMetadata(metadata);
+    if (preview.length) return { link, media: preview, completeness: "complete", author, description };
     throw new OperationError("Facebook public HTML did not expose a photo album", "no_media", false);
   }
 
@@ -97,7 +105,35 @@ function officialTitle(value: string | undefined): string | undefined {
   return cleanCaptionText((value || "").replace(/\s*\|\s*Facebook\s*$/i, ""));
 }
 
-function extractMainAlbum(html: string): AlbumInfo | null {
+function previewMediaFromMetadata(metadata: Map<string, string[]>): MediaCandidate[] {
+  const media: MediaCandidate[] = [];
+  for (const raw of metadata.get("og:image") || []) {
+    let url: URL;
+    try {
+      url = validateFacebookMediaUrl(raw);
+    } catch {
+      continue;
+    }
+    const dimensions = thumbnailDimensions(url);
+    if (dimensions) url.searchParams.set("ctp", `s${dimensions.width}x${dimensions.height}`);
+    let finalUrl: URL;
+    try {
+      finalUrl = validateFacebookMediaUrl(url.href);
+    } catch {
+      continue;
+    }
+    if (media.some((item) => item.url === finalUrl.href)) continue;
+    media.push({
+      url: finalUrl.href,
+      kind: "image",
+      sourceField: "og:image",
+      ...(dimensions ? { width: dimensions.width, height: dimensions.height } : {}),
+    });
+  }
+  return media;
+}
+
+function extractMainAlbum(html: string): AlbumInfo | "unsupported" | null {
   const key = "\"all_subattachments\":";
   let cursor = 0;
   while ((cursor = html.indexOf(key, cursor)) !== -1) {
@@ -150,7 +186,8 @@ function extractMainAlbum(html: string): AlbumInfo | null {
         ...(height !== undefined ? { height } : {}),
       });
     }
-    if (unsupported || !nodes.length) return null;
+    if (unsupported) return "unsupported";
+    if (!nodes.length) return null;
     return { count: Math.min(countValue, MAX_ALBUM_ITEMS), nodes, token: findMediasetToken(html, cursor) };
   }
   return null;
