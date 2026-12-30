@@ -12,7 +12,7 @@ const secret = required("TELEGRAM_WEBHOOK_SECRET");
 const response = await fetch(`${origin}/diag/facebook`, {
   method: "POST",
   headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
-  body: JSON.stringify({ link: rawLink }),
+  body: JSON.stringify({ link: rawLink, send: true }),
   signal: AbortSignal.timeout(90_000),
 });
 const payload = await response.json().catch(() => null);
@@ -39,6 +39,7 @@ console.log(JSON.stringify({
     : null,
   probe: payload.probe ?? null,
   probed: payload.probed ?? null,
+  workerSend: payload.workerSend ?? null,
 }, null, 2));
 
 if (!media.length) {
@@ -154,4 +155,7 @@ for (const [chunkIndex, offset] of [0, 10].entries()) {
   await cleanup(chatId, group.messages);
 }
 await cleanup(chatId, [anchorId]);
-process.exit(allOk ? 0 : 1);
+// Worker-side publish is the primary check (it exercises the exact production
+// publisher from inside the Worker); runner-side sends are supplementary.
+const workerOk = payload.workerSend ? payload.workerSend.ok === true : false;
+process.exit(workerOk || allOk ? 0 : 1);

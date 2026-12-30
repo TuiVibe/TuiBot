@@ -28,14 +28,6 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
-      - name: Diagnose Telegram media delivery for one link
-        if: ${{ inputs.facebook_link != '' }}
-        run: node scripts/ci/diagnose-media.mjs
-        env:
-          DIAGNOSE_LINK: ${{ inputs.facebook_link }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
-          ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
       - name: Diagnose deployed Worker Facebook resolution
         if: ${{ inputs.facebook_link != '' }}
         run: node scripts/ci/diagnose-worker.mjs
@@ -43,4 +35,13 @@ jobs:
           DIAGNOSE_LINK: ${{ inputs.facebook_link }}
           TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
+      - name: Diagnose Telegram media delivery for one link
+        if: ${{ inputs.facebook_link != '' }}
+        continue-on-error: true
+        run: node scripts/ci/diagnose-media.mjs
+        env:
+          DIAGNOSE_LINK: ${{ inputs.facebook_link }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
           ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}

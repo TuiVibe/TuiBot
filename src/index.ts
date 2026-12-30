@@ -2,10 +2,11 @@ import { isAdmin, runtimeConfig } from "./config.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure } from "./jobs/process.ts";
-import { DOWNLOAD_FAILED_TEXT } from "./telegram/client.ts";
+import { DOWNLOAD_FAILED_TEXT, telegramJson } from "./telegram/client.ts";
 import type { Env, LinkJob, SourceLink } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
-import { deleteTopicMessage, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
+import { deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
+import { captionForPost } from "./telegram/presentation.ts";
 import { inspectFacebookDirect } from "./resolver/facebook-direct.ts";
 import { resolvePost } from "./resolver/index.ts";
 import { resolveMedia } from "./media/probe.ts";
@@ -64,9 +65,9 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
     return new Response("Not found", { status: 404 });
   }
   const raw = await readTextBounded(request, 8_000);
-  let body: { link?: unknown };
+  let body: { link?: unknown; send?: unknown };
   try {
-    body = JSON.parse(raw) as { link?: unknown };
+    body = JSON.parse(raw) as { link?: unknown; send?: unknown };
   } catch {
     return new Response("Bad request", { status: 400 });
   }
@@ -100,6 +101,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
   }
   let probe: Record<string, unknown> | null = null;
   let probed: Record<string, unknown> | null = null;
+  let post: Awaited<ReturnType<typeof resolvePost>> | null = null;
   const first = Array.isArray(resolved.media) ? resolved.media[0] as { url?: string } | undefined : undefined;
   if (first?.url) {
     try {
@@ -117,7 +119,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
   }
   if (resolved.ok === true) {
     try {
-      const post = await resolvePost(link, runtimeConfig(env).facebedOrigin);
+      post = await resolvePost(link, runtimeConfig(env).facebedOrigin);
       const media = await resolveMedia(post);
       probed = {
         ok: true,
@@ -137,7 +139,43 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
       };
     }
   }
-  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe, probed });
+  // Optional Worker-side publish check: sends the resolved media through the
+  // exact production publisher from inside the Worker (silent, to the first
+  // allowlisted group) and deletes the messages immediately. This exercises
+  // Worker egress to Telegram and the caption/reply payload.
+  let workerSend: Record<string, unknown> | null = null;
+  if (body.send === true && post) {
+    const chatId = [...runtimeConfig(env).allowedChats][0];
+    if (!chatId) {
+      workerSend = { ok: false, reason: "no_allowed_chat" };
+    } else {
+      let anchorId: number | undefined;
+      const started = Date.now();
+      try {
+        const media = await resolveMedia(post);
+        const anchor = await telegramJson(env.TELEGRAM_BOT_TOKEN, "sendMessage", {
+          chat_id: chatId, text: "TuiBot worker publish diagnostic (auto-delete)",
+          disable_notification: true, disable_web_page_preview: true,
+        });
+        anchorId = anchor[0]?.message_id;
+        const result = await publishPost(env.TELEGRAM_BOT_TOKEN, { chatId, threadId: null }, media, fetch, {
+          caption: captionForPost(post), replyToMessageId: anchorId, disableNotification: true,
+        });
+        workerSend = { ok: true, count: result.messageIds.length, elapsedMs: Date.now() - started };
+        for (const id of result.messageIds) await deleteTopicMessage(env.TELEGRAM_BOT_TOKEN, chatId, id).catch(() => undefined);
+      } catch (error) {
+        workerSend = {
+          ok: false,
+          elapsedMs: Date.now() - started,
+          code: error instanceof OperationError ? error.code : safePublicError(error),
+          message: error instanceof OperationError ? error.message : "worker publish failed",
+        };
+      } finally {
+        if (anchorId !== undefined) await deleteTopicMessage(env.TELEGRAM_BOT_TOKEN, chatId, anchorId).catch(() => undefined);
+      }
+    }
+  }
+  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe, probed, workerSend });
 }
 
 async function handleTelegram(request: Request, env: Env): Promise<Response> {

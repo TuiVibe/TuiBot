@@ -5,6 +5,7 @@ import { topicFields } from "./client.ts";
 export interface PublishOptions {
   caption?: string;
   replyToMessageId?: number;
+  disableNotification?: boolean;
 }
 
 const DESCRIPTION_LIMIT = 100;
@@ -42,6 +43,7 @@ function shortenDescription(value: string): string {
 export function publicationFields(topic: { chatId: string; threadId: number | null }, options: PublishOptions): Record<string, unknown> {
   return {
     ...topicFields(topic),
+    ...(options.disableNotification ? { disable_notification: true } : {}),
     ...(options.replyToMessageId !== undefined ? {
       reply_parameters: {
         message_id: options.replyToMessageId,
