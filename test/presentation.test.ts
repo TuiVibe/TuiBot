@@ -1,27 +1,59 @@
 import { describe, expect, it } from "vitest";
 import { captionForPost, publicationFields } from "../src/telegram/presentation.ts";
+import type { SourceLink } from "../src/types.ts";
+
+const sourceLink: SourceLink = {
+  originalUrl: "https://www.facebook.com/share/p/1DemoFbPost/",
+  canonicalUrl: "https://www.facebook.com/share/p/1DemoFbPost/",
+  kind: "photo_post",
+  position: 0,
+};
 
 describe("Friendly source captions and reply presentation", () => {
-  it("uses author and content without placeholders and preserves paragraph breaks", () => {
+  it("uses author and short content without placeholders and ends with the source link", () => {
     expect(captionForPost({
       author: " Public author ",
-      description: "  Nội dung thử nghiệm.\n\n\nDòng thứ hai  ",
-    })).toBe("👤 Public author\n\n📝 Nội dung thử nghiệm.\n\nDòng thứ hai");
-    expect(captionForPost({ author: "An author", description: "   " })).toBe("👤 An author");
-    expect(captionForPost({ author: "   ", description: "   " })).toBeUndefined();
-    expect(captionForPost({})).toBeUndefined();
+      description: "  Nội dung thử nghiệm.  ",
+      link: sourceLink,
+    })).toBe(`👤 Public author\n\n📝 Nội dung thử nghiệm.\n\n🔗 ${sourceLink.originalUrl}`);
+    expect(captionForPost({ author: "An author", description: "   ", link: sourceLink }))
+      .toBe(`👤 An author\n\n🔗 ${sourceLink.originalUrl}`);
+    expect(captionForPost({ author: "   ", description: "   ", link: sourceLink }))
+      .toBe(`🔗 ${sourceLink.originalUrl}`);
   });
 
-  it("does not repeat an identical author/description", () => {
-    expect(captionForPost({ author: "Example", description: "example" })).toBe("👤 Example");
+  it("preserves short paragraph breaks in the post text", () => {
+    expect(captionForPost({ description: "Line one.\n\n\nLine two.", link: sourceLink }))
+      .toBe(`📝 Line one.\n\nLine two.\n\n🔗 ${sourceLink.originalUrl}`);
   });
 
-  it("honours the Telegram 1024-character limit without splitting an emoji", () => {
-    const caption = captionForPost({ description: "🙂".repeat(1100) });
-    expect(caption).toBeDefined();
-    expect([...caption!].length).toBe(1024);
-    expect(caption!.startsWith("📝 🙂")).toBe(true);
-    expect(caption!.endsWith("🙂")).toBe(true);
+  it("does not repeat an identical author/description but still includes the link", () => {
+    expect(captionForPost({ author: "Example", description: "example", link: sourceLink }))
+      .toBe(`👤 Example\n\n🔗 ${sourceLink.originalUrl}`);
+  });
+
+  it("limits post text to 30 characters and appends three dots when longer", () => {
+    const exact = "A".repeat(30);
+    expect(captionForPost({ description: exact, link: sourceLink }))
+      .toBe(`📝 ${exact}\n\n🔗 ${sourceLink.originalUrl}`);
+
+    const longer = "B".repeat(31);
+    expect(captionForPost({ description: longer, link: sourceLink }))
+      .toBe(`📝 ${"B".repeat(30)}...\n\n🔗 ${sourceLink.originalUrl}`);
+
+    const emoji = "🙂".repeat(31);
+    expect(captionForPost({ description: emoji, link: sourceLink }))
+      .toBe(`📝 ${"🙂".repeat(30)}...\n\n🔗 ${sourceLink.originalUrl}`);
+  });
+
+  it("honours the Telegram 1024-character limit while retaining the source link", () => {
+    const caption = captionForPost({
+      author: "A".repeat(1500),
+      description: "B".repeat(31),
+      link: sourceLink,
+    });
+    expect([...caption].length).toBeLessThanOrEqual(1024);
+    expect(caption.endsWith(`\n\n🔗 ${sourceLink.originalUrl}`)).toBe(true);
   });
 
   it("replies to the source comment and permits fallback if it is deleted", () => {
