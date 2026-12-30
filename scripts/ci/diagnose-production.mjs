@@ -4,7 +4,7 @@ const databases = await cloudflareApi("/d1/database?per_page=100");
 const matches = databases.filter((entry) => entry.name === "tui-bot");
 if (matches.length !== 1) throw new Error(`Expected exactly one reserved tui-bot D1 database, found ${matches.length}`);
 
-const [bot, webhook, jobStats, recentJobs, outcomes, groupAccess] = await Promise.all([
+const [bot, webhook, jobStats, recentJobs, outcomes, allowedGroupAccess] = await Promise.all([
   telegramApi("getMe", {}),
   telegramApi("getWebhookInfo", {}),
   query("SELECT status, COUNT(*) AS count FROM jobs GROUP BY status"),
@@ -27,7 +27,7 @@ console.log(JSON.stringify({
   job_status_counts: jobStats,
   recent_jobs_without_chat_payloads: recentJobs,
   outcomes,
-  allowed_groups_without_ids: groupAccess,
+  allowed_groups_without_ids: allowedGroupAccess,
 }, null, 2));
 
 async function groupAccess() {
