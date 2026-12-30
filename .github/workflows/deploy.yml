@@ -103,6 +103,10 @@ jobs:
         run: ./node_modules/.bin/wrangler d1 migrations apply tui-bot --remote --config wrangler.generated.json
       - name: Activate exactly the uploaded version, without interactive input
         run: ./node_modules/.bin/wrangler versions deploy "${TUI_BOT_VERSION_ID}@100%" -y --config wrangler.generated.json
+      # Version activation and routes/triggers are separate systems. Deploy
+      # the workers.dev route and the scheduled cleanup trigger explicitly.
+      - name: Deploy workers.dev route and scheduled triggers
+        run: ./node_modules/.bin/wrangler triggers deploy --config wrangler.generated.json --yes
       - name: Resolve the verified Worker origin
         id: origin
         run: node scripts/ci/worker-url.mjs
