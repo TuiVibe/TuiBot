@@ -112,7 +112,7 @@ Không có bước build/transpile thủ công nào khác: Wrangler tự bundle 
 
 - [ ] Dùng `fetchHtmlPage` + `urlOnOrigin` cho trang HTML thay vì tự viết lại fetch/kiểm host.
 - [ ] Dùng `parseOpenGraph` + `firstMeta`/`metaDimension`/`ogVideoValues`/`ogImageValues`, không tự viết regex meta.
-- [ ] Dùng `validate*MediaUrl` trong `sources/media-url.ts`; không nhân bản danh sách host.
+- [ ] Dùng `validate*MediaUrl` trong `sources/media-url.ts`; không nhân bản danh sách host. Validator Threads/Instagram từ chối ảnh tĩnh `static.cdninstagram.com` / `/rsrc.php` để fallback login placeholder không bị gửi như media.
 - [ ] Dedup URL bằng `Set` trước khi gọi mạng/probe.
 - [ ] Việc độc lập (nhiều ảnh, nhiều item gallery) dùng `mapLimit` với concurrency nhỏ (≤ 4) và giữ thứ tự kết quả.
 - [ ] Việc phụ thuộc kết quả trước (HD → SD, carousel trang kế, trang phân trang TikTok) giữ tuần tự và dừng sớm khi hết dữ liệu.
