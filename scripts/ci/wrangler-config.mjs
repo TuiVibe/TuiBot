@@ -11,7 +11,6 @@ const allowed = test ? '-1001234567890' : required('ALLOWED_CHAT_IDS');
 // this template or the generated config. IDs are shareable resource metadata.
 const generated = config.replaceAll('__D1_DATABASE_ID__', ids[0]);
 JSON.parse(generated.replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1'));
-const output = generated.replace(/"name": "tui-bot"/, `"name": "${test ? 'tui-bot-dry-run' : environment === 'production' ? 'tui-bot' : required('CLOUDFLARE_WORKER_NAME')}"`)
-  .replace('"ALLOWED_CHAT_IDS": ""', `"ALLOWED_CHAT_IDS": ${JSON.stringify(allowed)}`);
+const output = generated.replace(/"name": "tui-bot"/, `"name": "${test ? 'tui-bot-dry-run' : environment === 'production' ? 'tui-bot' : required('CLOUDFLARE_WORKER_NAME')}"`);
 writeFileSync('wrangler.generated.json', `${output}\n`, { mode: 0o600 });
 console.log(`Generated real bindings for ${test ? 'a disposable dry-run' : 'production'}; no credentials were written.`);

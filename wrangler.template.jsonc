@@ -34,7 +34,6 @@
   "triggers": { "crons": ["17 3 * * *"] },
   "vars": {
     "FACEBED_BASE_URL": "https://facebed.com",
-    "ALLOWED_CHAT_IDS": "",
     "ALLOW_PARTIAL": "false",
     "BROWSER_ENABLED": "false"
   }

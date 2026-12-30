@@ -2,7 +2,7 @@
 
 Use a disposable Telegram **forum** group. CI's D1/Queue bindings and HTTP calls are simulated on the GitHub runner; they do not prove a live Cloudflare deployment can extract or send Facebook media.
 
-- [ ] The five required GitHub secrets and `ALLOWED_CHAT_IDS` were entered through GitHub UI, without credential leakage in logs.
+- [ ] The six required GitHub secrets, including `ALLOWED_CHAT_IDS`, were entered through GitHub UI, without credential leakage in logs.
 - [ ] Protected **Bootstrap TuiBot from GitHub** completed after required reviewer approval.
 - [ ] Re-running Bootstrap finds the same D1/Queue IDs and does not duplicate resources.
 - [ ] `https://tui-bot.<account-subdomain>.workers.dev/healthz` (or verified custom origin) returns exactly `{"status":"ok"}`.

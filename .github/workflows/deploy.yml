@@ -39,7 +39,7 @@ jobs:
       TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
       TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      ALLOWED_CHAT_IDS: ${{ vars.ALLOWED_CHAT_IDS }}
+      ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
       ALLOW_PARTIAL: ${{ vars.ALLOW_PARTIAL || 'false' }}
       BROWSER_ENABLED: false
       D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
@@ -79,8 +79,8 @@ jobs:
             TELEGRAM_BOT_TOKEN
             TELEGRAM_WEBHOOK_SECRET
             TELEGRAM_ADMIN_ID
-          vars: |
             ALLOWED_CHAT_IDS
+          vars: |
             ALLOW_PARTIAL
             BROWSER_ENABLED
         env:

@@ -1,4 +1,5 @@
-# Names only. Never put real credentials here; setup runs in protected GitHub Actions.
+# Names only. Never put real credentials or group lists here; GitHub Actions supplies them as Cloudflare secrets.
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_WEBHOOK_SECRET=
 TELEGRAM_ADMIN_ID=
+ALLOWED_CHAT_IDS=
