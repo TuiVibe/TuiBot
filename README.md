@@ -51,16 +51,16 @@ Run this locally and paste the result only into the GitHub Actions secret. This 
 
 In the **Variables** tab, set `ALLOW_PARTIAL=false`. Leave `BROWSER_ENABLED=false` as is: it is explicitly disabled by CI. Do **not** put `ALLOWED_CHAT_IDS` here anymore—it is one of the protected secrets above.
 
-The resource-ID variables are created by Bootstrap. Optional `CLOUDFLARE_WORKER_URL` is the only origin override; it must be an existing custom HTTPS origin for the same worker. Omit it to use `https://tui-bot.<your-account-subdomain>.workers.dev`.
+Resource-ID variables are optional. Each deployment discovers reserved D1/Queues in the configured Cloudflare account and forwards their IDs through `GITHUB_ENV`; Bootstrap does not require write access to GitHub repository variables. Optional `CLOUDFLARE_WORKER_URL` is the only origin override; it must be an existing custom HTTPS origin for the same worker. Omit it to use `https://tui-bot.<your-account-subdomain>.workers.dev`.
 
 For the standard workers.dev URL, the Cloudflare account must already have a workers.dev subdomain. Bootstrap reads the verified subdomain via Cloudflare API; it never guesses yours. If no subdomain exists, create one at the Workers/workers.dev page in Cloudflare Dashboard, then rerun Bootstrap.
 
-Reserved Cloudflare resources: Worker `tui-bot`, D1 database `tui-bot`, Queues `tui-bot-jobs` and `tui-bot-dlq`. These names are located/created idempotently in the configured account. A configured UUID that belongs to a different resource aborts setup; credentials and existing resources are not automatically deleted.
+Reserved Cloudflare resources: Worker `tui-bot`, D1 database `tui-bot`, Queues `tui-bot-jobs` and `tui-bot-dlq`. These names are located/created idempotently in the configured account. A configured resource ID that does not match the reserved resource aborts setup; credentials and existing resources are not automatically deleted.
 
-### 3. Protect production and enable resource variables
+### 3. Protect production and configure Telegram
 
 - Create GitHub Environment **`production`** and add a required reviewer. This approval is the deployment gate; it is not optional.
-- Enable **Settings → Actions → General → Workflow permissions → Read and write permissions** so the approved setup job can write the non-secret resource ID variables `D1_DATABASE_ID`, `JOBS_QUEUE_ID`, `DLQ_QUEUE_ID`.
+- The workflow needs only GitHub `contents:read`, not a personal PAT or write access to repository variables. Cloudflare resource IDs are read through the configured Cloudflare API token and forwarded between workflow steps.
 - Create the Telegram bot in BotFather, add it to the forum group and allow it to post media/messages. Disable **Group Privacy** with `/setprivacy` so ordinary member URLs are visible; remove/re-add or reconfigure the bot if an existing group configuration is stale.
 - Save your numeric admin user ID and the group's chat ID from Telegram messages you control. Private admin commands only work when the sender/user/private chat are all the configured ID; group admin status does not grant TuiBot admin access.
 
@@ -69,7 +69,7 @@ Reserved Cloudflare resources: Worker `tui-bot`, D1 database `tui-bot`, Queues `
 1. Commit/push the reviewed code to **`main`** (the working history in this project intentionally uses no separate branch).
 2. Wait for **Validate TuiBot on GitHub Actions** to pass. It installs pinned packages, type-checks, tests in the Workers runtime and performs a Wrangler dry-run. No actual Facebook or Telegram credentials are required for unit tests and outbound network is mocked.
 3. Run **Actions → Bootstrap TuiBot from GitHub → Run workflow** from `main`.
-4. Approve the protected `production` deployment. The pipeline validates secret names/format and bot authentication first; then provisions resources, saves their non-secret IDs, generates real `wrangler.generated.json`, uploads a non-live version, maps secrets, applies migrations and activates the returned version ID using `versions deploy <version_id>@100% -y`.
+4. Approve the protected `production` deployment. The pipeline validates secret names/format and bot authentication first; then discovers/provisions reserved resources, passes their non-secret IDs between steps, generates real `wrangler.generated.json`, uploads a non-live version, maps secrets, applies migrations and activates the returned version ID using `versions deploy <version_id>@100% -y`.
 5. It obtains the verified URL, waits briefly for `/healthz`, sets `https://…/telegram/webhook` with `allowed_updates=["message"]`, then checks `getWebhookInfo`.
 6. Post a supported public link in the test group. Media must appear in that original topic, not an unassociated group message.
 
