@@ -10,7 +10,7 @@ export interface Env {
 }
 
 export type SourceKind = "photo_post" | "reel" | "story";
-export type SourceProvider = "facebook" | "instagram" | "twitter";
+export type SourceProvider = "facebook" | "instagram" | "threads" | "tiktok" | "twitter";
 
 export interface SourceLink {
   originalUrl: string;
@@ -43,7 +43,11 @@ export interface MediaCandidate {
     | "instagram_photo"
     | "instagram_video"
     | "twitter_photo"
-    | "twitter_video";
+    | "twitter_video"
+    | "threads_photo"
+    | "threads_video"
+    | "tiktok_photo"
+    | "tiktok_video";
   width?: number;
   height?: number;
 }

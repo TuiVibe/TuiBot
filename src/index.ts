@@ -116,7 +116,7 @@ async function adminCommand(env: Env, message: TelegramMessage, text: string, ad
     await sendTopicMessage(
       env.TELEGRAM_BOT_TOKEN,
       topic,
-      "TuiBot gửi ảnh/video Facebook công khai vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel.",
+      "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel.",
     );
   }
 }

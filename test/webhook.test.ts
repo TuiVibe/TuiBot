@@ -133,6 +133,33 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     expect(String(payloads[0]?.text)).toContain("⏳");
   });
 
+  it("recognizes Threads and TikTok links and queues them with the right provider", async () => {
+    network.use(http.post("https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage", async () => {
+      return HttpResponse.json({ ok: true, result: { message_id: 778 } });
+    }));
+    const threads = groupUpdate(502_006, 92);
+    threads.message.text = "https://www.threads.com/@demo_threads/post/SynthThread1?xmt=abc";
+    expect((await callWebhook(threads)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(1);
+    expect(queuedMessages()[0]?.links[0]).toMatchObject({
+      originalUrl: "https://www.threads.com/@demo_threads/post/SynthThread1",
+      canonicalUrl: "https://www.threads.com/@demo_threads/post/SynthThread1",
+      kind: "photo_post",
+      provider: "threads",
+    });
+
+    const tiktok = groupUpdate(502_007, 93);
+    tiktok.message.text = "https://www.tiktok.com/@i/photo/7000000000000000002?lang=en";
+    expect((await callWebhook(tiktok)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(2);
+    expect(queuedMessages()[1]?.links[0]).toMatchObject({
+      originalUrl: "https://www.tiktok.com/@i/photo/7000000000000000002",
+      canonicalUrl: "https://www.tiktok.com/@i/photo/7000000000000000002",
+      kind: "photo_post",
+      provider: "tiktok",
+    });
+  });
+
   it("drops an invalid secret without a queue operation", async () => {
     expect((await callWebhook(groupUpdate(500_001, null), "incorrect-secret")).status).toBe(200);
     expect(queuedMessages()).toHaveLength(0);

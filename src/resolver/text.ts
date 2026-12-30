@@ -1,0 +1,43 @@
+export function cleanCaptionText(value: string | undefined): string | undefined {
+  const cleaned = (value || "")
+    .replaceAll("\r", "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return cleaned || undefined;
+}
+
+const STATS_LINE = /^\s*(?:[^\p{L}\p{N}\s]+\s*\d[\d.,KkMm]*\s*){2,}$/u;
+
+function isStatsLine(line: string): boolean {
+  return STATS_LINE.test(line.trim());
+}
+
+/** OGInstagram places its engagement counts before the caption. */
+export function stripLeadingStats(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const lines = value.replaceAll("\r", "").split("\n");
+  if (lines.length && isStatsLine(lines[0]!)) {
+    lines.shift();
+    while (lines.length && !lines[0]!.trim()) lines.shift();
+  }
+  return cleanCaptionText(lines.join("\n"));
+}
+
+/** FzThreads appends its engagement counts after the caption. */
+export function stripTrailingStats(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const lines = value.replaceAll("\r", "").split("\n");
+  while (lines.length && !lines[lines.length - 1]!.trim()) lines.pop();
+  if (lines.length && isStatsLine(lines[lines.length - 1]!)) {
+    lines.pop();
+    while (lines.length && !lines[lines.length - 1]!.trim()) lines.pop();
+  }
+  return cleanCaptionText(lines.join("\n"));
+}
+
+export function stripSuffix(value: string | undefined, suffix: string): string | undefined {
+  const cleaned = cleanCaptionText(value);
+  if (!cleaned) return undefined;
+  return cleaned.endsWith(suffix) ? cleanCaptionText(cleaned.slice(0, -suffix.length)) : cleaned;
+}

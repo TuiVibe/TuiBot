@@ -2,6 +2,8 @@ import type { SourceKind, SourceLink, SourceProvider } from "./types.ts";
 
 const FACEBOOK_HOSTS = new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com"]);
 const INSTAGRAM_HOSTS = new Set(["instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am"]);
+const THREADS_HOSTS = new Set(["threads.com", "www.threads.com", "m.threads.com", "threads.net", "www.threads.net", "m.threads.net"]);
+const TIKTOK_HOSTS = new Set(["tiktok.com", "www.tiktok.com", "m.tiktok.com", "vt.tiktok.com", "vm.tiktok.com"]);
 const TWITTER_HOSTS = new Set(["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "m.twitter.com"]);
 
 interface ParsedLink {
@@ -22,12 +24,20 @@ function isInstagramHost(hostname: string): boolean {
   return INSTAGRAM_HOSTS.has(hostname);
 }
 
+function isThreadsHost(hostname: string): boolean {
+  return THREADS_HOSTS.has(hostname);
+}
+
+function isTikTokHost(hostname: string): boolean {
+  return TIKTOK_HOSTS.has(hostname);
+}
+
 function isTwitterHost(hostname: string): boolean {
   return TWITTER_HOSTS.has(hostname);
 }
 
 function isSocialHost(hostname: string): boolean {
-  return isFacebookHost(hostname) || isInstagramHost(hostname) || isTwitterHost(hostname);
+  return isFacebookHost(hostname) || isInstagramHost(hostname) || isThreadsHost(hostname) || isTikTokHost(hostname) || isTwitterHost(hostname);
 }
 
 function basicUrl(value: string): URL | null {
@@ -78,13 +88,13 @@ function parseInstagramUrl(value: string): ParsedLink | null {
   if ((match = path.match(/^\/p\/([A-Za-z0-9_-]+)$/))) {
     kind = "photo_post";
     canonicalPath = `/p/${match[1]}/`;
-  } else if ((match = path.match(/^\/(reel|reels|tv)\/([A-Za-z0-9_-]+)$/))) {
+  } else if ((match = path.match(/^\/(?:reel|reels|tv)\/([A-Za-z0-9_-]+)$/))) {
     kind = "reel";
-    canonicalPath = `/${match[1] === "tv" ? "tv" : "reel"}/${match[2]}/`;
+    canonicalPath = `/reel/${match[1]}/`;
   } else if ((match = path.match(/^\/(?:[A-Za-z0-9_.]+)\/p\/([A-Za-z0-9_-]+)$/))) {
     kind = "photo_post";
     canonicalPath = `/p/${match[1]}/`;
-  } else if ((match = path.match(/^\/(?:[A-Za-z0-9_.]+)\/(?:reel|reels)\/([A-Za-z0-9_-]+)$/))) {
+  } else if ((match = path.match(/^\/(?:[A-Za-z0-9_.]+)\/(?:reel|reels|tv)\/([A-Za-z0-9_-]+)$/))) {
     kind = "reel";
     canonicalPath = `/reel/${match[1]}/`;
   } else if ((match = path.match(/^\/stories\/([A-Za-z0-9_.]+)\/(\d+)$/))) {
@@ -93,6 +103,46 @@ function parseInstagramUrl(value: string): ParsedLink | null {
   }
   if (!kind || !canonicalPath) return null;
   return { url: `https://www.instagram.com${canonicalPath}`, kind, provider: "instagram" };
+}
+
+function parseThreadsUrl(value: string): ParsedLink | null {
+  const url = basicUrl(value);
+  if (!url || !isThreadsHost(normalizedHost(url))) return null;
+  const path = url.pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+  let canonicalPath: string | null = null;
+  let match: RegExpMatchArray | null;
+  if ((match = path.match(/^\/@([A-Za-z0-9_.]+)\/post\/([A-Za-z0-9_-]+)$/))) {
+    canonicalPath = `/@${match[1]}/post/${match[2]}`;
+  } else if ((match = path.match(/^\/t\/([A-Za-z0-9_-]+)$/))) {
+    canonicalPath = `/t/${match[1]}`;
+  } else if ((match = path.match(/^\/share\/([A-Za-z0-9_-]+)$/))) {
+    canonicalPath = `/share/${match[1]}`;
+  }
+  if (!canonicalPath) return null;
+  return { url: `https://www.threads.com${canonicalPath}`, kind: "photo_post", provider: "threads" };
+}
+
+function parseTikTokUrl(value: string): ParsedLink | null {
+  const url = basicUrl(value);
+  if (!url || !isTikTokHost(normalizedHost(url))) return null;
+  const host = normalizedHost(url);
+  const path = url.pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+  let canonicalPath: string | null = null;
+  let kind: SourceKind = "photo_post";
+  let match: RegExpMatchArray | null;
+  if ((match = path.match(/^\/@([A-Za-z0-9_.]+)\/(video|photo)\/(\d{2,20})$/))) {
+    canonicalPath = `/@${match[1]}/${match[2]}/${match[3]}`;
+    kind = match[2] === "video" ? "reel" : "photo_post";
+  } else if ((match = path.match(/^\/t\/([A-Za-z0-9_-]+)$/))) {
+    canonicalPath = `/t/${match[1]}`;
+  } else if ((match = path.match(/^\/v\/(\d+)\.html$/))) {
+    canonicalPath = `/@i/video/${match[1]}`;
+    kind = "reel";
+  } else if ((host === "vm.tiktok.com" || host === "vt.tiktok.com") && (match = path.match(/^\/([A-Za-z0-9_-]+)$/))) {
+    canonicalPath = `/t/${match[1]}`;
+  }
+  if (!canonicalPath) return null;
+  return { url: `https://www.tiktok.com${canonicalPath}`, kind, provider: "tiktok" };
 }
 
 function parseTwitterUrl(value: string): ParsedLink | null {
@@ -121,7 +171,7 @@ export function canonicalFacebookUrl(value: string): { url: string; kind: Source
 }
 
 export function canonicalSocialUrl(value: string): ParsedLink | null {
-  return parseFacebookUrl(value) ?? parseInstagramUrl(value) ?? parseTwitterUrl(value);
+  return parseFacebookUrl(value) ?? parseInstagramUrl(value) ?? parseThreadsUrl(value) ?? parseTikTokUrl(value) ?? parseTwitterUrl(value);
 }
 
 export function extractSocialLinks(message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities">): SourceLink[] {

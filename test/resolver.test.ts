@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseOpenGraph, pickHighestVideoCandidate } from "../src/resolver/policy.ts";
 import { validateFacebookMediaUrl } from "../src/resolver/facebed.ts";
 import { validateMediaUrl } from "../src/resolver/media-url.ts";
+import { stripLeadingStats, stripTrailingStats } from "../src/resolver/text.ts";
 import type { MediaCandidate } from "../src/types.ts";
 
 describe("Resolver and source quality policy", () => {
@@ -22,9 +23,23 @@ describe("Resolver and source quality policy", () => {
     expect(() => validateFacebookMediaUrl("http://scontent.xx.fbcdn.net/video.mp4")).toThrow();
     expect(validateFacebookMediaUrl("https://scontent.xx.fbcdn.net/video.mp4?token=valid").hostname).toBe("scontent.xx.fbcdn.net");
     expect(validateMediaUrl("instagram", "https://instagramfix.com/images/ABC/1").hostname).toBe("instagramfix.com");
+    expect(validateMediaUrl("instagram", "https://oginstagram.com/offload/ABC/1?v=2").hostname).toBe("oginstagram.com");
     expect(validateMediaUrl("instagram", "https://scontent.cdninstagram.com/v/file.jpg").hostname).toBe("scontent.cdninstagram.com");
+    expect(validateMediaUrl("threads", "https://fzthreads.com/m/ABC/0").hostname).toBe("fzthreads.com");
+    expect(validateMediaUrl("threads", "https://scontent-iad3-1.cdninstagram.com/v/file.mp4").hostname).toBe("scontent-iad3-1.cdninstagram.com");
+    expect(validateMediaUrl("tiktok", "https://tnktok.com/generate/video/123.mp4").hostname).toBe("tnktok.com");
+    expect(validateMediaUrl("tiktok", "https://v16m-default.tiktokcdn-us.com/video.mp4").hostname).toBe("v16m-default.tiktokcdn-us.com");
+    expect(validateMediaUrl("tiktok", "https://proxy.embedez.com/advanced.mp4").hostname).toBe("proxy.embedez.com");
     expect(validateMediaUrl("twitter", "https://video.twimg.com/v/video.mp4").hostname).toBe("video.twimg.com");
     expect(() => validateMediaUrl("twitter", "https://twimg.com.attacker.example/video.mp4")).toThrow();
+    expect(() => validateMediaUrl("threads", "https://fzthreads.com.evil.example/m/ABC/0")).toThrow();
+    expect(() => validateMediaUrl("tiktok", "https://tnktok.com.evil.example/video.mp4")).toThrow();
+  });
+
+  it("removes provider engagement stats without removing post text", () => {
+    expect(stripLeadingStats("❤ 9  💬 8\n\nA caption")).toBe("A caption");
+    expect(stripTrailingStats("A caption\n\n❤ 602  💬 0  🔁 3  ↗ 27")).toBe("A caption");
+    expect(stripLeadingStats("9 likes and 8 comments are useful")).toBe("9 likes and 8 comments are useful");
   });
 
   it("handles meta attributes in either order and decodes HTML entities", () => {

@@ -79,7 +79,41 @@ describe("InstagramFix resolver", () => {
     network.use(
       http.get("https://instagramfix.com/p/MISSING/", () => HttpResponse.redirect("https://www.instagram.com/p/MISSING/", 302)),
       http.get("https://www.instagram.com/p/MISSING/", () => HttpResponse.html("<html>Instagram login page</html>")),
+      http.get("https://instagramfix.com/images/MISSING/1", () => new HttpResponse(null, { status: 404 })),
     );
     await expect(resolveInstagramfix(link("photo_post", "/p/MISSING/"))).rejects.toMatchObject({ code: "access_denied" });
+  });
+
+  it("falls back to the public InstagramFix media endpoint when the embed page says the reel is login-restricted", async () => {
+    network.use(
+      http.get("https://instagramfix.com/reel/LOGINREEL/", () => HttpResponse.html(
+        '<meta property="og:title" content="Instagramfix"><meta property="og:description" content="This video couldn\'t be loaded - it may be login-restricted.">',
+      )),
+      http.get("https://instagramfix.com/images/LOGINREEL/1", () => new HttpResponse(null, {
+        status: 206,
+        headers: { "content-type": "video/mp4", "content-range": "bytes 0-0/2830802" },
+      })),
+    );
+    const post = await resolveInstagramfix(link("reel", "/reel/LOGINREEL/"));
+    expect(post.media).toHaveLength(1);
+    expect(post.media[0]).toMatchObject({ kind: "video", sourceField: "instagram_video" });
+    expect(post.author).toBeUndefined();
+    expect(post.description).toBeUndefined();
+  });
+
+  it("falls back to a public InstagramFix image when OG metadata is unavailable", async () => {
+    network.use(
+      http.get("https://instagramfix.com/p/LOGINPHOTO/", () => HttpResponse.html(
+        '<meta property="og:title" content="Instagramfix"><meta property="og:description" content="This post couldn\'t be loaded.">',
+      )),
+      http.get("https://instagramfix.com/images/LOGINPHOTO/1", () => new HttpResponse(null, {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      })),
+      http.get("https://instagramfix.com/images/LOGINPHOTO/2", () => new HttpResponse(null, { status: 404 })),
+    );
+    const post = await resolveInstagramfix(link("photo_post", "/p/LOGINPHOTO/"));
+    expect(post.media).toHaveLength(1);
+    expect(post.media[0]).toMatchObject({ kind: "image", sourceField: "instagram_photo" });
   });
 });

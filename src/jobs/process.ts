@@ -47,7 +47,7 @@ async function processLink(env: Env, job: LinkJob, canonicalUrl: string, canRetr
     const config = runtimeConfig(env);
     const post = await resolvePost(link, config.facebedOrigin);
     if (post.completeness === "truncated") {
-      if (!config.allowPartial) throw new OperationError("Facebed exposes only a partial album", "truncated", false);
+      if (!config.allowPartial) throw new OperationError("The resolver exposes only a partial album", "truncated", false);
       await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages.truncated!);
     }
     const media = await resolveMedia(post);

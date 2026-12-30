@@ -73,7 +73,7 @@ export const limitationMessages: Record<string, string> = {
   access_denied: "Nội dung yêu cầu quyền truy cập. Bot chỉ xử lý nội dung công khai, không dùng cookie/tài khoản.",
   truncated: "Bài này có nhiều ảnh hơn giới hạn dịch vụ trả về nên bot không gửi album bị thiếu như thể đã đủ.",
   not_best_quality: "Không lấy được bản video HD phù hợp. Bot không âm thầm chuyển sang SD.",
-  too_large: "Video này vượt giới hạn 50 MB của Telegram Bot API. Cloudflare Free không ghép/transcode video.",
+  too_large: "Video vượt giới hạn gửi URL trực tiếp 20 MB (hoặc quá giới hạn Bot API). Cloudflare Free không ghép/transcode video.",
   invalid_media: "Nguồn trả media không hợp lệ, không tương thích Telegram hoặc URL đã hết hạn.",
   telegram_retryable: "Telegram đang giới hạn/lỗi tạm thời. Bot sẽ thử lại có giới hạn.",
   retry_exhausted: "Không tải được sau các lần thử. Vui lòng thử link khác hoặc nhờ admin kiểm tra trạng thái job.",

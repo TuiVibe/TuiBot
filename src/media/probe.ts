@@ -10,12 +10,14 @@ export interface MediaProbe extends ResolvedMedia {
 
 export async function resolveMedia(post: ResolvedPost, fetcher: typeof fetch = fetch): Promise<ResolvedMedia[]> {
   const provider = post.link.provider;
-  const videos = pickHighestVideoCandidate(post.media);
-  if (post.link.kind === "reel" && !videos.length && post.media.some((media) => media.kind === "video")) {
-    throw new OperationError("The resolver did not preserve an available HD video candidate", "not_best_quality", false);
+  if (post.link.kind === "reel" && !post.media.some((media) => media.kind === "video")) {
+    throw new OperationError("The resolver did not expose a video for this reel", "no_media", false);
   }
-  // InstagramFix exposes each carousel item as a distinct image/video; keep all of them.
-  const candidates = provider === "instagram" && post.link.kind === "photo_post"
+  const videos = pickHighestVideoCandidate(post.media);
+  // Instagram, Threads and TikTok can expose mixed photo/video galleries. Keep
+  // every item in order instead of reducing the post to one video.
+  const preserveGallery = (provider === "instagram" || provider === "threads" || provider === "tiktok") && post.link.kind === "photo_post";
+  const candidates = preserveGallery
     ? post.media
     : videos.length ? [videos[0]!] : post.link.kind === "story"
       ? post.media.some((media) => media.kind === "video") ? [post.media.find((media) => media.kind === "video")!] : post.media.slice(0, 1)
@@ -49,7 +51,7 @@ export async function resolveMedia(post: ResolvedPost, fetcher: typeof fetch = f
       const finalUrl = new URL(response.url || url.href);
       validateMediaUrl(provider, finalUrl.href);
       results.push({
-        kind: candidate.kind, sourceUrl: url.href, canonicalUrl: post.link.canonicalUrl,
+        kind: candidate.kind, sourceUrl: finalUrl.href, canonicalUrl: post.link.canonicalUrl,
         size, contentType, width: candidate.width,
       });
     } finally {
@@ -62,8 +64,13 @@ export async function resolveMedia(post: ResolvedPost, fetcher: typeof fetch = f
 
 async function probeMedia(provider: SourceProvider, url: URL, fetcher: typeof fetch): Promise<Response> {
   const signal = AbortSignal.timeout(15_000);
-  if (provider === "instagram") {
-    return fetcher(url, { method: "GET", headers: { range: "bytes=0-0" }, redirect: "follow", signal });
+  if (provider === "instagram" || provider === "threads" || provider === "tiktok") {
+    return fetcher(url, {
+      method: "GET",
+      headers: { range: "bytes=0-0", "user-agent": "TelegramBot (like TwitterBot)" },
+      redirect: "follow",
+      signal,
+    });
   }
   const response = await fetcher(url, { method: "HEAD", redirect: "follow", signal });
   if (response.status === 405 || response.status === 403) {

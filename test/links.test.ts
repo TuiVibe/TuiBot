@@ -80,8 +80,35 @@ describe("Facebook URL extraction", () => {
     expect(canonicalSocialUrl("https://x.com/DemoAccount")).toBeNull();
   });
 
+  it("recognizes Threads and TikTok post links", () => {
+    expect(canonicalSocialUrl("https://www.threads.com/@demo_threads/post/SynthThread1?xmt=abc")).toEqual({
+      url: "https://www.threads.com/@demo_threads/post/SynthThread1",
+      kind: "photo_post",
+      provider: "threads",
+    });
+    expect(canonicalSocialUrl("https://threads.net/@demo_threads2/post/SynthThread2")?.url).toBe("https://www.threads.com/@demo_threads2/post/SynthThread2");
+    expect(canonicalSocialUrl("https://www.threads.com/t/SynthThread2")?.kind).toBe("photo_post");
+    expect(canonicalSocialUrl("https://www.tiktok.com/@demo_clip/video/7000000000000000001?lang=en")).toEqual({
+      url: "https://www.tiktok.com/@demo_clip/video/7000000000000000001",
+      kind: "reel",
+      provider: "tiktok",
+    });
+    expect(canonicalSocialUrl("https://www.tiktok.com/@i/photo/7000000000000000002")).toEqual({
+      url: "https://www.tiktok.com/@i/photo/7000000000000000002",
+      kind: "photo_post",
+      provider: "tiktok",
+    });
+    expect(canonicalSocialUrl("https://vm.tiktok.com/ZMabc123/")).toEqual({
+      url: "https://www.tiktok.com/t/ZMabc123",
+      kind: "photo_post",
+      provider: "tiktok",
+    });
+    expect(canonicalSocialUrl("https://www.tiktok.com/@creator")).toBeNull();
+    expect(canonicalSocialUrl("https://www.threads.com/@creator/")).toBeNull();
+  });
+
   it("extracts mixed social links and detects unsupported social URLs", () => {
-    const links = extractSocialLinks({ text: "IG https://www.instagram.com/p/SynthPost002/ and X https://x.com/jack/status/20 and FB https://www.facebook.com/share/p/1DemoFbPost/" });
+    const links = extractSocialLinks({ text: "IG https://www.instagram.com/p/SynthPost002/ and X https://x.com/jack/status/20 and FB https://www.facebook.com/share/p/1DemoFbPost/ and TH https://www.threads.com/@demo_threads/post/SynthThread1 and TT https://www.tiktok.com/@i/photo/7000000000000000002" });
     expect(links.map((link) => [link.provider, link.position])).toEqual([
       ["instagram", 0],
       ["twitter", 1],
@@ -89,6 +116,8 @@ describe("Facebook URL extraction", () => {
     ]);
     expect(hasSocialUrl({ text: "https://www.instagram.com/someprofile/" })).toBe(true);
     expect(hasSocialUrl({ text: "https://x.com/DemoAccount" })).toBe(true);
+    expect(hasSocialUrl({ text: "https://www.threads.com/@creator/" })).toBe(true);
+    expect(hasSocialUrl({ text: "https://www.tiktok.com/@creator" })).toBe(true);
     expect(hasSocialUrl({ text: "https://example.com/p/abc/" })).toBe(false);
     expect(hasFacebookUrl({ text: "https://www.instagram.com/p/SynthPost002/" })).toBe(false);
   });
