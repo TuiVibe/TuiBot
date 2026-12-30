@@ -39,11 +39,23 @@ export function validateFacebookMediaUrl(value: string): URL {
 }
 
 export function validateInstagramMediaUrl(value: string): URL {
-  return validateWith(value, INSTAGRAM_SOURCES, "an Instagram media source");
+  const url = validateWith(value, INSTAGRAM_SOURCES, "an Instagram media source");
+  rejectStaticPlaceholder(url);
+  return url;
 }
 
 export function validateThreadsMediaUrl(value: string): URL {
-  return validateWith(value, THREADS_SOURCES, "a Threads media source");
+  const url = validateWith(value, THREADS_SOURCES, "a Threads media source");
+  rejectStaticPlaceholder(url);
+  return url;
+}
+
+/** Static Instagram assets (profile pictures, login art) are never post media. */
+function rejectStaticPlaceholder(url: URL): void {
+  const host = url.hostname.toLowerCase();
+  if (host === "static.cdninstagram.com" || host.endsWith(".static.cdninstagram.com") || url.pathname.startsWith("/rsrc.php")) {
+    throw new OperationError("Media URL is a static UI asset, not post media", "invalid_media", false);
+  }
 }
 
 export function validateTikTokMediaUrl(value: string): URL {

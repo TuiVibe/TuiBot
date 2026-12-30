@@ -177,4 +177,14 @@ describe("Threads resolvers", () => {
     )));
     await expect(resolveViewThreads(threadsLink("EMPTY"))).rejects.toMatchObject({ code: "no_media" });
   });
+
+  it("rejects the ViewThreads login placeholder image instead of sending a static rsrc asset", async () => {
+    network.use(http.get("https://www.viewthreads.com/@alice/post/LOGIN", () => HttpResponse.html([
+      '<meta property="og:title" content="• 登入 (@alice) on Threads">',
+      '<meta property="og:description" content="加入 Threads 即可分享意見。">',
+      '<meta property="og:image" content="https://static.cdninstagram.com/rsrc.php/yd/r/placeholder.webp">',
+      '<meta name="twitter:image" content="https://static.cdninstagram.com/rsrc.php/yd/r/placeholder.webp">',
+    ].join(""))));
+    await expect(resolveViewThreads(threadsLink("LOGIN"))).rejects.toMatchObject({ code: "no_media" });
+  });
 });
