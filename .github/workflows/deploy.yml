@@ -19,7 +19,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: tuibot-production
@@ -32,7 +31,7 @@ jobs:
 
   production:
     needs: validate
-    if: needs.validate.result == 'success' && github.ref == 'refs/heads/main' && (inputs.provision == true || vars.D1_DATABASE_ID != '')
+    if: needs.validate.result == 'success' && github.ref == 'refs/heads/main' && (inputs.provision == true || github.event_name == 'push')
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -41,7 +40,6 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
       TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
       ALLOW_PARTIAL: ${{ vars.ALLOW_PARTIAL || 'false' }}
       BROWSER_ENABLED: false
@@ -70,10 +68,8 @@ jobs:
           else
             node scripts/ci/cloudflare-resources.mjs
           fi
-      # GITHUB_ENV is exported to subsequent steps, not to another command
-      # inside this same step. Keep the resource-variable update separate.
-      - name: Save resource IDs as non-secret GitHub variables
-        run: node scripts/ci/repository-variables.mjs
+      # Resolve reserved resources directly in Cloudflare. GITHUB_ENV passes
+      # their IDs to following steps; no GitHub PAT or variable writes are needed.
       - name: Validate Telegram bot before changing the live Worker
         run: node --input-type=module -e "import {telegramApi} from './scripts/ci/lib.mjs'; await telegramApi('getMe', {}); console.log('Telegram Bot token is valid.')"
       - name: Generate production bindings and check the package

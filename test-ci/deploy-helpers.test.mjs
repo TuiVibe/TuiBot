@@ -19,7 +19,7 @@ const secretsForTest = {
   ALLOWED_CHAT_IDS: "-1001234567890",
 };
 
-function validation(provision, missingIds = false) {
+function validation(provision, missingIds = false, invalidId = false) {
   const output = execFileSync(process.execPath, ["scripts/ci/validate-setup.mjs"], {
     cwd: root,
     encoding: "utf8",
@@ -30,7 +30,7 @@ function validation(provision, missingIds = false) {
       BROWSER_ENABLED: "false",
       ALLOW_PARTIAL: "false",
       PROVISION: provision ? "true" : "false",
-      D1_DATABASE_ID: provision || missingIds ? "" : databaseId,
+      D1_DATABASE_ID: invalidId ? "not-a-cloudflare-id" : provision || missingIds ? "" : databaseId,
       JOBS_QUEUE_ID: provision || missingIds ? "" : jobsId,
       DLQ_QUEUE_ID: provision || missingIds ? "" : dlqId,
       GITHUB_ENV: "",
@@ -49,13 +49,14 @@ test("Cloudflare compact Queue IDs are valid while D1 keeps canonical UUIDs", as
   assert.equal(isResourceIdentifier("JOBS_QUEUE_ID", "not-a-cloudflare-id"), false);
 });
 
-test("first bootstrap accepts missing resource UUIDs only during provisioning", () => {
+test("resource IDs can be discovered without cached GitHub variables", () => {
   assert.doesNotThrow(() => validation(true));
   assert.doesNotThrow(() => validation(false));
 });
 
-test("ordinary deployment still rejects missing resource UUIDs", () => {
-  assert.throws(() => validation(false, true), /D1_DATABASE_ID is missing or has an invalid Cloudflare resource identifier/);
+test("missing resource cache is allowed but an invalid configured ID is rejected", () => {
+  assert.doesNotThrow(() => validation(false, true));
+  assert.throws(() => validation(false, false, true), /D1_DATABASE_ID has an invalid Cloudflare resource identifier/);
 });
 
 function fakeEnvironment() {
@@ -73,7 +74,7 @@ function fakeEnvironment() {
   }
   process.env.GITHUB_ENV = join(directory, "github-env");
   process.env.GITHUB_OUTPUT = join(directory, "github-output");
-  Object.assign(process.env, secretsForTest, { GITHUB_REPOSITORY: "TuiVibe/TuiBot", GITHUB_TOKEN: "dummy-github-token-not-real" });
+  Object.assign(process.env, secretsForTest);
   return {
     directory,
     cleanup() {
@@ -99,10 +100,6 @@ test("resource creation writes IDs to the next job and never hits real APIs", as
       let body;
       if (init.body) body = JSON.parse(init.body);
       requests.push({ hostname: target.hostname, path: target.pathname, method, body });
-      if (target.hostname === "api.github.com") {
-        // Lookup says this non-secret variable is new; then accept its update.
-        return new Response("{}", { status: method === "GET" ? 404 : 201 });
-      }
       assert.equal(target.hostname, "api.cloudflare.com");
       if (method === "GET") return Response.json({ success: true, result: [] });
       if (target.pathname.endsWith("/d1/database")) {
@@ -122,13 +119,7 @@ test("resource creation writes IDs to the next job and never hits real APIs", as
     assert.match(handoff, new RegExp(`D1_DATABASE_ID=${databaseId}`));
     assert.match(handoff, new RegExp(`JOBS_QUEUE_ID=${jobsId}`));
     assert.match(handoff, new RegExp(`DLQ_QUEUE_ID=${dlqId}`));
-    for (const [name, value] of Object.entries({ D1_DATABASE_ID: databaseId, JOBS_QUEUE_ID: jobsId, DLQ_QUEUE_ID: dlqId })) {
-      process.env[name] = value;
-    }
-    await import("../scripts/ci/repository-variables.mjs?test-first-provision");
-    const updates = requests.filter((entry) => entry.hostname === "api.github.com" && ["POST", "PATCH"].includes(entry.method));
-    assert.equal(updates.length, 3);
-    assert.equal(new Set(updates.map((entry) => entry.body.value)).size, 3);
+    assert.ok(requests.every((entry) => entry.hostname === "api.cloudflare.com"));
   } finally {
     fixture.cleanup();
   }
@@ -137,7 +128,6 @@ test("resource creation writes IDs to the next job and never hits real APIs", as
 test("existing reserved resources are reused without creating new ones", async () => {
   const fixture = fakeEnvironment();
   const posts = [];
-  Object.assign(process.env, { D1_DATABASE_ID: databaseId, JOBS_QUEUE_ID: jobsId, DLQ_QUEUE_ID: dlqId });
   try {
     globalThis.fetch = async (url, init = {}) => {
       const target = new URL(url);
@@ -153,7 +143,7 @@ test("existing reserved resources are reused without creating new ones", async (
           ];
       return Response.json({ success: true, result });
     };
-    process.argv = [process.execPath, "cloudflare-resources.mjs", "--setup"];
+    process.argv = [process.execPath, "cloudflare-resources.mjs"];
     await import("../scripts/ci/cloudflare-resources.mjs?test-existing-provision");
     assert.equal(posts.length, 0);
     const handoff = readFileSync(process.env.GITHUB_ENV, "utf8");

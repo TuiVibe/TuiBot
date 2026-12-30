@@ -17,8 +17,8 @@ if (dryRun) {
   booleanVariable(process.env.BROWSER_ENABLED, 'BROWSER_ENABLED');
   if (process.env.BROWSER_ENABLED !== 'false') throw new Error('BROWSER_ENABLED must remain false in the public-only Free build');
   booleanVariable(process.env.ALLOW_PARTIAL, 'ALLOW_PARTIAL');
-  const provisioning = process.env.PROVISION === 'true';
   for (const variable of RESOURCE_VARIABLES) {
-    if (!provisioning && !isResourceIdentifier(variable, process.env[variable])) throw new Error(`${variable} is missing or has an invalid Cloudflare resource identifier. Run protected Bootstrap first.`);
+    const configured = process.env[variable];
+    if (configured && !isResourceIdentifier(variable, configured)) throw new Error(`${variable} has an invalid Cloudflare resource identifier. Reconcile it in GitHub/Cloudflare UI.`);
   }
 }
