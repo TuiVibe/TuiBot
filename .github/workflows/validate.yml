@@ -41,5 +41,6 @@ jobs:
         if: failure()
         run: node scripts/ci/report-test-failure.mjs "${RUNNER_TEMP}/deployment-rehearsal.log"
       - run: node --check scripts/ci/diagnose-production.mjs
+      - run: node --check scripts/ci/set-webhook.mjs
       - run: bash -n scripts/ci/verify-health.sh
       - run: ./node_modules/.bin/wrangler deploy --dry-run --config wrangler.generated.json
