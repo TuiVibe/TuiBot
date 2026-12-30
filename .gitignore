@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.dev.vars
+.env
+.env.*
+!.env.example
+.wrangler/
+.vitest/
+coverage/
+wrangler.generated.json
+*.tsbuildinfo
