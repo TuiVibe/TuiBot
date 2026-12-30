@@ -33,7 +33,7 @@ console.log(JSON.stringify({
 async function groupAccess() {
   const { id: botId } = await telegramApi("getMe", {});
   const result = [];
-  for (const [index, chatId] of parseAllowedChats().entries()) {
+  for (const [index, chatId] of parseAllowedChats(process.env.ALLOWED_CHAT_IDS).entries()) {
     try {
       const [chat, member] = await Promise.all([
         telegramApi("getChat", { chat_id: chatId }),
