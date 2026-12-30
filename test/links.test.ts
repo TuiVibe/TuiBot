@@ -80,6 +80,17 @@ describe("Facebook URL extraction", () => {
     expect(canonicalSocialUrl("https://x.com/DemoAccount")).toBeNull();
   });
 
+  it("recognizes group permalink and group post links and canonicalizes them", () => {
+    expect(canonicalSocialUrl("https://www.facebook.com/groups/1000000000000001/permalink/2000000000000001/")).toEqual({
+      url: "https://www.facebook.com/groups/1000000000000001/posts/2000000000000001/",
+      kind: "photo_post",
+      provider: "facebook",
+    });
+    expect(canonicalSocialUrl("https://m.facebook.com/groups/1000000000000001/posts/2000000000000001/?ref=share")?.url)
+      .toBe("https://www.facebook.com/groups/1000000000000001/posts/2000000000000001/");
+    expect(hasFacebookUrl({ text: "https://www.facebook.com/groups/1000000000000001/permalink/2000000000000001/" })).toBe(true);
+  });
+
   it("recognizes Threads and TikTok post links", () => {
     expect(canonicalSocialUrl("https://www.threads.com/@demo_threads/post/SynthThread1?xmt=abc")).toEqual({
       url: "https://www.threads.com/@demo_threads/post/SynthThread1",

@@ -44,6 +44,9 @@ export async function resolveFacebed(link: SourceLink, origin: string, timeoutMs
   }
   if (!media.length) throw new OperationError("Facebed did not expose public media for this URL", "no_media", false);
   const title = (metadata.get("og:title")?.[0] || "").trim();
-  const truncated = !videoUrls.length && imageUrls.length >= 4 && /contains\s+(?:4\+|more)/i.test(title);
+  const allMetadataText = [...metadata.values()].flat().join("\n");
+  const truncated = !videoUrls.length
+    && imageUrls.length >= 4
+    && /contains\s+(?:\d+\+?|more)\s+images/i.test(allMetadataText);
   return { link, media, completeness: truncated ? "truncated" : "complete", author: title || undefined, description: metadata.get("og:description")?.[0]?.trim() || undefined };
 }

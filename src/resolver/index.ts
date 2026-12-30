@@ -1,6 +1,7 @@
 import { OperationError } from "../lib/util.ts";
 import type { ResolvedPost, SourceLink } from "../types.ts";
 import { resolveFacebed } from "./facebed.ts";
+import { resolveFacebookDirect } from "./facebook-direct.ts";
 import { resolveInstagramfix } from "./instagramfix.ts";
 import { resolveOgInstagram } from "./oginstagram.ts";
 import { resolveFzThreads } from "./fzthreads.ts";
@@ -26,7 +27,40 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string): Prom
     return resolveWithFallback([() => resolveFxtiktok(link), () => resolveEmbedEz(link)]);
   }
   if (link.provider === "twitter") return resolveFxEmbed(link);
+  if (link.provider === "facebook") return resolveFacebookWithFallback(link, facebedOrigin);
   return resolveFacebed(link, facebedOrigin);
+}
+
+async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: string): Promise<ResolvedPost> {
+  let facebed: ResolvedPost | null = null;
+  let facebedError: unknown;
+  try {
+    facebed = await resolveFacebed(link, facebedOrigin);
+  } catch (error) {
+    facebedError = error;
+  }
+  if (facebed && facebed.completeness === "complete") return facebed;
+
+  let direct: ResolvedPost | null = null;
+  let directError: unknown;
+  try {
+    direct = await resolveFacebookDirect(link);
+  } catch (error) {
+    directError = error;
+  }
+  if (direct) {
+    if (!facebed) return direct;
+    if (direct.media.length > facebed.media.length || direct.completeness === "complete") {
+      return {
+        ...direct,
+        author: facebed.author ?? direct.author,
+        description: facebed.description ?? direct.description,
+      };
+    }
+    return facebed;
+  }
+  if (facebed) return facebed;
+  throw chooseError([facebedError, directError]);
 }
 
 async function resolveWithFallback(attempts: Resolver[]): Promise<ResolvedPost> {

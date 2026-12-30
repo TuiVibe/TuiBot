@@ -19,6 +19,8 @@ Use live tests manually/infrequently, without abusing Facebed, OGInstagram, Inst
 Post `https://www.facebook.com/share/p/1DemoFbPost/` in topic A.
 
 - [ ] Facebed accessibility from the deployed Cloudflare network is confirmed.
+- [ ] Group permalink `https://www.facebook.com/groups/1000000000000001/permalink/2000000000000001/` is recognized and its complete 9-photo album is sent (Facebed returns 4 + `contains 4+ images`; the direct public HTML fallback recovers the remaining full-resolution images via `media/set`).
+- [ ] Profile post `https://www.facebook.com/1000000000000006/posts/pfbid0DemoStoryFbid0003/` resolves its 3 JPEGs and sends them into the original thread.
 - [ ] Telegram receives the album in topic A, not topic B or the other group.
 - [ ] Inspect the Facebook source: the three images are genuinely the entire original post, not just a preview/truncated subset.
 - [ ] Where the resolver exposes them, the concise caption shows `👤 <author>`, `📝 <post text>` truncated to 50 characters plus `...` when longer, and ends with `🔗 <original source link>`; empty metadata does not create placeholder caption text.
@@ -52,7 +54,7 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 - [ ] `/status`, `/retry`, `/cancel` do not return job data or enqueue work; only `/start` and `/help` answer the configured private admin.
 - [ ] `/help` works only for the configured numeric Telegram user in a private chat and reveals no bot/webhook/admin secret.
 - [ ] Another Telegram user does not receive admin access, even if their group `sender_chat` claims an identity or they are a Telegram group admin.
-- [ ] More than four images with the Facebed `contains 4+ images` marker are rejected or explicitly marked partial according to `ALLOW_PARTIAL`.
+- [ ] More than four images with the Facebed `contains 4+ images` marker are recovered completely by the direct public HTML fallback where possible, or rejected/marked partial according to `ALLOW_PARTIAL`.
 - [ ] Expired/public-unavailable story produces a clear limitation. No secret DTSG/cookie/private GraphQL fallback exists.
 - [ ] Two fresh, public **story photo and video** links are verified before public stories are declared supported rather than experimental.
 - [ ] Video >50 MiB and video lacking a validated direct-URL/MP4 path are rejected before an unsafe download or ambiguous multipart publish.
@@ -62,5 +64,5 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 
 - [ ] Review requests/day, reported invocation CPU time, 128 MiB memory behavior and subrequests for supported examples on Cloudflare Free.
 - [ ] Review Queue operations including retries and dead letters against daily quotas; there are no D1 rows or migrations.
-- [ ] Rate limits and Facebed/OGInstagram/InstagramFix/FzThreads/ViewThreads/FxTikTok/EmbedEZ/FxEmbed uptime issues are logged only with safe error codes, not signed media URLs or tokens.
+- [ ] Rate limits and Facebed/direct Facebook/OGInstagram/InstagramFix/FzThreads/ViewThreads/FxTikTok/EmbedEZ/FxEmbed uptime issues are logged only with safe error codes, not signed media URLs or tokens.
 - [ ] Only after these checks should `ALLOWED_CHAT_IDS` be expanded to regular groups.

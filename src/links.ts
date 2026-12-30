@@ -61,6 +61,7 @@ function parseFacebookUrl(value: string): ParsedLink | null {
   url.hash = "";
   const path = url.pathname.replace(/\/{2,}/g, "/").replace(/\/$/, "") || "/";
   let kind: SourceKind | null = null;
+  let canonicalPath = path;
   if (/^\/stories\/[^/]+(?:\/[^/]+)?(?:\/\d+)?$/i.test(path)) kind = "story";
   if (/^\/share\/p\/[^/]+$/i.test(path)) kind = "photo_post";
   // Generic Facebook share links use a single short code, e.g. /share/1DemoWatchFf/.
@@ -68,13 +69,20 @@ function parseFacebookUrl(value: string): ParsedLink | null {
   if (/^\/share\/(?:r|v)\/[^/]+$/i.test(path) || /^\/reel\/\d+$/i.test(path) || /^\/[^/]+\/(?:videos|reel)\/\d+$/i.test(path)) kind = "reel";
   if (/^\/watch$/i.test(path) && /^\d+$/.test(url.searchParams.get("v") || "")) kind = "reel";
   if (/^\/(?:posts\/pfbid[^/]+|[^/]+\/posts\/[^/]+|permalink\.php)$/i.test(path)) kind = "photo_post";
+  // Public group post links: /groups/<group>/permalink/<post>/ or /groups/<group>/posts/<post>/.
+  // Facebed and the direct fallback both resolve the canonical /posts/ form.
+  const groupPost = path.match(/^\/groups\/([^/]+)\/(?:permalink|posts)\/([^/]+)$/i);
+  if (groupPost) {
+    kind = "photo_post";
+    canonicalPath = `/groups/${groupPost[1]!}/posts/${groupPost[2]!}`;
+  }
   if (!kind) return null;
   if (path !== "watch") {
     if (path === "/permalink.php" && (!/^\d+$/.test(url.searchParams.get("story_fbid") || "") || !/^\d+$/.test(url.searchParams.get("id") || ""))) return null;
     const preserved = ["v", "story_fbid", "id"];
     for (const key of [...url.searchParams.keys()]) if (!preserved.includes(key)) url.searchParams.delete(key);
   }
-  url.pathname = path === "/" ? path : path.endsWith("/") ? path : `${path}/`;
+  url.pathname = canonicalPath.endsWith("/") ? canonicalPath : `${canonicalPath}/`;
   return { url: url.toString(), kind, provider: "facebook" };
 }
 

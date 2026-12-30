@@ -64,6 +64,11 @@ describe("Facebed, CDN media limits and stories", () => {
     expect((await resolveFacebed(photo, "https://facebed.com")).completeness).toBe("truncated");
   });
 
+  it("detects the partial-album marker in og:site_name as Facebed emits it", async () => {
+    mockEmbed(`${imageMeta(4, "Public Author")}<meta property="og:site_name" content="facebed by pi.kt\n88 likes  0 comments  9 shares\ncontains 4+ images">`);
+    expect((await resolveFacebed(photo, "https://facebed.com")).completeness).toBe("truncated");
+  });
+
   it("uses a public story's structured video without a session", async () => {
     mockEmbed('<meta property="og:video" content="https://scontent.xx.fbcdn.net/story.mp4">');
     const post = await resolveFacebed({ ...photo, kind: "story" }, "https://facebed.com");
