@@ -2,8 +2,10 @@ import { OperationError } from "../lib/util.ts";
 import type { ResolvedPost, SourceLink } from "../types.ts";
 import { resolveFacebed } from "./facebed.ts";
 import { resolveFacebookDirect } from "./facebook-direct.ts";
+import { resolveInstagramDirect } from "./instagram-direct.ts";
 import { resolveInstagramfix } from "./instagramfix.ts";
 import { resolveOgInstagram } from "./oginstagram.ts";
+import { resolveThreadsDirect } from "./threads-direct.ts";
 import { resolveFzThreads } from "./fzthreads.ts";
 import { resolveViewThreads } from "./viewthreads.ts";
 import { resolveFxtiktok } from "./fxtiktok.ts";
@@ -14,10 +16,15 @@ type Resolver = () => Promise<ResolvedPost>;
 
 export async function resolvePost(link: SourceLink, facebedOrigin: string): Promise<ResolvedPost> {
   if (link.provider === "instagram") {
-    return resolveWithFallback([() => resolveOgInstagram(link), () => resolveInstagramfix(link)]);
+    return resolveWithFallback([
+      () => resolveInstagramDirect(link),
+      () => resolveOgInstagram(link),
+      () => resolveInstagramfix(link),
+    ]);
   }
   if (link.provider === "threads") {
     return resolveWithFallback([
+      () => resolveThreadsDirect(link),
       () => resolveFzThreads(link, "https://fzthreads.com"),
       () => resolveFzThreads(link, "https://l.fzthreads.com"),
       () => resolveViewThreads(link),

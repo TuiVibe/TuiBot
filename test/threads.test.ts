@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
+import { resolveThreadsDirect } from "../src/resolver/threads-direct.ts";
 import { resolveFzThreads } from "../src/resolver/fzthreads.ts";
 import { resolveViewThreads } from "../src/resolver/viewthreads.ts";
 import { resolvePost } from "../src/resolver/index.ts";
@@ -21,7 +22,97 @@ function mediaResponse(contentType: "image/jpeg" | "video/mp4", size: string): R
   });
 }
 
+function threadsPostHtml(post: object, title = "Alice (@alice) on Threads", description?: string): string {
+  return [
+    `<meta property="og:title" content="${title}">`,
+    ...(description ? [`<meta property="og:description" content="${description}">`] : []),
+    `<script type="application/json" data-sjs>${JSON.stringify({ require: [{ __bbox: { result: { data: { media: post } } } }] })}</script>`,
+  ].join("");
+}
+
 describe("Threads resolvers", () => {
+  it("scrapes a public Threads video directly from the JSON payload", async () => {
+    const post = {
+      code: "THREAD", pk: "1", media_type: 2,
+      user: { username: "alice", full_name: "Alice" },
+      caption: { text: "A Threads video" },
+      video_versions: [
+        { url: "https://scontent.cdninstagram.com/v/low.mp4?x=1", width: 480, height: 360, type: 101 },
+        { url: "https://scontent.cdninstagram.com/v/full.mp4?x=1", width: 772, height: 574, type: 101 },
+      ],
+      image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/v/poster.jpg?x=1", width: 640, height: 476 }] },
+    };
+    network.use(http.get("https://www.threads.com/@alice/post/THREAD", () => HttpResponse.html(threadsPostHtml(post))));
+    const result = await resolveThreadsDirect(threadsLink("THREAD"));
+    expect(result.author).toBe("Alice (@alice)");
+    expect(result.description).toBe("A Threads video");
+    expect(result.completeness).toBe("complete");
+    expect(result.media).toEqual([
+      { url: "https://scontent.cdninstagram.com/v/full.mp4?x=1", kind: "video", sourceField: "threads_video" },
+    ]);
+  });
+
+  it("keeps every carousel item in order and picks the largest image candidate", async () => {
+    const post = {
+      code: "MIX", pk: "2", media_type: 8,
+      user: { username: "alice", full_name: "Alice" },
+      caption: { text: "Mixed gallery" },
+      carousel_media: [
+        {
+          media_type: 1,
+          image_versions2: { candidates: [
+            { url: "https://scontent.cdninstagram.com/v/small.jpg", width: 320, height: 320 },
+            { url: "https://scontent.cdninstagram.com/v/large.jpg", width: 1080, height: 1080 },
+          ] },
+        },
+        {
+          media_type: 2,
+          video_versions: [{ url: "https://scontent.cdninstagram.com/v/clip.mp4", width: 720, height: 1280 }],
+          image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/v/thumb.jpg", width: 640, height: 1136 }] },
+        },
+        {
+          media_type: 1,
+          image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/v/third.jpg", width: 640, height: 800 }] },
+        },
+      ],
+    };
+    network.use(http.get("https://www.threads.com/@alice/post/MIX", () => HttpResponse.html(threadsPostHtml(post))));
+    const result = await resolveThreadsDirect(threadsLink("MIX"));
+    expect(result.media.map((item) => [item.url, item.kind, item.sourceField])).toEqual([
+      ["https://scontent.cdninstagram.com/v/large.jpg", "image", "threads_photo"],
+      ["https://scontent.cdninstagram.com/v/clip.mp4", "video", "threads_video"],
+      ["https://scontent.cdninstagram.com/v/third.jpg", "image", "threads_photo"],
+    ]);
+  });
+
+  it("prefers the direct Threads scraper over FzThreads when it succeeds", async () => {
+    const post = {
+      code: "THREAD", pk: "1", media_type: 1,
+      user: { username: "alice", full_name: "Alice" },
+      caption: { text: "Direct caption" },
+      image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/v/photo.jpg", width: 1080, height: 1350 }] },
+    };
+    let fzCalled = false;
+    network.use(
+      http.get("https://www.threads.com/@alice/post/THREAD", () => HttpResponse.html(threadsPostHtml(post))),
+      http.get("https://fzthreads.com/@alice/post/THREAD", () => {
+        fzCalled = true;
+        return HttpResponse.html(MICRO_HTML);
+      }),
+    );
+    const result = await resolvePost(threadsLink("THREAD"), "https://facebed.com");
+    expect(fzCalled).toBe(false);
+    expect(result.media).toEqual([
+      { url: "https://scontent.cdninstagram.com/v/photo.jpg", kind: "image", sourceField: "threads_photo" },
+    ]);
+    expect(result.description).toBe("Direct caption");
+  });
+
+  it("rejects a Threads direct page without the requested post payload", async () => {
+    network.use(http.get("https://www.threads.com/@alice/post/ERROR", () => HttpResponse.html("<html><title>Threads</title></html>")));
+    await expect(resolveThreadsDirect(threadsLink("ERROR"))).rejects.toMatchObject({ code: "no_media" });
+  });
+
   it("resolves mixed media through FzThreads and keeps all items", async () => {
     network.use(
       http.get("https://fzthreads.com/@alice/post/THREAD", () => HttpResponse.html(MICRO_HTML)),
@@ -57,8 +148,9 @@ describe("Threads resolvers", () => {
     expect(await resolveMedia(post, fakeFetch)).toHaveLength(2);
   });
 
-  it("falls back from FzThreads main host to its legacy host", async () => {
+  it("falls back from the direct Threads page to FzThreads main then legacy host", async () => {
     network.use(
+      http.get("https://www.threads.com/@alice/post/FALLBACK", () => new HttpResponse(null, { status: 404 })),
       http.get("https://fzthreads.com/@alice/post/FALLBACK", () => new HttpResponse(null, { status: 404 })),
       http.get("https://l.fzthreads.com/@alice/post/FALLBACK", () => HttpResponse.html(MICRO_HTML.replaceAll("THREAD", "FALLBACK"))),
       http.get("https://l.fzthreads.com/m/FALLBACK/0", () => mediaResponse("image/jpeg", "1000")),

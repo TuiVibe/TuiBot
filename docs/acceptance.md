@@ -42,8 +42,8 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 
 ## Instagram, Threads, TikTok and X/Twitter
 
-- [ ] Post a public Instagram carousel/photo and reel. Confirm OGInstagram is preferred, its caption/stats are cleaned, and InstagramFix is used only as fallback. Confirm an unavailable/private link or a reel whose video is not exposed produces a clear error rather than sending a thumbnail as a video.
-- [ ] Post public Threads photo, video and mixed video galleries. Confirm FzThreads is preferred (and `l.fzthreads.com`/ViewThreads are fallbacks), media order is preserved, stats are removed from captions, and both videos in a gallery are sent.
+- [ ] Post a public Instagram single-photo post, carousel and reel. Confirm the direct public HTML is tried first and used for a confirmed single FEED photo; `CAROUSEL_ITEM`/`CLIPS` previews fall back to OGInstagram (caption/stats cleaned), and InstagramFix is used only as the next fallback (an unavailable/private link or a reel whose video is not exposed produces a clear error rather than sending a thumbnail as a video).
+- [ ] Post public Threads photo, video and mixed video galleries. Confirm direct Threads JSON (`data.media`) is preferred and FzThreads (`fzthreads.com`, then `l.fzthreads.com`) / ViewThreads are fallbacks; media order is preserved, stats are removed from captions, and both videos in a gallery are sent.
 - [ ] Post a public TikTok video and a public TikTok photo slideshow. Confirm FxTikTok (`tnktok.com`) is preferred and EmbedEZ (`tiktokez.com`) is fallback; confirm MP4 playback and every slideshow image.
 - [ ] Post a public X/Twitter photo tweet and a public video tweet. Confirm media publishes into the original topic, captions include author/text/source link where available, and the video is the highest compatible MP4 returned by FxEmbed.
 - [ ] Confirm unsupported social links (for example an Instagram, Threads or TikTok profile) get the failure reply instead of silence.
