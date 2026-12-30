@@ -22,7 +22,7 @@ Runtime: **TypeScript + Cloudflare Workers Free + D1 + Queues**. Installation, t
 
 ## One-time GitHub configuration
 
-### 1. Add exactly these five repository secrets
+### 1. Add exactly these six repository secrets
 
 Go to **Settings → Secrets and variables → Actions → Secrets**:
 
@@ -33,16 +33,25 @@ Go to **Settings → Secrets and variables → Actions → Secrets**:
 | `TELEGRAM_BOT_TOKEN` | Token created by BotFather |
 | `TELEGRAM_WEBHOOK_SECRET` | Independently generated random secret, 1–256 characters from `A-Z a-z 0-9 _ -`, **not** the bot token |
 | `TELEGRAM_ADMIN_ID` | Your positive numeric Telegram **user ID**, not a username, display name, group ID or `sender_chat.id` |
+| `ALLOWED_CHAT_IDS` | Comma-separated numeric IDs of allowed Telegram supergroups, e.g. `-1001234567890`; kept as a GitHub and Cloudflare secret |
 
-The last three secrets are also installed into the Worker by `cloudflare/wrangler-action` during the protected version upload. They are not committed, stored in D1 or intentionally returned by `/healthz` or admin commands. Do not paste real secrets into issue/chat/documentation.
+`TELEGRAM_WEBHOOK_SECRET` is **your own independently generated password**, not a value Telegram issues. In Windows PowerShell, generate 32 cryptographically random bytes and convert them to a 43-character Base64URL secret:
 
-### 2. Add group configuration
+```powershell
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$bytes = [byte[]]::new(32)
+$rng.GetBytes($bytes)
+$rng.Dispose()
+[Convert]::ToBase64String($bytes).TrimEnd("=").Replace("+", "-").Replace("/", "_")
+```
 
-In the **Variables** tab, set:
+Run this locally and paste the result only into the GitHub Actions secret. This is secret generation, not a local build/test. Do not reuse the printed public example or your bot token. A new random value can be created later for rotation; run a protected deployment afterward so the Worker and webhook stay in sync.
 
-- `ALLOWED_CHAT_IDS`: comma-separated Telegram supergroup IDs, e.g. `-1001234567890`. The first deployment must target a disposable forum test group. Numeric validation happens before Cloudflare resources are created.
-- `ALLOW_PARTIAL`: `false` for the safe default.
-- Optional `CLOUDFLARE_WORKER_URL`: an existing custom HTTPS origin for the same worker. Omit this to use `https://tui-bot.<your-account-subdomain>.workers.dev`.
+### 2. Add deployment variables
+
+In the **Variables** tab, set `ALLOW_PARTIAL=false`. Leave `BROWSER_ENABLED=false` as is: it is explicitly disabled by CI. Do **not** put `ALLOWED_CHAT_IDS` here anymore—it is one of the protected secrets above.
+
+The resource-ID variables are created by Bootstrap. Optional `CLOUDFLARE_WORKER_URL` is the only origin override; it must be an existing custom HTTPS origin for the same worker. Omit it to use `https://tui-bot.<your-account-subdomain>.workers.dev`.
 
 For the standard workers.dev URL, the Cloudflare account must already have a workers.dev subdomain. Bootstrap reads the verified subdomain via Cloudflare API; it never guesses yours. If no subdomain exists, create one at the Workers/workers.dev page in Cloudflare Dashboard, then rerun Bootstrap.
 
