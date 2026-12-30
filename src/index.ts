@@ -4,7 +4,7 @@ import { extractFacebookLinks } from "./links.ts";
 import { processJob } from "./jobs/process.ts";
 import type { Env, LinkJob } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
-import { sendTopicMessage } from "./telegram/publisher.ts";
+import { deleteTopicMessage, sendLoadingPlaceholder, sendTopicMessage } from "./telegram/publisher.ts";
 
 const worker: ExportedHandler<Env, LinkJob> = {
   fetch: async (request: Request<unknown, IncomingRequestCfProperties<unknown>>, env: Env): Promise<Response> => {
@@ -68,11 +68,18 @@ async function handleTelegram(request: Request, env: Env): Promise<Response> {
   if (message.chat.type !== "group" && message.chat.type !== "supergroup" || !config.allowedChats.has(String(message.chat.id))) return new Response("OK");
   const links = extractFacebookLinks(message);
   if (!links.length) return new Response("OK");
+  const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+  const loadingMessageId = await sendLoadingPlaceholder(env.TELEGRAM_BOT_TOKEN, topic, message.message_id);
   const job: LinkJob = {
     id: crypto.randomUUID(), chatId: String(message.chat.id), messageId: message.message_id,
-    threadId: message.message_thread_id ?? null, updateId: update.update_id, links,
+    threadId: message.message_thread_id ?? null, updateId: update.update_id, links, loadingMessageId,
   };
-  await env.JOBS.send(job);
+  try {
+    await env.JOBS.send(job);
+  } catch (error) {
+    if (loadingMessageId !== undefined) await deleteTopicMessage(env.TELEGRAM_BOT_TOKEN, topic.chatId, loadingMessageId).catch(() => undefined);
+    throw error;
+  }
   return new Response("OK");
 }
 

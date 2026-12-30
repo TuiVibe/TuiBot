@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { publishPost } from "../src/telegram/publisher.ts";
+import { publishPost, sendLoadingPlaceholder, editTopicMessage, deleteTopicMessage } from "../src/telegram/publisher.ts";
 import type { ResolvedMedia } from "../src/types.ts";
 
 const media = (size: number | null): ResolvedMedia => ({ kind: "video", sourceUrl: "https://scontent.xx.fbcdn.net/video.mp4", size, contentType: "video/mp4" });
@@ -68,5 +68,38 @@ describe("Telegram topic publisher", () => {
     const neverFetch: typeof fetch = async () => { throw new Error("Unexpected network request"); };
     await expect(publishPost("test", { chatId: "-100", threadId: null }, [media(50 * 1024 * 1024 + 1)], neverFetch)).rejects.toMatchObject({ code: "too_large" });
     await expect(publishPost("test", { chatId: "-100", threadId: null }, [media(null)], neverFetch)).rejects.toMatchObject({ code: "invalid_media" });
+  });
+
+  it("sends a loading reply with the source message id and returns its placeholder id", async () => {
+    let payload: Record<string, unknown> = {};
+    const fakeFetch: typeof fetch = async (input, init) => {
+      expect(new URL(String(input)).pathname.endsWith("/sendMessage")).toBe(true);
+      payload = await new Request(input, init).json() as Record<string, unknown>;
+      return Response.json({ ok: true, result: { message_id: 777 } });
+    };
+    const messageId = await sendLoadingPlaceholder("test", { chatId: "-100123", threadId: 42 }, 555, fakeFetch);
+    expect(messageId).toBe(777);
+    expect(payload).toMatchObject({
+      chat_id: "-100123",
+      message_thread_id: 42,
+      reply_parameters: { message_id: 555, allow_sending_without_reply: true },
+    });
+    expect(String(payload.text)).toContain("⏳");
+    expect(String(payload.text)).toContain("Đang tải nội dung");
+  });
+
+  it("edits and deletes loading placeholders with Telegram message ids", async () => {
+    const calls: { method: string; payload: Record<string, unknown> }[] = [];
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const method = new URL(String(input)).pathname.split("/").pop()!;
+      calls.push({ method, payload: await new Request(input, init).json() as Record<string, unknown> });
+      return Response.json({ ok: true, result: true });
+    };
+    await editTopicMessage("test", "-100123", 777, "error text", fakeFetch);
+    await deleteTopicMessage("test", "-100123", 777, fakeFetch);
+    expect(calls).toEqual([
+      { method: "editMessageText", payload: { chat_id: "-100123", message_id: 777, text: "error text" } },
+      { method: "deleteMessage", payload: { chat_id: "-100123", message_id: 777 } },
+    ]);
   });
 });

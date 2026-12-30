@@ -25,6 +25,7 @@ export interface LinkJob {
   threadId: number | null;
   updateId: number;
   links: SourceLink[];
+  loadingMessageId?: number;
 }
 
 export interface MediaCandidate {

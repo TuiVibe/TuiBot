@@ -3,27 +3,46 @@ import type { Env, LinkJob } from "../types.ts";
 import { runtimeConfig } from "../config.ts";
 import { resolveFacebed } from "../resolver/facebed.ts";
 import { resolveMedia } from "../media/probe.ts";
-import { publishPost, sendTopicMessage } from "../telegram/publisher.ts";
+import { deleteTopicMessage, editTopicMessage, publishPost, sendTopicMessage } from "../telegram/publisher.ts";
 import { captionForPost } from "../telegram/presentation.ts";
 import { limitationMessages } from "../telegram/client.ts";
 
+type LinkResult = { status: "published" } | { status: "failed"; code: string };
+
 export async function processJob(env: Env, job: LinkJob): Promise<void> {
   const config = runtimeConfig(env);
-  if (!config.allowedChats.has(job.chatId)) return;
+  if (!config.allowedChats.has(job.chatId)) {
+    await removeLoadingPlaceholder(env, job);
+    return;
+  }
 
   // Without a database, retrying a partially processed multi-link job could
   // resend media already delivered for an earlier link. Retry the whole job
   // only before any link has been attempted; after that report and finish.
   let attemptedAny = false;
+  let publishedAny = false;
+  const failures: string[] = [];
   for (const link of [...job.links].sort((a, b) => a.position - b.position)) {
-    await processLink(env, job, link.canonicalUrl, !attemptedAny);
+    const result = await processLink(env, job, link.canonicalUrl, !attemptedAny);
+    if (result.status === "published") publishedAny = true;
+    else failures.push(result.code);
     attemptedAny = true;
+  }
+
+  const topic = { chatId: job.chatId, threadId: job.threadId };
+  if (publishedAny) {
+    await removeLoadingPlaceholder(env, job);
+    for (const code of failures) await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, errorText(code));
+  } else if (job.loadingMessageId !== undefined) {
+    await replaceLoadingWithError(env, job, errorText(failures[0] || "unexpected_error"));
+  } else {
+    for (const code of failures) await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, errorText(code));
   }
 }
 
-async function processLink(env: Env, job: LinkJob, canonicalUrl: string, canRetry: boolean): Promise<void> {
-  const topic = { chatId: job.chatId, threadId: job.threadId };
+async function processLink(env: Env, job: LinkJob, canonicalUrl: string, canRetry: boolean): Promise<LinkResult> {
   const link = job.links.find((item) => item.canonicalUrl === canonicalUrl)!;
+  const topic = { chatId: job.chatId, threadId: job.threadId };
   try {
     const config = runtimeConfig(env);
     const post = await resolveFacebed(link, config.facebedOrigin);
@@ -33,18 +52,39 @@ async function processLink(env: Env, job: LinkJob, canonicalUrl: string, canRetr
     }
     const media = await resolveMedia(post);
     await publishPost(env.TELEGRAM_BOT_TOKEN, topic, media, fetch, { caption: captionForPost(post), replyToMessageId: job.messageId });
+    return { status: "published" };
   } catch (error) {
     if (error instanceof OperationError && error.code === "publication_unknown") {
-      await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages.publication_unknown!);
-      return;
+      return { status: "failed", code: "publication_unknown" };
     }
     if (error instanceof OperationError && error.retryable) {
       if (canRetry) throw error;
-      const code = error.code === "telegram_network_error" ? "publication_unknown" : "retry_exhausted";
-      await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages[code]!);
-      return;
+      return { status: "failed", code: error.code === "telegram_network_error" ? "publication_unknown" : "retry_exhausted" };
     }
-    const code = safePublicError(error);
-    await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages[code] || limitationMessages.unexpected_error!);
+    return { status: "failed", code: safePublicError(error) };
   }
+}
+
+async function removeLoadingPlaceholder(env: Env, job: LinkJob): Promise<void> {
+  if (job.loadingMessageId === undefined) return;
+  try {
+    await deleteTopicMessage(env.TELEGRAM_BOT_TOKEN, job.chatId, job.loadingMessageId);
+  } catch {
+    // Deletion is best effort; replace the loader so it does not stay stuck.
+    await editTopicMessage(env.TELEGRAM_BOT_TOKEN, job.chatId, job.loadingMessageId, "✅ Đã gửi nội dung.").catch(() => undefined);
+  }
+}
+
+async function replaceLoadingWithError(env: Env, job: LinkJob, text: string): Promise<void> {
+  const messageId = job.loadingMessageId;
+  if (messageId === undefined) return;
+  try {
+    await editTopicMessage(env.TELEGRAM_BOT_TOKEN, job.chatId, messageId, text);
+  } catch {
+    await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, { chatId: job.chatId, threadId: job.threadId }, text).catch(() => undefined);
+  }
+}
+
+function errorText(code: string): string {
+  return limitationMessages[code] || limitationMessages.unexpected_error!;
 }

@@ -11,16 +11,17 @@ export async function telegramCall(
   method: string,
   body: BodyInit,
   contentType?: string,
-  options: { upload?: boolean; fetcher?: typeof fetch } = {},
+  options: { upload?: boolean; fetcher?: typeof fetch; attempts?: number; timeoutMs?: number } = {},
 ): Promise<TelegramMessage[]> {
   const headers = contentType ? { "content-type": contentType } : undefined;
-  const attempts = options.upload ? 1 : 3;
+  const attempts = Math.max(1, options.attempts ?? (options.upload ? 1 : 3));
+  const timeoutMs = options.timeoutMs ?? (options.upload ? 90_000 : 15_000);
   for (let attempt = 0; attempt < attempts; attempt++) {
     let response: Response;
     try {
       const fetcher = options.fetcher || fetch;
       response = await fetcher(`https://api.telegram.org/bot${token}/${method}`, {
-        method: "POST", headers, body, signal: AbortSignal.timeout(options.upload ? 90_000 : 15_000),
+        method: "POST", headers, body, signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       if (attempt + 1 === attempts) throw new OperationError("Telegram did not respond; delivery may be unknown", "telegram_network_error", true);

@@ -39,6 +39,32 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     expect(queuedMessages()).toHaveLength(2);
   });
 
+  it("replies immediately with a loading placeholder and queues its message id", async () => {
+    const group = groupUpdate(502_000, 77);
+    let payload: Record<string, any> = {};
+    network.use(http.post("https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage", async ({ request }) => {
+      payload = await request.json() as Record<string, any>;
+      return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+    }));
+    expect((await callWebhook(group)).status).toBe(200);
+    expect(payload).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 77,
+      reply_parameters: { message_id: group.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(String(payload.text)).toContain("⏳");
+    expect(String(payload.text)).toContain("Đang tải nội dung");
+    expect(queuedMessages()).toHaveLength(1);
+    expect(queuedMessages()[0]?.loadingMessageId).toBe(777);
+  });
+
+  it("still queues the job when the loading reply cannot be sent", async () => {
+    network.use(http.post("https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage", () => new HttpResponse(null, { status: 503 })));
+    await callWebhook(groupUpdate(502_001, 12));
+    expect(queuedMessages()).toHaveLength(1);
+    expect(queuedMessages()[0]?.loadingMessageId).toBeUndefined();
+  });
+
   it("drops an invalid secret without a queue operation", async () => {
     expect((await callWebhook(groupUpdate(500_001, null), "incorrect-secret")).status).toBe(200);
     expect(queuedMessages()).toHaveLength(0);

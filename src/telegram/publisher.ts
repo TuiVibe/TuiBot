@@ -5,6 +5,44 @@ import { formData, telegramCall, topicFields } from "./client.ts";
 
 import { publicationFields, captionForPost, type PublishOptions } from "./presentation.ts";
 
+export const LOADING_MESSAGE_TEXT = "⏳ Đang tải nội dung...";
+
+export async function sendLoadingPlaceholder(
+  token: string,
+  topic: Topic,
+  replyToMessageId: number,
+  fetcher: typeof fetch = fetch,
+): Promise<number | undefined> {
+  const payload = {
+    ...topicFields(topic),
+    text: LOADING_MESSAGE_TEXT,
+    disable_web_page_preview: true,
+    reply_parameters: {
+      message_id: replyToMessageId,
+      allow_sending_without_reply: true,
+    },
+  };
+  try {
+    const result = await telegramCall(token, "sendMessage", JSON.stringify(payload), "application/json", {
+      fetcher,
+      attempts: 1,
+      timeoutMs: 8_000,
+    });
+    return result[0]?.message_id;
+  } catch {
+    // The media job must still run even if the optional loading reply cannot be sent.
+    return undefined;
+  }
+}
+
+export async function editTopicMessage(token: string, chatId: string, messageId: number, text: string, fetcher: typeof fetch = fetch): Promise<void> {
+  await telegramCall(token, "editMessageText", JSON.stringify({ chat_id: chatId, message_id: messageId, text }), "application/json", { fetcher });
+}
+
+export async function deleteTopicMessage(token: string, chatId: string, messageId: number, fetcher: typeof fetch = fetch): Promise<void> {
+  await telegramCall(token, "deleteMessage", JSON.stringify({ chat_id: chatId, message_id: messageId }), "application/json", { fetcher });
+}
+
 export async function publishPost(token: string, topic: Topic, media: ResolvedMedia[], fetcher: typeof fetch = fetch, options: PublishOptions = {}): Promise<{ messageIds: number[]; fileId?: string }> {
   if (!media.length) throw new OperationError("No media to publish", "no_media", false);
   if (media[0]!.kind === "video") return publishVideo(token, topic, media[0]!, fetcher, options);
