@@ -106,7 +106,7 @@ jobs:
       # Version activation and routes/triggers are separate systems. Deploy
       # the workers.dev route and the scheduled cleanup trigger explicitly.
       - name: Deploy workers.dev route and scheduled triggers
-        run: ./node_modules/.bin/wrangler triggers deploy --config wrangler.generated.json --yes
+        run: ./node_modules/.bin/wrangler triggers deploy --config wrangler.generated.json --name tui-bot
       - name: Resolve the verified Worker origin
         id: origin
         run: node scripts/ci/worker-url.mjs
