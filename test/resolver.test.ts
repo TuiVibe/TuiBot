@@ -22,9 +22,15 @@ describe("Resolver and source quality policy", () => {
     expect(validateFacebookMediaUrl("https://scontent.xx.fbcdn.net/video.mp4?token=valid").hostname).toBe("scontent.xx.fbcdn.net");
   });
 
-  it("handles meta attributes in either order and decodes URL entities", () => {
+  it("handles meta attributes in either order and decodes HTML entities", () => {
     const meta = parseOpenGraph('<meta content="https://scontent.xx.fbcdn.net/a.jpg?a=1&amp;b=2" property="og:image"><meta name="og:title" content="A post" />');
     expect(meta.get("og:image")?.[0]).toBe("https://scontent.xx.fbcdn.net/a.jpg?a=1&b=2");
     expect(meta.get("og:title")?.[0]).toBe("A post");
+  });
+
+  it("decodes numeric and named HTML entities in public post text", () => {
+    const meta = parseOpenGraph('<meta property="og:description" content="Demo caption"><meta property="og:title" content="Tom &amp; Jerry &quot;Show&quot; &#39;now&#39;">');
+    expect(meta.get("og:description")?.[0]).toBe("Demo caption");
+    expect(meta.get("og:title")?.[0]).toBe("Tom & Jerry \"Show\" 'now'");
   });
 });

@@ -6,10 +6,29 @@ export function parseOpenGraph(html: string): Map<string, string[]> {
     const content = attribute(tag, "content");
     if (!property || !content) continue;
     const values = metadata.get(property.toLowerCase()) || [];
-    values.push(content.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&#039;", "'"));
+    values.push(decodeHtmlEntities(content));
     metadata.set(property.toLowerCase(), values);
   }
   return metadata;
+}
+
+export function decodeHtmlEntities(value: string): string {
+  return value.replace(/&(?:#(x[0-9a-f]+|\d+)|(amp|quot|apos|lt|gt|nbsp));/gi, (match, numeric: string | undefined, named: string | undefined) => {
+    if (numeric !== undefined) {
+      const codePoint = numeric[0]!.toLowerCase() === "x" ? Number.parseInt(numeric.slice(1), 16) : Number.parseInt(numeric, 10);
+      if (!Number.isInteger(codePoint) || codePoint < 1 || codePoint > 0x10ffff || codePoint >= 0xd800 && codePoint <= 0xdfff) return match;
+      return String.fromCodePoint(codePoint);
+    }
+    switch (named!.toLowerCase()) {
+      case "amp": return "&";
+      case "quot": return '"';
+      case "apos": return "'";
+      case "lt": return "<";
+      case "gt": return ">";
+      case "nbsp": return " ";
+      default: return match;
+    }
+  });
 }
 
 export function attribute(tag: string, name: string): string | undefined {

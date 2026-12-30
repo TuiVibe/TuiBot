@@ -52,6 +52,13 @@ describe("Facebed, CDN media limits and stories", () => {
     expect(empty.description).toBeUndefined();
   });
 
+  it("decodes Facebed HTML entities in author and post content", async () => {
+    mockEmbed(`${imageMeta(1, "Demo Author")}<meta property="og:description" content="Demo caption">`);
+    const post = await resolveFacebed(photo, "https://facebed.com");
+    expect(post.author).toBe("Demo Author");
+    expect(post.description).toBe("Demo caption");
+  });
+
   it("refuses to call a partial album complete", async () => {
     mockEmbed(imageMeta(4, "A public post contains 4+ images"));
     expect((await resolveFacebed(photo, "https://facebed.com")).completeness).toBe("truncated");
