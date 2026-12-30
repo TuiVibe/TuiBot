@@ -1,4 +1,4 @@
-import { OperationError } from "../lib/util.ts";
+import { OperationError, safePublicError } from "../lib/util.ts";
 import type { Env, LinkJob } from "../types.ts";
 import { runtimeConfig } from "../config.ts";
 import { resolveFacebed } from "../resolver/facebed.ts";

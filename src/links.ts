@@ -1,4 +1,4 @@
-import type { SourceKind, SourceLink } from "../types.ts";
+import type { SourceKind, SourceLink } from "./types.ts";
 
 const FACEBOOK_HOSTS = new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com"]);
 

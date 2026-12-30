@@ -1,4 +1,4 @@
-import type { TelegramMessage } from "./links.ts";
+import type { TelegramMessage } from "../links.ts";
 import { OperationError, delay } from "../lib/util.ts";
 
 export interface TelegramCallResponse {

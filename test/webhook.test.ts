@@ -1,14 +1,13 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { env, fetchMock } from "cloudflare:test";
+import { createExecutionContext, waitOnExecutionContext, env, fetchMock } from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index.ts";
-import { createExecutionContext, createExecutionContext as makeContext, waitOnExecutionContext } from "cloudflare:test";
-import { PRIVATE_CHAT_ID, groupUpdate } from "./fixtures.ts";
 import type { LinkJob } from "../src/types.ts";
+import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 
 beforeAll(() => fetchMock.activate());
 beforeEach(() => {
   fetchMock.disableNetConnect();
-  const queue = (globalThis as { __test_queue_messages?: LinkJob[] }).__test_queue_messages ??= [];
+  const queue = ((globalThis as unknown) as { __test_queue_messages?: LinkJob[] }).__test_queue_messages ??= [];
   queue.length = 0;
 });
 
@@ -27,55 +26,42 @@ async function callWebhook(body: unknown, secret?: string) {
 
 describe("Telegram webhook, D1 and admin isolation", () => {
   it("accepts valid updates, preserves the topic, and sends exactly once on a retry webhook", async () => {
-    const group = {
-      update_id: 500_000,
-      message: {
-        message_id: 901, chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" }, from: { id: 987654321 },
-        message_thread_id: 42, text: "https://www.facebook.com/share/p/1DvBoW2CB5/", date: 1_767_000_000,
-      },
-    };
+    const group = groupUpdate(500_000, 42);
+    group.message.message_id = 901;
     expect((await callWebhook(group)).status).toBe(200);
-    const queued = (globalThis as { __test_queue_messages?: LinkJob[] }).__test_queue_messages!;
-    expect(queued).toHaveLength(1);
-    expect(queued[0]?.threadId).toBe(42);
-    expect(Number(queued[0]?.chatId)).toBe(Number(PRIVATE_CHAT_ID));
+    const queue = ((globalThis as unknown) as { __test_queue_messages?: LinkJob[] }).__test_queue_messages!;
+    expect(queue).toHaveLength(1);
+    expect(queue[0]?.threadId).toBe(42);
+    expect(Number(queue[0]?.chatId)).toBe(Number(PRIVATE_CHAT_ID));
     await callWebhook(group);
-    expect(queued).toHaveLength(1);
-    expect((await env.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(queued[0]!.id).first())?.status).toBe("queued");
+    expect(queue).toHaveLength(1);
+    expect((await env.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(queue[0]!.id).first())?.status).toBe("queued");
   });
 
   it("drops an invalid secret without consuming a Queue operation", async () => {
-    const group = {
-      update_id: 500_001,
-      message: { message_id: 902, chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" }, text: "https://www.facebook.com/share/p/1DvBoW2CB5/", date: 1_767_000_000 },
-    };
+    const group = groupUpdate(500_001, null);
     const response = await callWebhook(group, "incorrect-secret");
     expect(response.status).toBe(200);
-    expect((globalThis as { __test_queue_messages?: LinkJob[] }).__test_queue_messages).toHaveLength(0);
+    expect(((globalThis as unknown) as { __test_queue_messages?: LinkJob[] }).__test_queue_messages).toHaveLength(0);
   });
 
   it("rejects a different private user even if the sender chat matches", async () => {
-    const response = await callWebhook({
-      update_id: 500_002,
-      message: { message_id: 903, chat: { id: 987654321, type: "private" }, from: { id: 987654321 }, text: "/status", date: 1_767_000_000 },
-    });
-    expect(response.status).toBe(200);
+    const admin = privateAdminUpdate(987_654_321, "/status", 500_002);
+    expect((await callWebhook(admin)).status).toBe(200);
     expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(0);
-    // No Telegram HTTP call occurs, hence no stub is necessary.
   });
 
   it("keeps media processing separate from private admin commands", async () => {
-    await callWebhook({
-      update_id: 500_003,
-      message: { message_id: 905, chat: { id: 123456789, type: "private" }, from: { id: 123456789 }, text: "https://www.facebook.com/share/p/1DvBoW2CB5/", date: 1_767_000_000 },
-    });
-    expect((globalThis as { __test_queue_messages?: LinkJob[] }).__test_queue_messages).toHaveLength(0);
+    const admin = privateAdminUpdate();
+    admin.message.text = "https://www.facebook.com/share/p/1DvBoW2CB5/";
+    await callWebhook(admin);
+    expect(((globalThis as unknown) as { __test_queue_messages?: LinkJob[] }).__test_queue_messages).toHaveLength(0);
     expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(0);
   });
 
   it("health check does not expose operational configuration", async () => {
     const ctx = createExecutionContext();
-    const response = await worker.fetch(new Request("https://tui-bot.workers.dev/healthz"), env as never, ctx);
+    const response = await worker.fetch(new Request("https://tui-bot.example.workers.dev/healthz"), env as never, ctx);
     expect(await response.text()).toBe('{"status":"ok"}');
     waitOnExecutionContext(ctx);
   });

@@ -36,7 +36,7 @@ describe("Admin command scope", () => {
     await env.DB.prepare("INSERT INTO jobs (id, update_id, chat_id, message_id, thread_id, payload, status, attempt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'failed', 0, ?, ?)")
       .bind(job.id, job.updateId, job.chatId, job.messageId, job.threadId, JSON.stringify(job), now, now).run();
     const api = fetchMock.get("https://api.telegram.org");
-    api.intercept({ method: "POST", path: "/bottest-bot-token-not-a-real-token/sendMessage" }).reply((request) => {
+    api.intercept({ method: "POST", path: "/bottest-bot-token-not-a-real-token/sendMessage" }).reply((request: { body: string }) => {
       const payload = JSON.parse(request.body);
       expect(payload.chat_id).toBe("123456789");
       expect(payload.text).toContain("failed");
