@@ -32,7 +32,7 @@ jobs:
 
   production:
     needs: validate
-    if: needs.validate.result == 'success' && github.ref == 'refs/heads/main'
+    if: needs.validate.result == 'success' && github.ref == 'refs/heads/main' && (inputs.provision == true || vars.D1_DATABASE_ID != '')
     runs-on: ubuntu-latest
     environment: production
     env:
