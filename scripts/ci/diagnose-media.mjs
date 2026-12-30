@@ -83,21 +83,51 @@ if (!/^\d+$/.test(admin)) throw new Error("TELEGRAM_ADMIN_ID must be numeric");
 const allowedChats = parseAllowedChats(process.env.ALLOWED_CHAT_IDS || "");
 
 async function telegram(method, payload) {
-  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(45_000),
-  });
-  const body = await res.json().catch(() => null);
+  let lastError;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    let res;
+    try {
+      res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      lastError = error;
+      if (attempt < 4) {
+        console.warn(`Telegram ${method} network error (${attempt}/4), retrying.`);
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+        continue;
+      }
+      break;
+    }
+    if (res.status === 429 || res.status >= 500) {
+      lastError = new Error(`Telegram ${method} HTTP ${res.status}`);
+      await res.body?.cancel().catch(() => {});
+      if (attempt < 4) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+        continue;
+      }
+      break;
+    }
+    const body = await res.json().catch(() => null);
+    return {
+      httpStatus: res.status,
+      ok: body?.ok === true,
+      error_code: body?.error_code ?? null,
+      description: typeof body?.description === "string" ? body.description : null,
+      messages: Array.isArray(body?.result)
+        ? body.result.map((entry) => entry?.message_id).filter(Number.isInteger)
+        : Number.isInteger(body?.result?.message_id) ? [body.result.message_id] : [],
+    };
+  }
   return {
-    httpStatus: res.status,
-    ok: body?.ok === true,
-    error_code: body?.error_code ?? null,
-    description: typeof body?.description === "string" ? body.description : null,
-    messages: Array.isArray(body?.result)
-      ? body.result.map((entry) => entry?.message_id).filter(Number.isInteger)
-      : Number.isInteger(body?.result?.message_id) ? [body.result.message_id] : [],
+    httpStatus: 0,
+    ok: false,
+    error_code: null,
+    description: `network_error: ${lastError instanceof Error ? lastError.name : "unknown"}`,
+    messages: [],
   };
 }
 
