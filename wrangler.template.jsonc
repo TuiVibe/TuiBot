@@ -5,7 +5,6 @@
   "compatibility_date": "2026-12-30",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
-  "migrations_dir": "migrations",
   "d1_databases": [
     {
       "binding": "DB",
