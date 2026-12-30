@@ -42,6 +42,13 @@ console.log(JSON.stringify({
   workerSend: payload.workerSend ?? null,
 }, null, 2));
 
+// The Worker-side publish check exercises the exact production publisher from
+// inside the Worker (Telegram egress, caption, reply, media groups). When it is
+// present it is authoritative, so skip the slower runner-side Telegram sends.
+if (payload.workerSend) {
+  process.exit(payload.workerSend.ok === true ? 0 : 1);
+}
+
 if (!media.length) {
   console.log(JSON.stringify({ stage: "telegram_skip", reason: "worker_resolved_no_media" }));
   process.exit(1);
