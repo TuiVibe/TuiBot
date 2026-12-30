@@ -13,7 +13,7 @@ const response = await fetch(`${origin}/diag/facebook`, {
   method: "POST",
   headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
   body: JSON.stringify({ link: rawLink, send: true }),
-  signal: AbortSignal.timeout(90_000),
+  signal: AbortSignal.timeout(180_000),
 });
 const payload = await response.json().catch(() => null);
 if (!payload) {

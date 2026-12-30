@@ -4,6 +4,9 @@ import { telegramJson, topicFields } from "./client.ts";
 import { publicationFields, type PublishOptions } from "./presentation.ts";
 
 export const LOADING_MESSAGE_TEXT = "⏳ Đang tải nội dung...";
+// Telegram must fetch remote media before returning the message ids; observed
+// album sends take ~15s and can take longer for larger albums.
+const MEDIA_SEND_TIMEOUT_MS = 90_000;
 
 function sourceReplyPayload(topic: Topic, replyToMessageId: number, text: string): Record<string, unknown> {
   return {
@@ -65,7 +68,8 @@ function withCaption(payload: Record<string, unknown>, caption: string | undefin
 
 async function sendPhoto(token: string, topic: Topic, options: PublishOptions, url: string, fetcher: typeof fetch): Promise<number[]> {
   const payload = withCaption({ ...publicationFields(topic, options), photo: url }, options.caption);
-  const result = await telegramJson(token, "sendPhoto", payload, { fetcher });
+  // Telegram downloads the remote URL before responding; albums can take tens of seconds.
+  const result = await telegramJson(token, "sendPhoto", payload, { fetcher, timeoutMs: MEDIA_SEND_TIMEOUT_MS, attempts: 1 });
   return result.map((message) => message.message_id);
 }
 
@@ -90,7 +94,7 @@ export async function publishPost(token: string, topic: Topic, media: ResolvedMe
             media: item.sourceUrl,
             ...(index === 0 && options.caption ? { caption: options.caption } : {}),
           })),
-        }, { fetcher });
+        }, { fetcher, timeoutMs: MEDIA_SEND_TIMEOUT_MS, attempts: 1 });
         messageIds.push(...result.map((message) => message.message_id));
       }
     }
@@ -125,7 +129,7 @@ async function publishVideo(token: string, topic: Topic, media: ResolvedMedia, f
       video: media.sourceUrl,
       supports_streaming: true,
     }, options.caption);
-    const result = await telegramJson(token, "sendVideo", payload, { fetcher });
+    const result = await telegramJson(token, "sendVideo", payload, { fetcher, timeoutMs: MEDIA_SEND_TIMEOUT_MS, attempts: 1 });
     return { messageIds: result.map((item) => item.message_id), fileId: videoFileId(result) };
   }
   // Unknown or large lengths are not prevalidated. Do not automatically buffer,
