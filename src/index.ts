@@ -8,7 +8,7 @@ import type { TelegramMessage, TelegramUpdate } from "./links.ts";
 import { sendTopicMessage } from "./telegram/publisher.ts";
 
 export default {
-  fetch: async (request, env) => {
+  fetch: async (request: Request<unknown, IncomingRequestCfProperties<unknown>>, env: Env): Promise<Response> => {
     try {
       const url = new URL(request.url);
       if (url.pathname === "/healthz") {
@@ -21,7 +21,7 @@ export default {
       return new Response("Internal error", { status: 500 });
     }
   },
-  queue: async (batch, env) => {
+  queue: async (batch: MessageBatch<LinkJob>, env: Env) => {
     for (const message of batch.messages) {
       try {
         const job = await claimJob(env, message.body.id);
@@ -47,10 +47,10 @@ export default {
       }
     }
   },
-  scheduled: async (_event, env, ctx) => {
+  scheduled: async (_event: ScheduledController, env: Env, ctx: ExecutionContext) => {
     ctx.waitUntil(cleanupJobs(env));
   },
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<Env, LinkJob>;
 
 async function handleTelegram(request: Request, env: Env): Promise<Response> {
   const config = runtimeConfig(env);
