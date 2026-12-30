@@ -2,6 +2,11 @@ name: Read-only production diagnostics
 
 on:
   workflow_dispatch:
+    inputs:
+      facebook_link:
+        description: Optional public Facebook link to diagnose Telegram media delivery (test media is sent briefly to the admin chat and deleted)
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -23,3 +28,10 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
+      - name: Diagnose Telegram media delivery for one link
+        if: ${{ inputs.facebook_link != '' }}
+        run: node scripts/ci/diagnose-media.mjs
+        env:
+          DIAGNOSE_LINK: ${{ inputs.facebook_link }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
