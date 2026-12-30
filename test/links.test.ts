@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalFacebookUrl, extractFacebookLinks, hasFacebookUrl, trimTrailingPunctuation } from "../src/links.ts";
+import { canonicalFacebookUrl, canonicalSocialUrl, extractFacebookLinks, extractSocialLinks, hasFacebookUrl, hasSocialUrl, trimTrailingPunctuation } from "../src/links.ts";
 import type { TelegramMessage } from "../src/links.ts";
 
 const message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities"> = {
@@ -10,8 +10,8 @@ const message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_
 describe("Facebook URL extraction", () => {
   it("retains both sample links and deduplicates canonical URLs", () => {
     expect(extractFacebookLinks(message)).toEqual([
-      { originalUrl: "https://www.facebook.com/share/p/1DemoFbPost/", canonicalUrl: "https://www.facebook.com/share/p/1DemoFbPost/", kind: "photo_post", position: 0 },
-      { originalUrl: "https://www.facebook.com/share/r/1DemoFbReel/", canonicalUrl: "https://www.facebook.com/share/r/1DemoFbReel/", kind: "reel", position: 1 },
+      { originalUrl: "https://www.facebook.com/share/p/1DemoFbPost/", canonicalUrl: "https://www.facebook.com/share/p/1DemoFbPost/", kind: "photo_post", provider: "facebook", position: 0 },
+      { originalUrl: "https://www.facebook.com/share/r/1DemoFbReel/", canonicalUrl: "https://www.facebook.com/share/r/1DemoFbReel/", kind: "reel", provider: "facebook", position: 1 },
     ]);
   });
 
@@ -43,6 +43,54 @@ describe("Facebook URL extraction", () => {
     expect(hasFacebookUrl({ text: "https://www.facebook.com/share/1DemoWatchFf/" })).toBe(true);
     expect(hasFacebookUrl({ text: "https://www.facebook.com/messages/t/123" })).toBe(true);
     expect(hasFacebookUrl({ text: "https://example.com/share/1DemoWatchFf/" })).toBe(false);
+  });
+
+  it("recognizes Instagram post, reel, album and story links", () => {
+    expect(canonicalSocialUrl("https://www.instagram.com/p/SynthPost002/?igsh=abc")).toEqual({
+      url: "https://www.instagram.com/p/SynthPost002/",
+      kind: "photo_post",
+      provider: "instagram",
+    });
+    expect(canonicalSocialUrl("https://instagram.com/reel/SynthReel001/")).toEqual({
+      url: "https://www.instagram.com/reel/SynthReel001/",
+      kind: "reel",
+      provider: "instagram",
+    });
+    expect(canonicalSocialUrl("https://www.instagram.com/username/p/SynthPost003/")).toEqual({
+      url: "https://www.instagram.com/p/SynthPost003/",
+      kind: "photo_post",
+      provider: "instagram",
+    });
+    expect(canonicalSocialUrl("https://www.instagram.com/stories/user/12345/")?.kind).toBe("story");
+    expect(canonicalSocialUrl("https://www.instagram.com/someprofile/")).toBeNull();
+  });
+
+  it("recognizes X and Twitter status links and strips tracking parameters", () => {
+    expect(canonicalSocialUrl("https://x.com/DemoAccount/status/1800000000000000001?s=20")).toEqual({
+      url: "https://x.com/DemoAccount/status/1800000000000000001",
+      kind: "photo_post",
+      provider: "twitter",
+    });
+    expect(canonicalSocialUrl("https://twitter.com/demo_tweet/status/1800000000000000011/video/1")).toEqual({
+      url: "https://x.com/demo_tweet/status/1800000000000000011",
+      kind: "photo_post",
+      provider: "twitter",
+    });
+    expect(canonicalSocialUrl("https://x.com/i/web/status/20")?.url).toBe("https://x.com/i/status/20");
+    expect(canonicalSocialUrl("https://x.com/DemoAccount")).toBeNull();
+  });
+
+  it("extracts mixed social links and detects unsupported social URLs", () => {
+    const links = extractSocialLinks({ text: "IG https://www.instagram.com/p/SynthPost002/ and X https://x.com/jack/status/20 and FB https://www.facebook.com/share/p/1DemoFbPost/" });
+    expect(links.map((link) => [link.provider, link.position])).toEqual([
+      ["instagram", 0],
+      ["twitter", 1],
+      ["facebook", 2],
+    ]);
+    expect(hasSocialUrl({ text: "https://www.instagram.com/someprofile/" })).toBe(true);
+    expect(hasSocialUrl({ text: "https://x.com/DemoAccount" })).toBe(true);
+    expect(hasSocialUrl({ text: "https://example.com/p/abc/" })).toBe(false);
+    expect(hasFacebookUrl({ text: "https://www.instagram.com/p/SynthPost002/" })).toBe(false);
   });
 
   it("limits a message to three distinct links", () => {

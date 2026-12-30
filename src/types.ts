@@ -10,11 +10,13 @@ export interface Env {
 }
 
 export type SourceKind = "photo_post" | "reel" | "story";
+export type SourceProvider = "facebook" | "instagram" | "twitter";
 
 export interface SourceLink {
   originalUrl: string;
   canonicalUrl: string;
   kind: SourceKind;
+  provider: SourceProvider;
   position: number;
 }
 
@@ -37,7 +39,11 @@ export interface MediaCandidate {
     | "hd_src_no_ratelimit"
     | "hd_src"
     | "sd_src_no_ratelimit"
-    | "sd_src";
+    | "sd_src"
+    | "instagram_photo"
+    | "instagram_video"
+    | "twitter_photo"
+    | "twitter_video";
   width?: number;
   height?: number;
 }

@@ -18,7 +18,7 @@ function job(overrides: Partial<LinkJob> = {}): LinkJob {
     threadId: 42,
     updateId: 1,
     loadingMessageId: 777,
-    links: [{ originalUrl: SOURCE, canonicalUrl: SOURCE, kind: "photo_post", position: 0 }],
+    links: [{ originalUrl: SOURCE, canonicalUrl: SOURCE, kind: "photo_post", provider: "facebook", position: 0 }],
     ...overrides,
   };
 }
@@ -57,6 +57,46 @@ describe("Queue job placeholder replacement", () => {
     expect(calls[0]!.payload.caption).toContain("📝 A public post");
     expect(calls[0]!.payload.caption).toContain(`🔗 ${SOURCE}`);
     expect(calls[1]!.payload).toEqual({ chat_id: CHAT_ID, message_id: 777 });
+  });
+
+  it("dispatches an X/Twitter job to the FxEmbed resolver and publishes the photo", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const twitterUrl = "https://x.com/DemoAccount/status/1800000000000000001";
+    network.use(
+      http.get("https://api.fxtwitter.com/2/status/1800000000000000001", () => HttpResponse.json({
+        code: 200,
+        status: {
+          type: "status",
+          text: "Flight 6 booster moved for testing",
+          author: { name: "DemoAccount", screen_name: "DemoAccount" },
+          media: { photos: [{ url: "https://pbs.twimg.com/media/booster.jpg?name=orig", width: 4096, height: 2304 }] },
+        },
+      })),
+      http.all("https://pbs.twimg.com/media/booster.jpg?name=orig", ({ request }) => {
+        expect(request.method).toBe("HEAD");
+        return new HttpResponse(null, { status: 200, headers: { "content-type": "image/jpeg", "content-length": "120000" } });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendPhoto`, async ({ request }) => {
+        calls.push({ method: "sendPhoto", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: { message_id: 1001 } });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/deleteMessage`, async ({ request }) => {
+        calls.push({ method: "deleteMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: true });
+      }),
+    );
+
+    await processJob(testEnv, job({ links: [{ originalUrl: twitterUrl, canonicalUrl: twitterUrl, kind: "photo_post", provider: "twitter", position: 0 }] }));
+    expect(calls.map((call) => call.method)).toEqual(["sendPhoto", "deleteMessage"]);
+    expect(calls[0]!.payload).toMatchObject({
+      chat_id: CHAT_ID,
+      message_thread_id: 42,
+      photo: "https://pbs.twimg.com/media/booster.jpg?name=orig",
+      reply_parameters: { message_id: 555, allow_sending_without_reply: true },
+    });
+    expect(calls[0]!.payload.caption).toContain("👤 DemoAccount");
+    expect(calls[0]!.payload.caption).toContain("📝 Flight 6 booster");
+    expect(calls[0]!.payload.caption).toContain(`🔗 ${twitterUrl}`);
   });
 
   it("edits the loading placeholder into an error when no media can be resolved", async () => {

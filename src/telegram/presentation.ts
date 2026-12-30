@@ -6,7 +6,7 @@ export interface PublishOptions {
   replyToMessageId?: number;
 }
 
-const DESCRIPTION_LIMIT = 30;
+const DESCRIPTION_LIMIT = 50;
 const CAPTION_LIMIT = 1024;
 
 export function captionForPost(post: Pick<ResolvedPost, "author" | "description" | "link">): string {

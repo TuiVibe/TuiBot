@@ -8,7 +8,7 @@ import type { SourceLink } from "../src/types.ts";
 const photo: SourceLink = {
   originalUrl: "https://www.facebook.com/share/p/1DemoFbPost/",
   canonicalUrl: "https://www.facebook.com/share/p/1DemoFbPost/",
-  kind: "photo_post", position: 0,
+  kind: "photo_post", provider: "facebook", position: 0,
 };
 
 function mockEmbed(body: string): void {

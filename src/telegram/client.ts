@@ -69,9 +69,9 @@ export function topicFields(topic: { chatId: string; threadId: number | null }):
 export const DOWNLOAD_FAILED_TEXT = "❌ Không tải được nội dung.";
 
 export const limitationMessages: Record<string, string> = {
-  no_media: "Không tìm thấy ảnh/video công khai trong link này. Bot không hỗ trợ nội dung cần đăng nhập hoặc story đã hết hạn.",
-  access_denied: "Nội dung Facebook yêu cầu quyền truy cập. Bot chỉ xử lý nội dung công khai, không dùng cookie/tài khoản.",
-  truncated: "Bài này có nhiều hơn 4 ảnh. Facebed chỉ trả tối đa 4 ảnh nên bot không gửi album bị thiếu như thể đã đủ.",
+  no_media: "Không tìm thấy ảnh/video công khai trong link này. Bot không hỗ trợ nội dung cần đăng nhập hoặc đã hết hạn.",
+  access_denied: "Nội dung yêu cầu quyền truy cập. Bot chỉ xử lý nội dung công khai, không dùng cookie/tài khoản.",
+  truncated: "Bài này có nhiều ảnh hơn giới hạn dịch vụ trả về nên bot không gửi album bị thiếu như thể đã đủ.",
   not_best_quality: "Không lấy được bản video HD phù hợp. Bot không âm thầm chuyển sang SD.",
   too_large: "Video này vượt giới hạn 50 MB của Telegram Bot API. Cloudflare Free không ghép/transcode video.",
   invalid_media: "Nguồn trả media không hợp lệ, không tương thích Telegram hoặc URL đã hết hạn.",

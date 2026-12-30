@@ -1,5 +1,4 @@
 import { OperationError } from "../lib/util.ts";
-import { validateFacebookMediaUrl } from "../resolver/facebed.ts";
 import type { ResolvedMedia, Topic } from "../types.ts";
 import { formData, telegramCall, topicFields } from "./client.ts";
 
@@ -65,22 +64,46 @@ export async function deleteTopicMessage(token: string, chatId: string, messageI
 
 export async function publishPost(token: string, topic: Topic, media: ResolvedMedia[], fetcher: typeof fetch = fetch, options: PublishOptions = {}): Promise<{ messageIds: number[]; fileId?: string }> {
   if (!media.length) throw new OperationError("No media to publish", "no_media", false);
-  if (media[0]!.kind === "video") return publishVideo(token, topic, media[0]!, fetcher, options);
+  if (media.length === 1) {
+    const only = media[0]!;
+    if (only.kind === "video") return publishVideo(token, topic, only, fetcher, options);
+    const result = await telegramCall(token, "sendPhoto", JSON.stringify({ ...publicationFields(topic, options), photo: only.sourceUrl, ...(options.caption ? { caption: options.caption } : {}) }), "application/json", { fetcher });
+    return { messageIds: result.map((message) => message.message_id) };
+  }
+  if (media.every((item) => item.kind === "image")) {
+    const messageIds: number[] = [];
+    for (let offset = 0; offset < media.length; offset += 10) {
+      const group = media.slice(offset, offset + 10);
+      if (group.length === 1) {
+        const result = await telegramCall(token, "sendPhoto", JSON.stringify({ ...publicationFields(topic, options), photo: group[0]!.sourceUrl, ...(options.caption ? { caption: options.caption } : {}) }), "application/json", { fetcher });
+        messageIds.push(...result.map((message) => message.message_id));
+      } else {
+        const result = await telegramCall(token, "sendMediaGroup", JSON.stringify({
+          ...publicationFields(topic, options),
+          media: group.map((item, index) => ({ type: "photo", media: item.sourceUrl, ...(index === 0 && options.caption ? { caption: options.caption } : {}) })),
+        }), "application/json", { fetcher });
+        messageIds.push(...result.map((message) => message.message_id));
+      }
+    }
+    return { messageIds };
+  }
+
+  // Mixed carousels or multiple videos: preserve order and send compatible
+  // single items; reply/caption only the first item so the rest are not duplicated.
   const messageIds: number[] = [];
-  for (let offset = 0; offset < media.length; offset += 10) {
-    const group = media.slice(offset, offset + 10);
-    if (group.length === 1) {
-      const result = await telegramCall(token, "sendPhoto", JSON.stringify({ ...publicationFields(topic, options), photo: group[0]!.sourceUrl, ...(options.caption ? { caption: options.caption } : {}) }), "application/json", { fetcher });
-      messageIds.push(...result.map((message) => message.message_id));
+  let fileId: string | undefined;
+  for (const [index, item] of media.entries()) {
+    const itemOptions: PublishOptions = index === 0 ? options : { ...options, caption: undefined, replyToMessageId: undefined };
+    if (item.kind === "video") {
+      const result = await publishVideo(token, topic, item, fetcher, itemOptions);
+      messageIds.push(...result.messageIds);
+      if (result.fileId) fileId = result.fileId;
     } else {
-      const result = await telegramCall(token, "sendMediaGroup", JSON.stringify({
-        ...publicationFields(topic, options),
-        media: group.map((item, index) => ({ type: "photo", media: item.sourceUrl, ...(index === 0 && options.caption ? { caption: options.caption } : {}) })),
-      }), "application/json", { fetcher });
+      const result = await telegramCall(token, "sendPhoto", JSON.stringify({ ...publicationFields(topic, itemOptions), photo: item.sourceUrl, ...(itemOptions.caption ? { caption: itemOptions.caption } : {}) }), "application/json", { fetcher });
       messageIds.push(...result.map((message) => message.message_id));
     }
   }
-  return { messageIds };
+  return { messageIds, fileId };
 }
 
 async function publishVideo(token: string, topic: Topic, media: ResolvedMedia, fetcher: typeof fetch, options: PublishOptions): Promise<{ messageIds: number[]; fileId?: string }> {

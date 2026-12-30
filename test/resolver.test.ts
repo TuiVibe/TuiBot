@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseOpenGraph, pickHighestVideoCandidate } from "../src/resolver/policy.ts";
 import { validateFacebookMediaUrl } from "../src/resolver/facebed.ts";
+import { validateMediaUrl } from "../src/resolver/media-url.ts";
 import type { MediaCandidate } from "../src/types.ts";
 
 describe("Resolver and source quality policy", () => {
@@ -20,6 +21,10 @@ describe("Resolver and source quality policy", () => {
     expect(() => validateFacebookMediaUrl("https://attackerfbcdn.net/video.mp4")).toThrow();
     expect(() => validateFacebookMediaUrl("http://scontent.xx.fbcdn.net/video.mp4")).toThrow();
     expect(validateFacebookMediaUrl("https://scontent.xx.fbcdn.net/video.mp4?token=valid").hostname).toBe("scontent.xx.fbcdn.net");
+    expect(validateMediaUrl("instagram", "https://instagramfix.com/images/ABC/1").hostname).toBe("instagramfix.com");
+    expect(validateMediaUrl("instagram", "https://scontent.cdninstagram.com/v/file.jpg").hostname).toBe("scontent.cdninstagram.com");
+    expect(validateMediaUrl("twitter", "https://video.twimg.com/v/video.mp4").hostname).toBe("video.twimg.com");
+    expect(() => validateMediaUrl("twitter", "https://twimg.com.attacker.example/video.mp4")).toThrow();
   });
 
   it("handles meta attributes in either order and decodes HTML entities", () => {

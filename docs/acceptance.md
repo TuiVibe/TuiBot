@@ -12,7 +12,7 @@ Use a disposable Telegram **forum** group. CI's Queue/HTTP calls are simulated o
 
 ## Two example links
 
-Use live tests manually/infrequently, without abusing Facebed's free shared service.
+Use live tests manually/infrequently, without abusing Facebed, InstagramFix or FxEmbed's free shared services.
 
 ### Photos
 
@@ -21,7 +21,7 @@ Post `https://www.facebook.com/share/p/1DemoFbPost/` in topic A.
 - [ ] Facebed accessibility from the deployed Cloudflare network is confirmed.
 - [ ] Telegram receives the album in topic A, not topic B or the other group.
 - [ ] Inspect the Facebook source: the three images are genuinely the entire original post, not just a preview/truncated subset.
-- [ ] Where Facebed exposes them, the concise caption shows `👤 <author>`, `📝 <post text>` truncated to 30 characters plus `...` when longer, and ends with `🔗 <original source link>`; empty metadata does not create placeholder caption text.
+- [ ] Where the resolver exposes them, the concise caption shows `👤 <author>`, `📝 <post text>` truncated to 50 characters plus `...` when longer, and ends with `🔗 <original source link>`; empty metadata does not create placeholder caption text.
 - [ ] On posting a supported link, the bot immediately replies with `⏳ Đang tải nội dung...` in the original topic; after resolution, media is sent as a reply to the original comment and the loading placeholder is deleted. On a media/resolution error, the placeholder is edited to the error message beginning with `❌ Không tải được nội dung.`.
 - [ ] Photo/video posts reply to the original link comment and keep the proper forum thread. If that comment was deleted while processing, the send still finishes without inventing a reply to another comment (`allow_sending_without_reply = true`).
 
@@ -33,6 +33,12 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 - [ ] Review visible quality and the resolver metadata. `og:video` is the best Facebed candidate exposed at that moment, not a guarantee that the best Facebook rendition/HD field always exists.
 - [ ] No unnecessary Worker RAM buffering is used for the Telegram URL download path.
 - [ ] An unavailable/expired source reports an error in the original topic.
+
+## Instagram and X/Twitter
+
+- [ ] Post a public Instagram photo or carousel, a public reel, and an unavailable/private link through InstagramFix. Confirm the loading placeholder resolves into media in the original topic, or is edited into `❌ Không tải được nội dung.` when InstagramFix redirects to Instagram or returns no media.
+- [ ] Post a public X/Twitter photo tweet and a public video tweet. Confirm media publishes into the original topic, captions include author/text/source link where available, and the video is the highest compatible MP4 returned by FxEmbed.
+- [ ] Confirm an unsupported social link (for example an Instagram profile) gets the failure reply instead of silence.
 
 ## No-dedupe and failure behavior
 
@@ -52,5 +58,5 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 
 - [ ] Review requests/day, reported invocation CPU time, 128 MiB memory behavior and subrequests for supported examples on Cloudflare Free.
 - [ ] Review Queue operations including retries and dead letters against daily quotas; there are no D1 rows or migrations.
-- [ ] Rate limits and Facebed uptime issues are logged only with safe error codes, not signed media URLs or tokens.
+- [ ] Rate limits and Facebed/InstagramFix/FxEmbed uptime issues are logged only with safe error codes, not signed media URLs or tokens.
 - [ ] Only after these checks should `ALLOWED_CHAT_IDS` be expanded to regular groups.

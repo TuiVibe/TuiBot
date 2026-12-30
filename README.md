@@ -1,29 +1,31 @@
 # TuiBot
 
-TuiBot reads supported public Facebook links from allowed Telegram forum groups, resolves photos/reels through Facebed and publishes media into the **same Telegram topic** using `message_thread_id`.
+TuiBot reads supported public **Facebook, Instagram and X/Twitter** links from allowed Telegram forum groups, resolves photos/reels through Facebed, InstagramFix and FxEmbed, and publishes media into the **same Telegram topic** using `message_thread_id`.
 
 Runtime: **TypeScript + Cloudflare Workers Free + Queues**. There is **no D1/KV database**. Installation, tests, build, provisioning, deployment and webhook setup run **entirely in GitHub Actions**. You do not need Node, npm, Wrangler or a local build on your computer.
 
 ## What is supported
 
-- `facebook.com/share/<short-code>/`, `facebook.com/share/p/...`, `share/r/...`, `share/v/...`, public posts, reels and `/watch/?v=...`.
+- **Facebook:** `facebook.com/share/<short-code>/`, `facebook.com/share/p/...`, `share/r/...`, `share/v/...`, public posts, reels and `/watch/?v=...` via Facebed.
+- **Instagram:** `instagram.com/p/<code>/`, `/reel/<code>/`, `/tv/<code>/`, `instagram.com/<user>/p/<code>/` and `/stories/<user>/<id>/` via InstagramFix. Carousel posts are read from InstagramFix's indexed `/p/<code>/<n>` media pages (up to 10 items where InstagramFix exposes them).
+- **X/Twitter:** `x.com/<user>/status/<id>`, `twitter.com/<user>/status/<id>`, `/i/web/status/<id>`, including `/photo/1` and `/video/1` suffixes, via the FxTwitter/FxEmbed API v2.
 - A message can contain up to three distinct links in `text`/`caption` or a `text_link` entity.
-- Up to 10 photos per Facebed result; Telegram media groups are sent in batches of 10.
-- Where available, Facebed's `og:title` (author) and `og:description` (post text) become a concise friendly caption: `👤 <author>`, `📝 <post text>` (post text is limited to 30 characters before an optional `...`), and `🔗 <source link>` at the end. HTML entities in metadata are decoded before display. Missing metadata is omitted rather than replaced by placeholder text. Photo albums caption the first item; video captions use Telegram's 1024-character limit while retaining the source link.
+- Up to 10 photos per Facebed result; Telegram media groups are sent in batches of 10. InstagramFix carousel items are enumerated up to 10; X/Twitter photo/video galleries are taken from the FxEmbed API result.
+- Where available, the resolver's author and post text become a concise friendly caption: `👤 <author>`, `📝 <post text>` (post text is limited to 50 characters before an optional `...`), and `🔗 <source link>` at the end. HTML entities in metadata are decoded before display. Missing metadata is omitted rather than replaced by placeholder text. Photo albums caption the first item; video captions use Telegram's 1024-character limit while retaining the source link. InstagramFix currently often exposes an author handle but no description; that section is omitted when empty.
 - Photo/video replies use the original link message's ID while keeping the correct forum topic. `allow_sending_without_reply` lets publishing finish normally if that original comment has since been deleted, rather than fabricating a reply to another comment.
-- On a valid group link, the bot immediately replies with `⏳ Đang tải nội dung...`; once media is ready, the actual media is sent as a reply to the original comment and the loading placeholder is deleted. If loading fails, the placeholder is edited into the error `❌ Không tải được nội dung.` with details. If Queue retries are exhausted (`max_retries: 3`), the last delivery also edits the placeholder into the error instead of leaving it loading. If the loading reply itself could not be sent, the media job still runs without it. A link on a Facebook host that is not supported or cannot be resolved gets an immediate `❌ Không tải được nội dung.` reply instead of silence.
-- Public story links are accepted **best-effort** when Facebed exposes actual image/video metadata. Story support still needs a real public, unexpired sample for acceptance.
+- On a valid group link, the bot immediately replies with `⏳ Đang tải nội dung...`; once media is ready, the actual media is sent as a reply to the original comment and the loading placeholder is deleted. If loading fails, the placeholder is edited into the error `❌ Không tải được nội dung.` with details. If Queue retries are exhausted (`max_retries: 3`), the last delivery also edits the placeholder into the error instead of leaving it loading. If the loading reply itself could not be sent, the media job still runs without it. A link on a Facebook, Instagram or X/Twitter host that is not supported or cannot be resolved gets an immediate `❌ Không tải được nội dung.` reply instead of silence.
+- Public story links on Facebook or Instagram are accepted **best-effort** when the resolver exposes actual image/video metadata. Story support still needs a real public, unexpired sample for acceptance.
 - Private admin: `/start` and `/help` only. `/status`, `/retry` and `/cancel` are removed because no job history is stored.
 
 ### Intentional limits
 
 - **No dedupe and no exactly-once delivery.** There is no database, cache or other storage of processed links/jobs. The same Telegram update delivered twice, a post retried by Telegram, or a Queue retry can publish media again. Telegram and Cloudflare Queue are at-least-once; do not use this build where duplicates are unacceptable.
 - If a Queue job contains several links and media was already attempted for an earlier link, a later retryable error is reported in the topic instead of retrying the whole job. This limits (but cannot eliminate) duplicate media.
-- A malformed or unavailable link reports a limitation in its topic. Facebed is a non-SLA third-party network dependency.
-- **No Facebook login, `fb_dtsg`, browser cookies or private GraphQL endpoints.** No bypass for private/friends-only, age-restricted, CAPTCHA, private chats or expired stories.
-- Facebed only exposes four `og:image` entries for larger albums. By default a detected partial album is **not sent**. `ALLOW_PARTIAL=true` allows a partial album only after a clear warning has been posted in the same topic.
+- A malformed or unavailable link reports a limitation in its topic. Facebed, InstagramFix and FxEmbed are non-SLA third-party network dependencies.
+- **No Facebook/Instagram/X login, cookies, `fb_dtsg` or private GraphQL endpoints.** No bypass for private/friends-only, age-restricted, CAPTCHA, private chats or expired stories. InstagramFix redirects that land on Instagram (private/unavailable/rate-limited posts) are treated as unavailable and reported as an error.
+- Facebed only exposes four `og:image` entries for larger albums. By default a detected partial album is **not sent**. `ALLOW_PARTIAL=true` allows a partial album only after a clear warning has been posted in the same topic. InstagramFix may expose fewer carousel items than the original post, and the bot reads at most 10 items; it sends the items the service exposes.
 - A video is sent to Telegram by direct URL only when its HEAD probe reports **20 MiB or less**, with a compatible MIME type. A known video up to 50 MiB is prevalidated. Large multipart streaming is **disabled in this first version**: unknown lengths and videos above 20 MiB produce an explicit limit rather than RAM buffering or ambiguous duplicate retries.
-- There is no FFmpeg/DASH transcode/merge on Workers Free. No promise that every Facebook public URL, album over four images or best-possible original video will be available.
+- There is no FFmpeg/DASH transcode/merge on Workers Free. No promise that every public URL, album over four images, Instagram carousel item or best-possible original video will be available.
 
 ## One-time GitHub configuration
 
@@ -86,6 +88,8 @@ Unit tests on a GitHub runner simulate Queue and external HTTP. They are **not**
 
 - Photo share `https://www.facebook.com/share/p/1DemoFbPost/` resolves three JPEGs and sends an album into the original thread. Confirm in Facebook that the original album actually contains those images.
 - Reel share `https://www.facebook.com/share/r/1DemoFbReel/` resolves a current, valid MP4, with visible/audible playback and the best accessible candidate Facebed provides. Caches and signed URLs expire; repeat a live source check rather than assuming the original probe's bytes are permanent.
+- **Instagram:** post/reel published through InstagramFix with the bot's supported media/caption path. Confirm carousel posts show the media items InstagramFix exposes and that unavailable/private links produce the failure reply.
+- **X/Twitter:** a public photo tweet and a public video tweet resolve through the FxEmbed API, publish the photos/video and include the source link. Confirm the selected video is the highest compatible MP4 exposed by FxEmbed.
 - Repeated webhook/update and same-link reposts can produce duplicate media by design; observe the original topic routing for more than one topic. Do not report this build as duplicate-free.
 - Supply a public, unexpired sample story to validate story behavior. Do not claim story support verified without it.
 - Review Cloudflare request/CPU/subrequest/Queue usage and Facebed errors before opening more groups. Free quotas are finite, not an uptime guarantee.
@@ -102,7 +106,7 @@ Unit tests on a GitHub runner simulate Queue and external HTTP. They are **not**
 
 - `src/index.ts`: authenticated webhook, Queue consumer, scoped private `/start`/`/help`.
 - `src/jobs/process.ts`: direct Queue job processing; no job storage, claims, outcomes or cron cleanup.
-- `src/resolver/facebed.ts`, `src/resolver/policy.ts`: bounded public resolution, CDN hostname validation and explicit HD candidate order `hd_src_no_ratelimit → hd_src → sd_src_no_ratelimit → sd_src` where those fields are actually present. DOM/userscript-only access is deliberately excluded.
+- `src/resolver/facebed.ts`, `src/resolver/instagramfix.ts`, `src/resolver/fxembed.ts`, `src/resolver/media-url.ts`, `src/resolver/policy.ts`: provider-specific public resolution, CDN hostname validation and explicit HD candidate order `hd_src_no_ratelimit → hd_src → sd_src_no_ratelimit → sd_src` where those fields are actually present. DOM/userscript-only access is deliberately excluded.
 - `src/media/probe.ts`, `src/telegram/publisher.ts`: type/size checks and topic-preserving Telegram requests.
 - `scripts/ci`, `.github/workflows`: GitHub-only validation, idempotent Queue resources, verified version activation, subdomain resolution and Telegram webhook registration.
 - `test`: Workers-runtime tests with mocked outbound fetch and Queue mocks; no real media sends in CI.
@@ -115,5 +119,7 @@ The included GNU GPL license governs this repository. Facebed is used over its p
 - [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
 - [Queues pricing/limits](https://developers.cloudflare.com/queues/platform/pricing/)
 - [Facebed](https://facebed.com/) and its [source](https://github.com/facebed/facebed)
+- [InstagramFix](https://instagramfix.com/) and [InstaFix source](https://github.com/Wikidepia/InstaFix)
+- [FxEmbed documentation](https://docs.fxembed.com/) and [FxEmbed source](https://github.com/FxEmbed/FxEmbed)
 - [Wrangler deployment commands](https://developers.cloudflare.com/workers/wrangler/commands/)
 - [Wrangler Action](https://github.com/cloudflare/wrangler-action)

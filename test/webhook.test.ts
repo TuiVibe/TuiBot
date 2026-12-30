@@ -101,6 +101,38 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     });
   });
 
+  it("recognizes Instagram and X/Twitter links and queues them with the right provider", async () => {
+    const payloads: Record<string, any>[] = [];
+    network.use(http.post("https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage", async ({ request }) => {
+      payloads.push(await request.json() as Record<string, any>);
+      return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+    }));
+
+    const instagram = groupUpdate(502_004, 90);
+    instagram.message.text = "https://www.instagram.com/reel/SynthReel001/?igsh=example";
+    expect((await callWebhook(instagram)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(1);
+    expect(queuedMessages()[0]?.links[0]).toMatchObject({
+      originalUrl: "https://www.instagram.com/reel/SynthReel001/",
+      canonicalUrl: "https://www.instagram.com/reel/SynthReel001/",
+      kind: "reel",
+      provider: "instagram",
+    });
+
+    const twitter = groupUpdate(502_005, 91);
+    twitter.message.text = "https://x.com/DemoAccount/status/1800000000000000001?s=20";
+    expect((await callWebhook(twitter)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(2);
+    expect(queuedMessages()[1]?.links[0]).toMatchObject({
+      originalUrl: "https://x.com/DemoAccount/status/1800000000000000001",
+      canonicalUrl: "https://x.com/DemoAccount/status/1800000000000000001",
+      kind: "photo_post",
+      provider: "twitter",
+    });
+    expect(payloads).toHaveLength(2);
+    expect(String(payloads[0]?.text)).toContain("⏳");
+  });
+
   it("drops an invalid secret without a queue operation", async () => {
     expect((await callWebhook(groupUpdate(500_001, null), "incorrect-secret")).status).toBe(200);
     expect(queuedMessages()).toHaveLength(0);

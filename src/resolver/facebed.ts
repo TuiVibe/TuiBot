@@ -1,6 +1,9 @@
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { parseOpenGraph } from "./policy.ts";
+import { validateFacebookMediaUrl } from "./media-url.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
+
+export { validateFacebookMediaUrl };
 
 export async function resolveFacebed(link: SourceLink, origin: string, timeoutMs = 20_000): Promise<ResolvedPost> {
   const source = new URL(link.canonicalUrl);
@@ -43,18 +46,4 @@ export async function resolveFacebed(link: SourceLink, origin: string, timeoutMs
   const title = (metadata.get("og:title")?.[0] || "").trim();
   const truncated = !videoUrls.length && imageUrls.length >= 4 && /contains\s+(?:4\+|more)/i.test(title);
   return { link, media, completeness: truncated ? "truncated" : "complete", author: title || undefined, description: metadata.get("og:description")?.[0]?.trim() || undefined };
-}
-
-export function validateFacebookMediaUrl(value: string): URL {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new OperationError("Invalid media URL", "invalid_media", false);
-  }
-  const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
-  if (url.protocol !== "https:" || url.username || url.password || hostname !== "fbcdn.net" && !hostname.endsWith(".fbcdn.net")) {
-    throw new OperationError("Media did not come from the Facebook CDN", "invalid_media", false);
-  }
-  return url;
 }

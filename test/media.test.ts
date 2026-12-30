@@ -26,7 +26,7 @@ async function headFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
 
 function postOf(url: string, kind: "video" | "image"): ResolvedPost {
   return {
-    link: { originalUrl: "https://www.facebook.com/reel/4000000000000002/", canonicalUrl: "https://www.facebook.com/reel/4000000000000002/", kind: "reel", position: 0 },
+    link: { originalUrl: "https://www.facebook.com/reel/4000000000000002/", canonicalUrl: "https://www.facebook.com/reel/4000000000000002/", kind: "reel", provider: "facebook", position: 0 },
     media: [{ url, kind, sourceField: "og:video" }], completeness: "complete",
   };
 }

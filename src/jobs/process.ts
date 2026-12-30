@@ -1,7 +1,7 @@
 import { OperationError, safePublicError } from "../lib/util.ts";
 import type { Env, LinkJob } from "../types.ts";
 import { runtimeConfig } from "../config.ts";
-import { resolveFacebed } from "../resolver/facebed.ts";
+import { resolvePost } from "../resolver/index.ts";
 import { resolveMedia } from "../media/probe.ts";
 import { deleteTopicMessage, editTopicMessage, publishPost, sendTopicMessage } from "../telegram/publisher.ts";
 import { captionForPost } from "../telegram/presentation.ts";
@@ -45,7 +45,7 @@ async function processLink(env: Env, job: LinkJob, canonicalUrl: string, canRetr
   const topic = { chatId: job.chatId, threadId: job.threadId };
   try {
     const config = runtimeConfig(env);
-    const post = await resolveFacebed(link, config.facebedOrigin);
+    const post = await resolvePost(link, config.facebedOrigin);
     if (post.completeness === "truncated") {
       if (!config.allowPartial) throw new OperationError("Facebed exposes only a partial album", "truncated", false);
       await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages.truncated!);

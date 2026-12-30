@@ -1,6 +1,6 @@
 import { isAdmin, runtimeConfig } from "./config.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
-import { extractFacebookLinks, hasFacebookUrl } from "./links.ts";
+import { extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure } from "./jobs/process.ts";
 import { DOWNLOAD_FAILED_TEXT } from "./telegram/client.ts";
 import type { Env, LinkJob } from "./types.ts";
@@ -76,11 +76,11 @@ async function handleTelegram(request: Request, env: Env): Promise<Response> {
     return new Response("OK");
   }
   if (message.chat.type !== "group" && message.chat.type !== "supergroup" || !config.allowedChats.has(String(message.chat.id))) return new Response("OK");
-  const links = extractFacebookLinks(message);
+  const links = extractSocialLinks(message);
   const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
   if (!links.length) {
-    // A Facebook link that is not supported must not silently disappear.
-    if (hasFacebookUrl(message)) {
+    // A social link that is not supported must not silently disappear.
+    if (hasSocialUrl(message)) {
       await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, DOWNLOAD_FAILED_TEXT).catch(() => undefined);
     }
     return new Response("OK");

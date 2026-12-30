@@ -18,7 +18,7 @@ const job: LinkJob = {
   threadId: 42,
   updateId: 1,
   loadingMessageId: 777,
-  links: [{ originalUrl: SOURCE, canonicalUrl: SOURCE, kind: "photo_post", position: 0 }],
+  links: [{ originalUrl: SOURCE, canonicalUrl: SOURCE, kind: "photo_post", provider: "facebook", position: 0 }],
 };
 
 function queueMessage(attempts: number) {
