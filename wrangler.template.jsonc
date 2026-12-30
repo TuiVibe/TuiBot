@@ -1,0 +1,41 @@
+{
+  // CI generates wrangler.generated.json from this template and real resource IDs.
+  "name": "tui-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "migrations_dir": "migrations",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tui-bot",
+      "database_id": "__D1_DATABASE_ID__",
+      "migrations_table": "d1_migrations"
+    }
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "JOBS", "queue": "tui-bot-jobs" },
+      { "binding": "JOBS_DLQ", "queue": "tui-bot-dlq" }
+    ],
+    "consumers": [
+      {
+        "queue": "tui-bot-jobs",
+        "max_batch_size": 2,
+        "max_batch_timeout": 2,
+        "max_concurrency": 1,
+        "max_retries": 3,
+        "retry_delay": 30,
+        "dead_letter_queue": "tui-bot-dlq"
+      }
+    ]
+  },
+  "triggers": { "crons": ["17 3 * * *"] },
+  "vars": {
+    "FACEBED_BASE_URL": "https://facebed.com",
+    "ALLOWED_CHAT_IDS": "",
+    "ALLOW_PARTIAL": "false",
+    "BROWSER_ENABLED": "false"
+  }
+}

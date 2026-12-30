@@ -1,0 +1,82 @@
+export const REQUIRED_SECRETS = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_ADMIN_ID"];
+export const RESOURCE_VARIABLES = ["D1_DATABASE_ID", "JOBS_QUEUE_ID", "DLQ_QUEUE_ID"];
+export const TEST_DATABASE_ID = "11111111-1111-4111-8111-111111111111";
+export const TEST_JOBS_QUEUE_ID = "22222222-2222-4222-8222-222222222222";
+export const TEST_DLQ_QUEUE_ID = "33333333-3333-4333-8333-333333333333";
+
+export function requiredEnvironment({ dryRun = false } = {}) {
+  const missing = REQUIRED_SECRETS.filter((name) => !process.env[name]);
+  if (missing.length && !dryRun) throw new Error(`Missing GitHub secrets: ${missing.join(", ")}. Add them at Settings → Secrets and variables → Actions.`);
+  if (!dryRun) {
+    if (!/^\d+:[A-Za-z\d_-]{20,}$/.test(process.env.TELEGRAM_BOT_TOKEN)) throw new Error("TELEGRAM_BOT_TOKEN has an invalid format");
+    const admin = process.env.TELEGRAM_ADMIN_ID;
+    if (!/^\d+$/.test(admin) || BigInt(admin) <= 0n || BigInt(admin) > 9007199254740991n) throw new Error("TELEGRAM_ADMIN_ID must be a positive numeric Telegram user ID");
+    if (!/^[A-Za-z0-9_-]{1,256}$/.test(process.env.TELEGRAM_WEBHOOK_SECRET)) throw new Error("TELEGRAM_WEBHOOK_SECRET must use only A-Z, a-z, 0-9, _ or -, with 1-256 characters");
+  }
+}
+
+export function parseAllowedChats(value = "") {
+  const ids = value.split(",").map((entry) => entry.trim()).filter(Boolean);
+  if (!ids.length || ids.length > 20 || ids.some((id) => !/^-\d{5,20}$/.test(id) || Number(BigInt(id) > 9007199254740991n))) {
+    throw new Error("ALLOWED_CHAT_IDS must contain 1-20 comma-separated numeric Telegram group IDs such as -1001234567890");
+  }
+  return ids;
+}
+
+export function booleanVariable(value, name) {
+  if (value !== undefined && value !== "true" && value !== "false") throw new Error(`${name} must be true or false`);
+  return value === "true";
+}
+
+export async function cloudflareApi(path, { method = "GET", body, token = required("CLOUDFLARE_API_TOKEN"), accountId = required("CLOUDFLARE_ACCOUNT_ID") } = {}) {
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload?.success !== true || !payload.result) {
+    const errors = payload?.errors?.map((entry) => entry.code).filter(Number.isInteger).join(",");
+    throw new Error(`Cloudflare ${method} ${path} failed: HTTP ${response.status}${errors ? `, error codes ${errors}` : ""}`);
+  }
+  return payload.result;
+}
+
+export async function telegramApi(method, body, { token = required("TELEGRAM_BOT_TOKEN") } = {}) {
+  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload?.ok !== true) throw new Error(`Telegram ${method} failed: HTTP ${response.status}, error code ${payload?.error_code || "unknown"}`);
+  return payload.result;
+}
+
+export async function jsonResponse(request) {
+  const response = await request;
+  if (!response.ok) throw new Error(`HTTP request failed with status ${response.status}`);
+  return response.json();
+}
+
+export function required(name) {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing environment variable ${name}`);
+  return value;
+}
+
+export function isUuid(value) {
+  return typeof value === "string" && /^[a-f\d]{8}-[a-f\d]{4}-[1-5][a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(value);
+}
+
+export function setOutput(name, value) {
+  const output = process.env.GITHUB_OUTPUT;
+  if (output) {
+    const { appendFileSync } = requireFs();
+    appendFileSync(output, `${name}=${value}\n`, { mode: 0o600 });
+  }
+}
+
+function requireFs() {
+  // The runner is Node, not a Worker. Static imports are unnecessary here.
+  return globalThis.process.getBuiltinModule("node:fs");
+}

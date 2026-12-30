@@ -1,0 +1,4 @@
+# Names only. Never put real credentials here; setup runs in protected GitHub Actions.
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_WEBHOOK_SECRET=
+TELEGRAM_ADMIN_ID=

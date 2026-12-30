@@ -1,0 +1,103 @@
+name: Build and deploy production
+
+on:
+  workflow_call:
+    inputs:
+      provision:
+        type: boolean
+        required: false
+        default: false
+  workflow_dispatch:
+    inputs:
+      provision:
+        type: boolean
+        description: Create missing reserved D1/Queue resources after approval
+        required: true
+        default: true
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: tuibot-production
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    uses: ./.github/workflows/validate.yml
+    secrets: inherit
+
+  production:
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+      TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ALLOWED_CHAT_IDS: ${{ vars.ALLOWED_CHAT_IDS }}
+      ALLOW_PARTIAL: ${{ vars.ALLOW_PARTIAL || 'false' }}
+      BROWSER_ENABLED: false
+      D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
+      JOBS_QUEUE_ID: ${{ vars.JOBS_QUEUE_ID }}
+      DLQ_QUEUE_ID: ${{ vars.DLQ_QUEUE_ID }}
+      CLOUDFLARE_WORKER_URL: ${{ vars.CLOUDFLARE_WORKER_URL }}
+      PROVISION: ${{ inputs.provision }}
+    steps:
+      - name: Validate protected configuration before creating resources
+        run: node scripts/ci/validate-setup.mjs
+      - name: Authenticate and provision existing or reserved resources
+        id: resources
+        shell: bash
+        run: |
+          if [[ "$PROVISION" == "true" ]]; then
+            node scripts/ci/cloudflare-resources.mjs --setup
+          else
+            node scripts/ci/cloudflare-resources.mjs
+          fi
+          node scripts/ci/repository-variables.mjs
+      - name: Validate Telegram bot before changing the live Worker
+        run: node --input-type=module -e "import {telegramApi} from './scripts/ci/lib.mjs'; await telegramApi('getMe', {}); console.log('Telegram Bot token is valid.')"
+      - name: Generate production bindings and check the package
+        shell: bash
+        run: |
+          node scripts/ci/wrangler-config.mjs
+          npm run check
+          ./node_modules/.bin/wrangler deploy --dry-run --config wrangler.generated.json
+      - name: Upload a new, not-yet-live Worker version and its secrets
+        id: upload
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: versions upload --config wrangler.generated.json
+          secrets: |
+            TELEGRAM_BOT_TOKEN
+            TELEGRAM_WEBHOOK_SECRET
+            TELEGRAM_ADMIN_ID
+          vars: |
+            ALLOWED_CHAT_IDS
+            ALLOW_PARTIAL
+            BROWSER_ENABLED
+        env:
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/tuibot-version-upload.ndjson
+      - name: Capture structured Worker version output
+        run: node scripts/ci/version-upload.mjs
+        env:
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/tuibot-version-upload.ndjson
+      - name: Apply backward-compatible D1 migrations
+        run: ./node_modules/.bin/wrangler d1 migrations apply tui-bot --remote --config wrangler.generated.json
+      - name: Activate exactly the uploaded version, without interactive input
+        run: ./node_modules/.bin/wrangler versions deploy "${TUI_BOT_VERSION_ID}@100%" -y --config wrangler.generated.json
+      - name: Verify deployed origin and set Telegram webhook
+        id: live
+        shell: bash
+        run: |
+          node scripts/ci/worker-url.mjs
+          WORKER_ORIGIN="${{ steps.live.outputs.worker-origin }}" bash scripts/ci/verify-health.sh
+          WORKER_ORIGIN="${{ steps.live.outputs.worker-origin }}" node scripts/ci/set-webhook.mjs
+          printf 'Live bot backend: %s\n' "${{ steps.live.outputs.webhook-url }}" >> "$GITHUB_STEP_SUMMARY"

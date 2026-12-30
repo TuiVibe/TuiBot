@@ -1,0 +1,17 @@
+name: Bootstrap TuiBot from GitHub
+
+# Run manually after adding the five repository secrets and the required
+# variables. Production approval still applies in the called workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  bootstrap:
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit
+    with:
+      provision: true
