@@ -1,6 +1,6 @@
 import { OperationError } from "../lib/util.ts";
-import { parseOpenGraph } from "../lib/html.ts";
-import { isObject, type JsonObject } from "../lib/json.ts";
+import { parseOpenGraph, type JsonObject } from "../lib/html.ts";
+import { isObject } from "../lib/json.ts";
 import { cleanCaptionText, stripSuffix, stripTrailingStats } from "../lib/text.ts";
 import { validateThreadsMediaUrl } from "../sources/media-url.ts";
 import { fetchHtmlPage, PUBLIC_BOT_UA } from "../sources/shared.ts";
