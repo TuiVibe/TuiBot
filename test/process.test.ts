@@ -27,7 +27,7 @@ describe("Queue job placeholder replacement", () => {
   it("sends media as a reply to the source and deletes the loading placeholder", async () => {
     const calls: { method: string; payload: Record<string, any> }[] = [];
     network.use(
-      http.get("https://facebed.com/share/p/1DemoFbPost/", () => HttpResponse.html(
+      http.get("https://www.facebook.com/share/p/1DemoFbPost/", () => HttpResponse.html(
         '<meta property="og:title" content="Public Author"><meta property="og:description" content="A public post"><meta property="og:image" content="https://scontent.xx.fbcdn.net/image-0.jpg">',
       )),
       http.all("https://scontent.xx.fbcdn.net/image-0.jpg", ({ request }) => {
@@ -102,6 +102,7 @@ describe("Queue job placeholder replacement", () => {
   it("edits the loading placeholder into an error when no media can be resolved", async () => {
     const calls: { method: string; payload: Record<string, any> }[] = [];
     network.use(
+      http.get("https://www.facebook.com/share/p/1DemoFbPost/", () => HttpResponse.html("<title>Log into Facebook</title>")),
       http.get("https://facebed.com/share/p/1DemoFbPost/", () => HttpResponse.html("<title>Log into Facebook</title>")),
       http.post(`https://api.telegram.org/bot${TOKEN}/editMessageText`, async ({ request }) => {
         calls.push({ method: "editMessageText", payload: await request.json() as Record<string, any> });

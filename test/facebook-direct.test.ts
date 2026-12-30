@@ -111,36 +111,135 @@ describe("Facebook direct public fallback", () => {
     expect(last.hostname).toBe("scontent.xx.fbcdn.net");
   });
 
-  it("completes a truncated Facebed album using direct HTML while preserving Facebed caption", async () => {
+  it("uses the direct album as primary source and does not call Facebed when it is complete", async () => {
     const canonical = "https://www.facebook.com/groups/123/posts/456/";
-    const facebedUrl = "https://facebed.com/groups/123/posts/456/";
     const setUrl = "https://www.facebook.com/media/set/?set=pcb.TEST&type=1";
+    let facebedCalled = false;
     network.use(
-      http.get(facebedUrl, () => HttpResponse.html([
-        '<meta property="og:title" content="Facebed Author">',
-        '<meta property="og:description" content="Facebed caption">',
-        '<meta property="og:site_name" content="facebed by pi.kt\n88 likes 0 comments 9 shares\ncontains 4+ images">',
-        ...Array.from({ length: 4 }, (_, i) => `<meta property="og:image" content="${fbImageUrl(`fb-${i + 1}`)}">`),
-      ].join(""))),
       http.get(canonical, () => HttpResponse.html(albumHtml(5, [1, 2], "pcb.TEST"))),
       http.get(setUrl, () => HttpResponse.html(mediaSetHtml(5))),
+      http.get("https://facebed.com/groups/123/posts/456/", () => {
+        facebedCalled = true;
+        return HttpResponse.html('<meta property="og:title" content="Facebed Author">');
+      }),
     );
     const post = await resolvePost(groupLink(), "https://facebed.com");
+    expect(facebedCalled).toBe(false);
     expect(post.media).toHaveLength(5);
     expect(post.completeness).toBe("complete");
+    expect(post.author).toBe("Public Author");
+    expect(post.description).toBe("A public caption");
+  });
+
+  it("falls back to Facebed when direct public HTML is unavailable", async () => {
+    const canonical = "https://www.facebook.com/groups/123/posts/456/";
+    network.use(
+      http.get(canonical, () => new HttpResponse(null, { status: 404 })),
+      http.get("https://facebed.com/groups/123/posts/456/", () => HttpResponse.html([
+        '<meta property="og:title" content="Facebed Author">',
+        '<meta property="og:description" content="Facebed caption">',
+        `<meta property="og:image" content="${fbImageUrl("fb-fallback")}">`,
+      ].join(""))),
+    );
+    const post = await resolvePost(groupLink(), "https://facebed.com");
+    expect(post.media).toHaveLength(1);
+    expect(post.media[0]).toMatchObject({ kind: "image", sourceField: "og:image", url: fbImageUrl("fb-fallback") });
     expect(post.author).toBe("Facebed Author");
     expect(post.description).toBe("Facebed caption");
   });
 
-  it("can replace a Facebed request failure with the direct fallback", async () => {
+  it("prefers Facebed when the direct album is truncated and Facebed exposes more photos", async () => {
     const canonical = "https://www.facebook.com/groups/123/posts/456/";
     network.use(
-      http.get("https://facebed.com/groups/123/posts/456/", () => new HttpResponse(null, { status: 429 })),
+      http.get(canonical, () => HttpResponse.html(albumHtml(9, [1, 2], "pcb.MISSING"))),
+      http.get("https://www.facebook.com/media/set/?set=pcb.MISSING&type=1", () => HttpResponse.html("<html></html>")),
+      http.get("https://facebed.com/groups/123/posts/456/", () => HttpResponse.html([
+        '<meta property="og:title" content="Facebed Author">',
+        '<meta property="og:description" content="Facebed caption">',
+        ...Array.from({ length: 4 }, (_, index) => `<meta property="og:image" content="${fbImageUrl(`fb-${index + 1}`)}">`),
+      ].join(""))),
+    );
+    const post = await resolvePost(groupLink(), "https://facebed.com");
+    expect(post.media).toHaveLength(4);
+    expect(post.author).toBe("Public Author");
+    expect(post.description).toBe("A public caption");
+  });
+
+  it("prefers direct public HTML over Facebed when both could resolve", async () => {
+    const canonical = "https://www.facebook.com/groups/123/posts/456/";
+    let facebedCalled = false;
+    network.use(
+      http.get("https://facebed.com/groups/123/posts/456/", () => {
+        facebedCalled = true;
+        return new HttpResponse(null, { status: 429 });
+      }),
       http.get(canonical, () => HttpResponse.html(albumHtml(2, [1, 2]))),
     );
     const post = await resolvePost(groupLink(), "https://facebed.com");
+    expect(facebedCalled).toBe(false);
     expect(post.media).toHaveLength(2);
     expect(post.completeness).toBe("complete");
+  });
+
+  it("extracts native progressive video URLs for the requested reel and ignores related videos", async () => {
+    const mainId = "4000000000000001";
+    const canonical = `https://www.facebook.com/reel/${mainId}/`;
+    const hd = "https://video.demo10-1.fna.fbcdn.net/o1/v/t2/f2/m366/main-hd.mp4?_nc_cat=104&oh=sig";
+    const sd = "https://video.demo10-1.fna.fbcdn.net/o1/v/t2/f2/m412/main-sd.mp4?_nc_cat=101&oh=sig";
+    const relatedHd = "https://video.xx.fbcdn.net/o1/related-hd.mp4";
+    const relatedSd = "https://video.xx.fbcdn.net/o1/related-sd.mp4";
+    const html = [
+      '<meta property="og:title" content="15 reactions | Demo caption | Demo Author">',
+      '<meta property="og:description" content="Demo caption">',
+      `<meta property="og:url" content="https://www.facebook.com/5000000000000001/videos/demo-video-slug/${mainId}/">`,
+      `<script type="application/json">${JSON.stringify({
+        video: { browser_native_sd_url: sd, browser_native_hd_url: hd, id: mainId },
+        related: { browser_native_sd_url: relatedSd, browser_native_hd_url: relatedHd, id: "4600000000000001" },
+      })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect({ originalUrl: canonical, canonicalUrl: canonical, kind: "reel", provider: "facebook", position: 0 });
+    expect(post.author).toBe("Demo Author");
+    expect(post.description).toBe("Demo caption");
+    expect(post.completeness).toBe("complete");
+    expect(post.media).toEqual([
+      { url: hd, kind: "video", sourceField: "hd_src_no_ratelimit" },
+      { url: sd, kind: "video", sourceField: "sd_src_no_ratelimit" },
+    ]);
+  });
+
+  it("filters related videos on a share/r link using og:url's video id", async () => {
+    const canonical = "https://www.facebook.com/share/r/1DemoFbReel/";
+    const mainId = "4000000000000002";
+    const mainHd = "https://video.demo10-2.fna.fbcdn.net/o1/main-hd.mp4?oh=1";
+    const mainSd = "https://video.demo7-1.fna.fbcdn.net/o1/main-sd.mp4?oh=2";
+    const html = [
+      '<meta property="og:title" content="78 reactions · 4 comments | demo-post | Demo Author">',
+      '<meta property="og:description" content="demo-post">',
+      `<meta property="og:url" content="https://www.facebook.com/5000000000000002/videos/demo-post/${mainId}/">`,
+      `<script type="application/json">${JSON.stringify({
+        video: { browser_native_sd_url: mainSd, browser_native_hd_url: mainHd, id: mainId },
+        related: { browser_native_sd_url: "https://video.xx.fbcdn.net/o1/other-sd.mp4", browser_native_hd_url: "https://video.xx.fbcdn.net/o1/other-hd.mp4", id: "4600000000000002" },
+      })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolvePost({ originalUrl: canonical, canonicalUrl: canonical, kind: "reel", provider: "facebook", position: 0 }, "https://facebed.com");
+    expect(post.author).toBe("Demo Author");
+    expect(post.description).toBe("demo-post");
+    expect(post.media).toEqual([
+      { url: mainHd, kind: "video", sourceField: "hd_src_no_ratelimit" },
+      { url: mainSd, kind: "video", sourceField: "sd_src_no_ratelimit" },
+    ]);
+  });
+
+  it("falls back to Facebed when a reel's direct page has no native MP4 URL", async () => {
+    const canonical = "https://www.facebook.com/reel/777/";
+    network.use(
+      http.get(canonical, () => HttpResponse.html('<meta property="og:title" content="Reel Author | Facebook"><script type="application/json">{"browser_native_sd_url":null,"browser_native_hd_url":null}</script>')),
+      http.get("https://facebed.com/reel/777/", () => HttpResponse.html('<meta property="og:video:secure_url" content="https://scontent.xx.fbcdn.net/reel.mp4">')),
+    );
+    const post = await resolvePost({ originalUrl: canonical, canonicalUrl: canonical, kind: "reel", provider: "facebook", position: 0 }, "https://facebed.com");
+    expect(post.media).toEqual([{ url: "https://scontent.xx.fbcdn.net/reel.mp4", kind: "video", sourceField: "og:video" }]);
   });
 
   it("uses Facebook's public og:image preview for a removed/restricted post and upgrades it", async () => {

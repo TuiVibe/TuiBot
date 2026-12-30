@@ -19,8 +19,10 @@ Use live tests manually/infrequently, without abusing Facebed, OGInstagram, Inst
 Post `https://www.facebook.com/share/p/1DemoFbPost/` in topic A.
 
 - [ ] Facebed accessibility from the deployed Cloudflare network is confirmed.
-- [ ] Group permalink `https://www.facebook.com/groups/1000000000000001/permalink/2000000000000001/` is recognized and its complete 9-photo album is sent (Facebed returns 4 + `contains 4+ images`; the direct public HTML fallback recovers the remaining full-resolution images via `media/set`).
-- [ ] Profile post `https://www.facebook.com/1000000000000006/posts/pfbid0DemoStoryFbid0003/` resolves its 3 JPEGs and sends them into the original thread.
+- [ ] Direct public Facebook HTML is tried first for every Facebook link; Facebed is only the fallback when direct HTML fails or its album is truncated.
+- [ ] `https://www.facebook.com/groups/1000000000000001/permalink/2000000000000001/` is recognized and its complete 9-photo album is sent (the direct public HTML recovers the remaining full-resolution images via `media/set`; Facebed is fallback only).
+- [ ] Profile post `https://www.facebook.com/1000000000000006/posts/pfbid0DemoStoryFbid0003/` resolves its 3 JPEGs directly from the public HTML without treating embedded related videos as the post media.
+- [ ] `https://www.facebook.com/share/r/1DemoReelAa/`, `https://www.facebook.com/share/r/1DemoFbReel/`, `https://www.facebook.com/reel/4000000000000001/` and `https://www.facebook.com/share/v/1DemoReelBb/` resolve native MP4 URLs directly from `browser_native_hd_url`/`browser_native_sd_url`; the last one uses its SD rendition because its HD file exceeds Telegram's 20 MiB direct-URL limit.
 - [ ] `https://www.facebook.com/story.php?story_fbid=pfbid0DemoStoryFbid0001&id=1000000000000004&post_id=1000000000000004_pfbid0DemoStoryFbid0001` is recognized and publishes the same post as `https://www.facebook.com/share/1DemoOrigEe/`.
 - [ ] Telegram receives the album in topic A, not topic B or the other group.
 - [ ] `https://www.facebook.com/share/p/1DemoPrivCc/` and `https://www.facebook.com/groups/1000000000000002/permalink/2000000000000002/` (same restricted post) are recognized; the bot sends the public `og:image` preview image upgraded to full resolution once (or reports `no_media` if Facebook exposes no public preview).
@@ -34,7 +36,7 @@ Post `https://www.facebook.com/share/p/1DemoFbPost/` in topic A.
 Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 
 - [ ] Telegram receives a playable MP4 with sound in topic B.
-- [ ] Review visible quality and the resolver metadata. `og:video` is the best Facebed candidate exposed at that moment, not a guarantee that the best Facebook rendition/HD field always exists.
+- [ ] Review visible quality and the resolver metadata. The direct scraper extracts the native HD/SD progressive MP4 URLs for the requested video id; HD is used when it fits Telegram's 20 MiB direct-URL limit, otherwise SD is selected.
 - [ ] No unnecessary Worker RAM buffering is used for the Telegram URL download path.
 - [ ] An unavailable/expired source reports an error in the original topic.
 

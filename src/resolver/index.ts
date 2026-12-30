@@ -32,15 +32,8 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string): Prom
 }
 
 async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: string): Promise<ResolvedPost> {
-  let facebed: ResolvedPost | null = null;
-  let facebedError: unknown;
-  try {
-    facebed = await resolveFacebed(link, facebedOrigin);
-  } catch (error) {
-    facebedError = error;
-  }
-  if (facebed && facebed.completeness === "complete") return facebed;
-
+  // Direct public Facebook HTML is the primary source (albums, photos and
+  // native progressive videos). Facebed is only the fallback.
   let direct: ResolvedPost | null = null;
   let directError: unknown;
   try {
@@ -48,19 +41,32 @@ async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: stri
   } catch (error) {
     directError = error;
   }
-  if (direct) {
-    if (!facebed) return direct;
-    if (direct.media.length > facebed.media.length || (direct.media.length === facebed.media.length && direct.completeness === "complete")) {
+  if (direct && direct.completeness === "complete") return direct;
+
+  let facebed: ResolvedPost | null = null;
+  let facebedError: unknown;
+  try {
+    facebed = await resolveFacebed(link, facebedOrigin);
+  } catch (error) {
+    facebedError = error;
+  }
+  if (facebed) {
+    if (!direct) return facebed;
+    if (facebed.media.length > direct.media.length) {
       return {
-        ...direct,
-        author: facebed.author ?? direct.author,
-        description: facebed.description ?? direct.description,
+        ...facebed,
+        author: direct.author ?? facebed.author,
+        description: direct.description ?? facebed.description,
       };
     }
-    return facebed;
+    return {
+      ...direct,
+      author: direct.author ?? facebed.author,
+      description: direct.description ?? facebed.description,
+    };
   }
-  if (facebed) return facebed;
-  throw chooseError([facebedError, directError]);
+  if (direct) return direct;
+  throw chooseError([directError, facebedError]);
 }
 
 async function resolveWithFallback(attempts: Resolver[]): Promise<ResolvedPost> {

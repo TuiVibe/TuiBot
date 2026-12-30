@@ -32,7 +32,10 @@ function queueMessage(attempts: number) {
 
 describe("Queue retry handling", () => {
   it("keeps the loading placeholder and retries while Queue attempts remain", async () => {
-    network.use(http.get("https://facebed.com/share/p/1DemoFbPost/", () => new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } })));
+    network.use(
+      http.get("https://www.facebook.com/share/p/1DemoFbPost/", () => new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } })),
+      http.get("https://facebed.com/share/p/1DemoFbPost/", () => new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } })),
+    );
     const message = queueMessage(1);
     const batch = { messages: [message] } as unknown as MessageBatch<LinkJob>;
     await worker.queue!(batch, testEnv, createExecutionContext());
@@ -43,6 +46,7 @@ describe("Queue retry handling", () => {
   it("reports retry exhaustion into the loading placeholder on the last attempt", async () => {
     const edits: Record<string, unknown>[] = [];
     network.use(
+      http.get("https://www.facebook.com/share/p/1DemoFbPost/", () => new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } })),
       http.get("https://facebed.com/share/p/1DemoFbPost/", () => new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } })),
       http.post(`https://api.telegram.org/bot${TOKEN}/editMessageText`, async ({ request }) => {
         edits.push(await request.json() as Record<string, unknown>);

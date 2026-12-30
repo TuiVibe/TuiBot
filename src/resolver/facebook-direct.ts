@@ -7,6 +7,10 @@ import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 const FACEBOOK_PUBLIC_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
 const MAX_HTML_BYTES = 5_000_000;
 const MAX_ALBUM_ITEMS = 50;
+const NATIVE_VIDEO_KEYS = [
+  { key: "\"browser_native_hd_url\"", field: "hd_src_no_ratelimit" as const },
+  { key: "\"browser_native_sd_url\"", field: "sd_src_no_ratelimit" as const },
+] as const;
 
 interface PhotoNode {
   id?: string;
@@ -19,6 +23,11 @@ interface AlbumInfo {
   count: number;
   nodes: PhotoNode[];
   token: string | null;
+}
+
+interface PublicPage {
+  html: string;
+  finalUrl: URL;
 }
 
 interface JsonObject {
@@ -35,51 +44,64 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
   source.hash = "";
 
   const page = await fetchPublicHtml(source, timeoutMs);
-  const metadata = parseOpenGraph(page);
-  const author = officialTitle(metadata.get("og:title")?.[0]);
+  const metadata = parseOpenGraph(page.html);
+  const author = parseFacebookAuthor(metadata.get("og:title")?.[0]);
   const rawDescription = cleanCaptionText(metadata.get("og:description")?.[0]);
   const description = rawDescription && !isUnavailableNotice(rawDescription) ? rawDescription : undefined;
-  const album = extractMainAlbum(page);
+
+  // 1. Public photo album. (Some photo posts also embed unrelated recommended
+  // videos in the page, so a real photo album must win over video markers.)
+  const album = link.kind === "reel" ? null : extractMainAlbum(page.html);
   if (album === "unsupported") {
     throw new OperationError("Facebook post exposes only non-image attachments", "no_media", false);
   }
-  if (!album) {
-    // Removed or restricted posts can still publish a public og:image preview
-    // (Facebook keeps it for link previews). Use it instead of failing.
-    const preview = previewMediaFromMetadata(metadata);
-    if (preview.length) return { link, media: preview, completeness: "complete", author, description };
-    throw new OperationError("Facebook public HTML did not expose a photo album", "no_media", false);
-  }
+  if (album) {
+    let photos = album.nodes;
+    let completeness: "complete" | "truncated" = photos.length >= album.count ? "complete" : "truncated";
 
-  let photos = album.nodes;
-  let completeness: "complete" | "truncated" = photos.length >= album.count ? "complete" : "truncated";
-
-  if (photos.length < album.count && album.token) {
-    const complete = await fetchMediaSet(album, album.token, timeoutMs);
-    if (complete) {
-      photos = complete;
-      completeness = photos.length >= album.count ? "complete" : "truncated";
+    if (photos.length < album.count && album.token) {
+      const complete = await fetchMediaSet(album, album.token, timeoutMs);
+      if (complete) {
+        photos = complete;
+        completeness = photos.length >= album.count ? "complete" : "truncated";
+      }
     }
+
+    const media: MediaCandidate[] = [];
+    for (const photo of photos.slice(0, MAX_ALBUM_ITEMS)) {
+      if (media.some((item) => item.url === photo.url)) continue;
+      media.push({
+        url: photo.url,
+        kind: "image",
+        sourceField: "og:image",
+        ...(photo.width !== undefined ? { width: photo.width } : {}),
+        ...(photo.height !== undefined ? { height: photo.height } : {}),
+      });
+    }
+    if (!media.length) throw new OperationError("Facebook public HTML did not expose photos", "no_media", false);
+    if (media.length < album.count) completeness = "truncated";
+    return { link, media, completeness, author, description };
   }
 
-  const media: MediaCandidate[] = [];
-  for (const photo of photos.slice(0, MAX_ALBUM_ITEMS)) {
-    if (media.some((item) => item.url === photo.url)) continue;
-    media.push({
-      url: photo.url,
-      kind: "image",
-      sourceField: "og:image",
-      ...(photo.width !== undefined ? { width: photo.width } : {}),
-      ...(photo.height !== undefined ? { height: photo.height } : {}),
-    });
+  // 2. Native public video (reels and video posts expose progressive MP4 URLs).
+  const videos = extractNativeVideos(page.html, mainVideoIds(link, metadata, page.finalUrl));
+  if (videos.length) {
+    return { link, media: videos, completeness: "complete", author, description };
   }
-  if (!media.length) throw new OperationError("Facebook public HTML did not expose photos", "no_media", false);
-  if (media.length < album.count) completeness = "truncated";
+  if (link.kind === "reel" || hasVideoMarkers(page.html)) {
+    // A video page must yield a real video stream; never send its thumbnail as
+    // an image. Let Facebed try next.
+    throw new OperationError("Facebook public page did not expose a native video stream", "no_media", false);
+  }
 
-  return { link, media, completeness, author, description };
+  // 3. Removed or restricted posts can still publish a public og:image preview
+  // (Facebook keeps it for link previews). Use it instead of failing.
+  const preview = previewMediaFromMetadata(metadata);
+  if (preview.length) return { link, media: preview, completeness: "complete", author, description };
+  throw new OperationError("Facebook public HTML did not expose a photo album", "no_media", false);
 }
 
-async function fetchPublicHtml(url: URL, timeoutMs: number): Promise<string> {
+async function fetchPublicHtml(url: URL, timeoutMs: number): Promise<PublicPage> {
   const response = await fetchWithBudget(url, {
     headers: { "user-agent": FACEBOOK_PUBLIC_UA, accept: "text/html" },
     redirect: "follow",
@@ -98,11 +120,18 @@ async function fetchPublicHtml(url: URL, timeoutMs: number): Promise<string> {
     await response.body?.cancel().catch(() => {});
     throw new OperationError("Facebook redirected to an unexpected site", "access_denied", false);
   }
-  return readTextBounded(response, MAX_HTML_BYTES);
+  const html = await readTextBounded(response, MAX_HTML_BYTES);
+  return { html, finalUrl };
 }
 
-function officialTitle(value: string | undefined): string | undefined {
-  return cleanCaptionText((value || "").replace(/\s*\|\s*Facebook\s*$/i, ""));
+/** Extract the public author name from Facebook's og:title. */
+function parseFacebookAuthor(value: string | undefined): string | undefined {
+  const title = cleanCaptionText(value);
+  if (!title) return undefined;
+  const withoutSuffix = title.replace(/\s*\|\s*Facebook\s*$/i, "");
+  const parts = withoutSuffix.split(/\s+\|\s+/).map((part) => cleanCaptionText(part)).filter((part): part is string => Boolean(part));
+  if (!parts.length) return undefined;
+  return parts[parts.length - 1];
 }
 
 function previewMediaFromMetadata(metadata: Map<string, string[]>): MediaCandidate[] {
@@ -131,6 +160,121 @@ function previewMediaFromMetadata(metadata: Map<string, string[]>): MediaCandida
     });
   }
   return media;
+}
+
+function mainVideoIds(link: SourceLink, metadata: Map<string, string[]>, finalUrl: URL): Set<string> {
+  const ids = new Set<string>();
+  const collect = (value: string | undefined) => {
+    if (!value) return;
+    for (const match of value.matchAll(/\/(?:reel|videos?)\/(?:[^/?#]+\/)*(\d+)(?:[/?#]|$)/gi)) ids.add(match[1]!);
+    for (const match of value.matchAll(/[?&]v=(\d+)(?:&|$)/g)) ids.add(match[1]!);
+  };
+  collect(link.canonicalUrl);
+  collect(link.originalUrl);
+  collect(finalUrl.href);
+  for (const ogUrl of metadata.get("og:url") || []) collect(ogUrl);
+  return ids;
+}
+
+function hasVideoMarkers(html: string): boolean {
+  return html.includes("\"browser_native_hd_url\"")
+    || html.includes("\"browser_native_sd_url\"")
+    || html.includes("\"__typename\":\"Video\"");
+}
+
+function extractNativeVideos(html: string, mainIds: Set<string>): MediaCandidate[] {
+  for (const match of html.matchAll(/"video_id":"(\d+)"/g)) mainIds.add(match[1]!);
+
+  const entries = new Map<string, { hd?: string; sd?: string; order: number }>();
+  let sequence = 0;
+  for (const { key, field } of NATIVE_VIDEO_KEYS) {
+    let searchFrom = 0;
+    while (searchFrom < html.length) {
+      const position = html.indexOf(key, searchFrom);
+      if (position < 0) break;
+      searchFrom = position + key.length;
+      const colon = html.indexOf(":", position + key.length);
+      if (colon < 0) continue;
+      let cursor = colon + 1;
+      while (cursor < html.length && /\s/.test(html[cursor]!)) cursor++;
+      let value: string | null = null;
+      let valueEnd: number;
+      if (html.startsWith("null", cursor)) {
+        valueEnd = cursor + 4;
+      } else if (html[cursor] === "\"") {
+        const literal = jsonStringLiteral(html, cursor);
+        if (!literal) continue;
+        value = literal.value;
+        valueEnd = literal.end;
+        searchFrom = Math.max(searchFrom, valueEnd);
+      } else {
+        continue;
+      }
+      const idMatch = html.slice(valueEnd, valueEnd + 4000).match(/"id":"(\d+)"/);
+      const videoId = idMatch?.[1];
+      if (!value) continue;
+      let url: URL;
+      try {
+        url = validateFacebookMediaUrl(value);
+      } catch {
+        continue;
+      }
+      if (!url.pathname.toLowerCase().endsWith(".mp4")) continue;
+      if (mainIds.size && videoId && !mainIds.has(videoId)) continue;
+      if (mainIds.size && !videoId) continue;
+      const entryKey = videoId || `anonymous:${sequence++}`;
+      let entry = entries.get(entryKey);
+      if (!entry) {
+        entry = { order: entries.size };
+        entries.set(entryKey, entry);
+      }
+      if (field === "hd_src_no_ratelimit") entry.hd = url.href;
+      else entry.sd = url.href;
+    }
+  }
+
+  let selected = [...entries.entries()];
+  if (!mainIds.size && selected.length > 1) {
+    // With no id in the URL/metadata, keep the first video object on the page.
+    selected = selected.slice(0, 1);
+  }
+
+  const media: MediaCandidate[] = [];
+  const seen = new Set<string>();
+  for (const [, entry] of selected.sort((left, right) => left.order - right.order)) {
+    const choices: [string | undefined, "hd_src_no_ratelimit" | "sd_src_no_ratelimit"][] = [
+      [entry.hd, "hd_src_no_ratelimit"],
+      [entry.sd, "sd_src_no_ratelimit"],
+    ];
+    for (const [url, field] of choices) {
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      media.push({ url, kind: "video", sourceField: field });
+    }
+  }
+  return media;
+}
+
+function jsonStringLiteral(text: string, quotePosition: number): { value: string; end: number } | null {
+  if (text[quotePosition] !== "\"") return null;
+  let index = quotePosition + 1;
+  while (index < text.length) {
+    const char = text[index]!;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (char === "\"") {
+      try {
+        const value = JSON.parse(text.slice(quotePosition, index + 1)) as unknown;
+        return typeof value === "string" ? { value, end: index + 1 } : null;
+      } catch {
+        return null;
+      }
+    }
+    index++;
+  }
+  return null;
 }
 
 function extractMainAlbum(html: string): AlbumInfo | "unsupported" | null {
@@ -205,8 +349,8 @@ async function fetchMediaSet(album: AlbumInfo, token: string, timeoutMs: number)
   const endpoint = new URL("https://www.facebook.com/media/set/");
   endpoint.searchParams.set("set", token);
   endpoint.searchParams.set("type", "1");
-  const html = await fetchPublicHtml(endpoint, timeoutMs);
-  const edges = extractMediaSetEdges(html);
+  const page = await fetchPublicHtml(endpoint, timeoutMs);
+  const edges = extractMediaSetEdges(page.html);
   if (!edges || !edges.length) return null;
 
   const byId = new Map<string, PhotoNode>();
