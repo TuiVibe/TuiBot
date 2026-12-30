@@ -101,6 +101,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
   }
   let probe: Record<string, unknown> | null = null;
   let probed: Record<string, unknown> | null = null;
+  let probedMedia: Awaited<ReturnType<typeof resolveMedia>> | null = null;
   let post: Awaited<ReturnType<typeof resolvePost>> | null = null;
   const first = Array.isArray(resolved.media) ? resolved.media[0] as { url?: string } | undefined : undefined;
   if (first?.url) {
@@ -121,6 +122,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
     try {
       post = await resolvePost(link, runtimeConfig(env).facebedOrigin);
       const media = await resolveMedia(post);
+      probedMedia = media;
       probed = {
         ok: true,
         count: media.length,
@@ -152,7 +154,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
       let anchorId: number | undefined;
       const started = Date.now();
       try {
-        const media = await resolveMedia(post);
+        const media = probedMedia ?? await resolveMedia(post);
         const anchor = await telegramJson(env.TELEGRAM_BOT_TOKEN, "sendMessage", {
           chat_id: chatId, text: "TuiBot worker publish diagnostic (auto-delete)",
           disable_notification: true, disable_web_page_preview: true,
