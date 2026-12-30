@@ -1,4 +1,4 @@
-import { required } from "./lib.mjs";
+import { parseAllowedChats, required } from "./lib.mjs";
 
 const rawLink = (process.env.DIAGNOSE_LINK || "").trim();
 if (!rawLink) {
@@ -80,6 +80,7 @@ console.log(JSON.stringify({ stage: "runner_probe", probes }, null, 2));
 const token = required("TELEGRAM_BOT_TOKEN");
 const admin = required("TELEGRAM_ADMIN_ID");
 if (!/^\d+$/.test(admin)) throw new Error("TELEGRAM_ADMIN_ID must be numeric");
+const allowedChats = parseAllowedChats(process.env.ALLOWED_CHAT_IDS || "");
 
 async function telegram(method, payload) {
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
@@ -100,49 +101,90 @@ async function telegram(method, payload) {
   };
 }
 
-async function cleanup(messageIds) {
+async function cleanup(chatId, messageIds) {
   for (const messageId of messageIds) {
-    const deleted = await telegram("deleteMessage", { chat_id: admin, message_id: messageId });
+    const deleted = await telegram("deleteMessage", { chat_id: chatId, message_id: messageId });
     if (!deleted.ok) console.log(JSON.stringify({ stage: "cleanup", messageId, error: deleted.description }));
   }
 }
 
-const single = media[0];
-if (single) {
-  const result = await telegram(single.kind === "video" ? "sendVideo" : "sendPhoto", {
-    chat_id: admin,
-    ...(single.kind === "video" ? { video: single.url, supports_streaming: true } : { photo: single.url }),
+async function mediaPayload(item, chatId, replyTo) {
+  return {
+    chat_id: chatId,
+    ...(item.kind === "video" ? { video: item.url, supports_streaming: true } : { photo: item.url }),
     disable_notification: true,
-  });
-  console.log(JSON.stringify({ stage: "telegram_single", kind: single.kind, ...result }));
-  await cleanup(result.messages);
+    ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
+  };
 }
 
-if (media.length > 1) {
-  const group = await telegram("sendMediaGroup", {
-    chat_id: admin,
-    media: media.slice(0, 10).map((item) => ({
+async function groupMediaPayload(chatId, replyTo) {
+  return {
+    chat_id: chatId,
+    media: media.slice(0, 10).map((item, index) => ({
       type: item.kind === "video" ? "video" : "photo",
       media: item.url,
       ...(item.kind === "video" ? { supports_streaming: true } : {}),
+      ...(index === 0 ? { caption: "TuiBot diagnostic (auto-delete)" } : {}),
     })),
     disable_notification: true,
-  });
-  console.log(JSON.stringify({ stage: "telegram_group", count: Math.min(media.length, 10), ...group }));
-  await cleanup(group.messages);
+    ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
+  };
+}
 
-  if (!group.ok) {
-    for (const [index, item] of media.entries()) {
-      const result = await telegram(item.kind === "video" ? "sendVideo" : "sendPhoto", {
-        chat_id: admin,
-        ...(item.kind === "video" ? { video: item.url, supports_streaming: true } : { photo: item.url }),
-        disable_notification: true,
-      });
-      console.log(JSON.stringify({ stage: "telegram_individual", index, kind: item.kind, ...result }));
-      await cleanup(result.messages);
+async function runMediaTests(chatId, target, replyTo) {
+  const first = media[0];
+  if (!first) return { ok: false };
+  const single = await telegram(first.kind === "video" ? "sendVideo" : "sendPhoto", await mediaPayload(first, chatId, replyTo));
+  console.log(JSON.stringify({ stage: "telegram_single", target, kind: first.kind, reply: Boolean(replyTo), ...single }));
+  await cleanup(chatId, single.messages);
+
+  let groupOk = single.ok;
+  if (media.length > 1) {
+    const group = await telegram("sendMediaGroup", await groupMediaPayload(chatId, replyTo));
+    console.log(JSON.stringify({ stage: "telegram_group", target, reply: Boolean(replyTo), count: Math.min(media.length, 10), ...group }));
+    await cleanup(chatId, group.messages);
+    groupOk = group.ok;
+
+    if (!group.ok && replyTo) {
+      const plain = await telegram("sendMediaGroup", await groupMediaPayload(chatId, undefined));
+      console.log(JSON.stringify({ stage: "telegram_group_no_reply", target, count: Math.min(media.length, 10), ...plain }));
+      await cleanup(chatId, plain.messages);
+    }
+
+    if (!group.ok) {
+      for (const [index, item] of media.entries()) {
+        const result = await telegram(item.kind === "video" ? "sendVideo" : "sendPhoto", await mediaPayload(item, chatId, undefined));
+        console.log(JSON.stringify({ stage: "telegram_individual", target, index, kind: item.kind, ...result }));
+        await cleanup(chatId, result.messages);
+      }
     }
   }
+  return { ok: single.ok && groupOk, single };
 }
+
+// Bot API cannot validate a media URL without targeting a chat. Try the admin
+// private chat first; if the admin has never started the bot there, fall back
+// to the allowlisted test group with silent messages and delete everything.
+const adminResult = await runMediaTests(admin, "admin", undefined);
+const dmBlocked = adminResult.single && !adminResult.single.ok
+  && (adminResult.single.description || "").toLowerCase().includes("initiate");
+if (!dmBlocked) {
+  process.exit(adminResult.ok ? 0 : 1);
+}
+
+console.log(JSON.stringify({ stage: "telegram_target_fallback", reason: "admin_private_unavailable" }));
+const groupId = allowedChats[0];
+const anchor = await telegram("sendMessage", {
+  chat_id: groupId,
+  text: "TuiBot diagnostic (auto-delete)",
+  disable_notification: true,
+  disable_web_page_preview: true,
+});
+console.log(JSON.stringify({ stage: "telegram_anchor", ok: anchor.ok, error_code: anchor.error_code, description: anchor.description }));
+if (!anchor.ok) process.exit(1);
+const groupResult = await runMediaTests(groupId, "allowed_group", anchor.messages[0]);
+await cleanup(groupId, anchor.messages);
+process.exit(groupResult.ok ? 0 : 1);
 
 function parseMeta(text) {
   const map = new Map();
