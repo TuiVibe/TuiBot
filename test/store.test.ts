@@ -1,4 +1,4 @@
-import { env } from "./test-env.ts";
+import { env, resetQueueMock } from "./test-env.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { OperationError } from "../src/lib/util.ts";
 import { claimJob, cleanupJobs, createJob, finishJob, hasOutcome, recordOutcome, retryJob } from "../src/jobs/store.ts";
@@ -11,6 +11,7 @@ const job: LinkJob = {
 };
 
 beforeEach(async () => {
+  resetQueueMock();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM outcomes"),
     env.DB.prepare("DELETE FROM links"),

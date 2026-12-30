@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import worker from "../src/index.ts";
 import { network } from "./network.ts";
-import { testEnv, IncomingRequest } from "./test-env.ts";
+import { testEnv, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import type { LinkJob } from "../src/types.ts";
 
 async function run(message: unknown) {
@@ -18,6 +18,7 @@ async function run(message: unknown) {
 }
 
 beforeEach(async () => {
+  resetQueueMock();
   await testEnv.DB.batch([
     testEnv.DB.prepare("DELETE FROM outcomes"),
     testEnv.DB.prepare("DELETE FROM links"),

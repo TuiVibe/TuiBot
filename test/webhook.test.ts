@@ -3,10 +3,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import worker from "../src/index.ts";
 import { network } from "./network.ts";
-import { testEnv, queuedMessages, IncomingRequest } from "./test-env.ts";
+import { testEnv, queuedMessages, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 
-beforeEach(() => { queuedMessages().length = 0; });
+beforeEach(() => { resetQueueMock(); });
 
 function request(body: unknown, secret = "test-webhook-secret") {
   return new IncomingRequest("https://tui-bot.example.workers.dev/telegram/webhook", {
