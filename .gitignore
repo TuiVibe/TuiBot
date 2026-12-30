@@ -8,4 +8,5 @@ dist/
 .vitest/
 coverage/
 wrangler.generated.json
+wrangler.json
 *.tsbuildinfo
