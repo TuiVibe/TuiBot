@@ -63,28 +63,37 @@ describe("D1 durable jobs", () => {
   });
 
   it("admits only one of two simultaneous reposts of the same source link", async () => {
-    expect(await createJob(env, job)).toBe(true);
-    const results = await Promise.all([
-      createJob(env, {
-        ...job,
-        id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-        updateId: 1_000_002,
-        messageId: 2,
-      }),
-      createJob(env, {
-        ...job,
-        id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-        updateId: 1_000_003,
-        messageId: 3,
-      }),
-    ]);
-    const observations = (await Promise.all([
-      env.DB.prepare("SELECT id, update_id, status FROM jobs ORDER BY update_id").all(),
-      env.DB.prepare("SELECT claim_id, observed_at, canonical_url FROM recent_links").all(),
-    ])).map((result) => result.results);
-    console.log("concurrent-dedupe-debug", JSON.stringify({ results, observations }));
-    expect(results.filter(Boolean), JSON.stringify({ results, observations })).toHaveLength(1);
-    expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(2);
+    const batchSpy = vi.spyOn(env.DB, "batch");
+    try {
+      expect(await createJob(env, job)).toBe(true);
+      const results = await Promise.all([
+        createJob(env, {
+          ...job,
+          id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          updateId: 1_000_002,
+          messageId: 2,
+        }),
+        createJob(env, {
+          ...job,
+          id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          updateId: 1_000_003,
+          messageId: 3,
+        }),
+      ]);
+      const batchResults = await Promise.all(batchSpy.mock.results.map(async (call) => {
+        if (call.type !== "return") return { error: "thrown" };
+        return (await call.value).map((result) => ({ changes: result.meta.changes, rows: result.results }));
+      }));
+      const observations = (await Promise.all([
+        env.DB.prepare("SELECT id, update_id, status FROM jobs ORDER BY update_id").all(),
+        env.DB.prepare("SELECT claim_id, observed_at, canonical_url FROM recent_links").all(),
+      ])).map((result) => result.results);
+      console.log("concurrent-dedupe-debug", JSON.stringify({ results, batchResults, observations }));
+      expect(results.filter(Boolean), JSON.stringify({ results, batchResults, observations })).toHaveLength(1);
+      expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(2);
+    } finally {
+      batchSpy.mockRestore();
+    }
   });
 
   it("records outcomes before finalization and rejects a later duplicate delivery", async () => {
