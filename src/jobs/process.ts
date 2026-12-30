@@ -4,6 +4,7 @@ import { runtimeConfig } from "../config.ts";
 import { resolveFacebed } from "../resolver/facebed.ts";
 import { resolveMedia } from "../media/probe.ts";
 import { publishPost, sendTopicMessage } from "../telegram/publisher.ts";
+import { captionForPost } from "../telegram/presentation.ts";
 import { limitationMessages } from "../telegram/client.ts";
 import { finishJob, hasOutcome, recordOutcome } from "./store.ts";
 
