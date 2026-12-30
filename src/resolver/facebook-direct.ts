@@ -30,6 +30,11 @@ interface PublicPage {
   finalUrl: URL;
 }
 
+interface PostScope {
+  mainPostId: string | null;
+  hasPostMarkers: boolean;
+}
+
 interface JsonObject {
   [key: string]: unknown;
 }
@@ -48,10 +53,11 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
   const author = parseFacebookAuthor(metadata.get("og:title")?.[0]);
   const rawDescription = cleanCaptionText(metadata.get("og:description")?.[0]);
   const description = rawDescription && !isUnavailableNotice(rawDescription) ? rawDescription : undefined;
+  const scope = postScope(page.html, link, metadata, page.finalUrl);
 
   // 1. Public photo album. (Some photo posts also embed unrelated recommended
-  // videos in the page, so a real photo album must win over video markers.)
-  const album = link.kind === "reel" ? null : extractMainAlbum(page.html);
+  // posts/videos in the page, so album/posts are scoped to the main post_id.)
+  const album = link.kind === "reel" ? null : extractMainAlbum(page.html, scope);
   if (album === "unsupported") {
     throw new OperationError("Facebook post exposes only non-image attachments", "no_media", false);
   }
@@ -84,18 +90,18 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
   }
 
   // 2. Native public video (reels and video posts expose progressive MP4 URLs).
-  const videos = extractNativeVideos(page.html, mainVideoIds(link, metadata, page.finalUrl));
+  const videos = extractNativeVideos(page.html, mainVideoIds(link, metadata, page.finalUrl), scope);
   if (videos.length) {
     return { link, media: videos, completeness: "complete", author, description };
   }
-  if (link.kind === "reel" || hasVideoMarkers(page.html)) {
-    // A video page must yield a real video stream; never send its thumbnail as
-    // an image. Let Facebed try next.
+  // When the main post itself is an unplayable/native-missing video, never
+  // substitute a thumbnail: let Facebed try next.
+  if (link.kind === "reel" || (scope.mainPostId !== null && postHasVideo(page.html, scope.mainPostId))) {
     throw new OperationError("Facebook public page did not expose a native video stream", "no_media", false);
   }
 
-  // 3. Removed or restricted posts can still publish a public og:image preview
-  // (Facebook keeps it for link previews). Use it instead of failing.
+  // 3. Removed or restricted posts, and single-photo posts (whose photo lives in
+  // the post's attachment rather than an album), publish og:image. Use it.
   const preview = previewMediaFromMetadata(metadata);
   if (preview.length) return { link, media: preview, completeness: "complete", author, description };
   throw new OperationError("Facebook public HTML did not expose a photo album", "no_media", false);
@@ -122,8 +128,9 @@ export async function inspectFacebookDirect(link: SourceLink, timeoutMs = 20_000
     };
   }
   const metadata = parseOpenGraph(page.html);
-  const album = extractMainAlbum(page.html);
-  const videos = extractNativeVideos(page.html, mainVideoIds(link, metadata, page.finalUrl));
+  const scope = postScope(page.html, link, metadata, page.finalUrl);
+  const album = extractMainAlbum(page.html, scope);
+  const videos = extractNativeVideos(page.html, mainVideoIds(link, metadata, page.finalUrl), scope);
   const preview = previewMediaFromMetadata(metadata);
   const media = album && album !== "unsupported"
     ? album.nodes.map((node) => ({ kind: "image" as const, url: node.url }))
@@ -134,6 +141,9 @@ export async function inspectFacebookDirect(link: SourceLink, timeoutMs = 20_000
     finalHost: page.finalUrl.hostname,
     finalPath: page.finalUrl.pathname,
     length: page.html.length,
+    mainPostId: scope.mainPostId,
+    hasPostMarkers: scope.hasPostMarkers,
+    postHasVideo: scope.mainPostId !== null ? postHasVideo(page.html, scope.mainPostId) : null,
     album: album === "unsupported" ? "unsupported" : album ? { count: album.count, nodes: album.nodes.length, hasToken: Boolean(album.token) } : null,
     videoCount: videos.length,
     previewCount: preview.length,
@@ -218,17 +228,98 @@ function mainVideoIds(link: SourceLink, metadata: Map<string, string[]>, finalUr
   return ids;
 }
 
-function hasVideoMarkers(html: string): boolean {
-  return html.includes("\"browser_native_hd_url\"")
-    || html.includes("\"browser_native_sd_url\"")
-    || html.includes("\"__typename\":\"Video\"");
+function numericPostIdFromUrl(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const path = url.pathname;
+  const patterns = [
+    /\/posts\/(?:[^/]+\/)?(\d+)(?:\/|$)/i,
+    /\/permalink(?:\.php)?\/(\d+)(?:\/|$)/i,
+    /\/(?:reel|videos?)\/(?:[^/]+\/)?(\d+)(?:\/|$)/i,
+    /\/photo(?:s)?\/(?:[^/]+\/)?(\d+)(?:\/|$)/i,
+  ];
+  for (const pattern of patterns) {
+    const match = path.match(pattern);
+    if (match) return match[1]!;
+  }
+  const search = url.searchParams;
+  for (const key of ["v", "fbid", "story_fbid"]) {
+    const value = search.get(key);
+    if (value && /^\d+$/.test(value)) return value;
+  }
+  const multi = (search.get("multi_permalinks") || "").split(",")[0]?.trim();
+  if (multi && /^\d+$/.test(multi)) return multi;
+  return null;
 }
 
-function extractNativeVideos(html: string, mainIds: Set<string>): MediaCandidate[] {
-  for (const match of html.matchAll(/"video_id":"(\d+)"/g)) mainIds.add(match[1]!);
+/** Identify the main post of the page so embedded/related posts are ignored. */
+function postScope(html: string, link: SourceLink, metadata: Map<string, string[]>, finalUrl: URL): PostScope {
+  const candidates = [...(metadata.get("og:url") || []), finalUrl.href, link.canonicalUrl, link.originalUrl];
+  let mainPostId: string | null = null;
+  for (const candidate of candidates) {
+    const id = numericPostIdFromUrl(candidate);
+    if (id) {
+      mainPostId = id;
+      break;
+    }
+  }
+  return { mainPostId, hasPostMarkers: /"post_id":"\d+"/.test(html) };
+}
+
+/** The nearest `"post_id"` appearing before a position in the page payload. */
+function nearestPriorPostId(html: string, position: number, window = 80_000): string | null {
+  const start = Math.max(0, position - window);
+  let last: string | null = null;
+  for (const match of html.slice(start, position).matchAll(/"post_id":"(\d+)"/g)) last = match[1]!;
+  return last;
+}
+
+/** Sections of the HTML payload bounded by the main post's next `post_id`. */
+function mainPostRegions(html: string, mainPostId: string): string[] {
+  const marker = `"post_id":"${mainPostId}"`;
+  const regions: string[] = [];
+  let position = 0;
+  while ((position = html.indexOf(marker, position)) !== -1) {
+    const start = position;
+    const nextPattern = /"post_id":"(\d+)"/g;
+    nextPattern.lastIndex = start + marker.length;
+    const next = nextPattern.exec(html);
+    const end = Math.min(html.length, start + 40_000, next ? next.index : html.length);
+    regions.push(html.slice(start, end));
+    position = start + marker.length;
+  }
+  return regions;
+}
+
+function postHasVideo(html: string, mainPostId: string): boolean {
+  return mainPostRegions(html, mainPostId).some((region) => region.includes("\"__typename\":\"Video\""));
+}
+
+function videoIdsInPost(html: string, mainPostId: string): string[] {
+  const ids = new Set<string>();
+  for (const region of mainPostRegions(html, mainPostId)) {
+    for (const match of region.matchAll(/"__typename":"Video"/g)) {
+      const id = region.slice(match.index, match.index + 300).match(/"id":"(\d+)"/)?.[1];
+      if (id) ids.add(id);
+    }
+    for (const match of region.matchAll(/"video_id":"(\d+)"/g)) ids.add(match[1]!);
+  }
+  return [...ids];
+}
+
+function extractNativeVideos(html: string, mainIds: Set<string>, scope: PostScope): MediaCandidate[] {
+  // Only accept videos that belong to the main post: ids from the page URL,
+  // or video attachments found inside the main post's payload region.
+  if (scope.mainPostId !== null && scope.hasPostMarkers) {
+    for (const id of videoIdsInPost(html, scope.mainPostId)) mainIds.add(id);
+  }
+  if (!mainIds.size) return [];
 
   const entries = new Map<string, { hd?: string; sd?: string; order: number }>();
-  let sequence = 0;
   for (const { key, field } of NATIVE_VIDEO_KEYS) {
     let searchFrom = 0;
     while (searchFrom < html.length) {
@@ -262,9 +353,8 @@ function extractNativeVideos(html: string, mainIds: Set<string>): MediaCandidate
         continue;
       }
       if (!url.pathname.toLowerCase().endsWith(".mp4")) continue;
-      if (mainIds.size && videoId && !mainIds.has(videoId)) continue;
-      if (mainIds.size && !videoId) continue;
-      const entryKey = videoId || `anonymous:${sequence++}`;
+      if (!videoId || !mainIds.has(videoId)) continue;
+      const entryKey = videoId;
       let entry = entries.get(entryKey);
       if (!entry) {
         entry = { order: entries.size };
@@ -276,10 +366,7 @@ function extractNativeVideos(html: string, mainIds: Set<string>): MediaCandidate
   }
 
   let selected = [...entries.entries()];
-  if (!mainIds.size && selected.length > 1) {
-    // With no id in the URL/metadata, keep the first video object on the page.
-    selected = selected.slice(0, 1);
-  }
+  if (!entries.size) return [];
 
   const media: MediaCandidate[] = [];
   const seen = new Set<string>();
@@ -319,10 +406,11 @@ function jsonStringLiteral(text: string, quotePosition: number): { value: string
   return null;
 }
 
-function extractMainAlbum(html: string): AlbumInfo | "unsupported" | null {
+function extractMainAlbum(html: string, scope: PostScope): AlbumInfo | "unsupported" | null {
   const key = "\"all_subattachments\":";
   let cursor = 0;
   while ((cursor = html.indexOf(key, cursor)) !== -1) {
+    const occurrence = cursor;
     const objectStart = html.indexOf("{", cursor + key.length - 1);
     cursor += key.length;
     if (objectStart < 0) continue;
@@ -339,6 +427,10 @@ function extractMainAlbum(html: string): AlbumInfo | "unsupported" | null {
     const countValue = object.count;
     const nodesValue = object.nodes;
     if (typeof countValue !== "number" || !Number.isInteger(countValue) || countValue <= 0 || !Array.isArray(nodesValue) || !nodesValue.length) {
+      continue;
+    }
+    // Ignore albums that belong to embedded/related posts on the same page.
+    if (scope.mainPostId !== null && scope.hasPostMarkers && nearestPriorPostId(html, occurrence) !== scope.mainPostId) {
       continue;
     }
     const nodes: PhotoNode[] = [];

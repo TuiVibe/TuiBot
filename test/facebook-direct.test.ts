@@ -273,4 +273,85 @@ describe("Facebook direct public fallback", () => {
     network.use(http.get("https://www.facebook.com/groups/123/posts/456/", () => HttpResponse.html(html)));
     await expect(resolveFacebookDirect(groupLink())).rejects.toMatchObject({ code: "no_media" });
   });
+
+  it("ignores albums and videos from other embedded posts and returns only the main post preview", async () => {
+    const canonical = "https://www.facebook.com/story.php?story_fbid=pfbid0DemoStoryFbid0002&id=1000000000000005";
+    const preview = "https://scontent.demo10-2.fna.fbcdn.net/v/preview.png?stp=dst-jpg_tt6&amp;cstp=mx2048x1570&amp;ctp=p600x600&amp;sig=p";
+    const foreignAlbum = { count: 2, nodes: [photoNode("8001", 1), photoNode("8002", 2)] };
+    const html = [
+      '<meta property="og:title" content="Demo Author | Facebook">',
+      '<meta property="og:description" content="Demo post description">',
+      '<meta property="og:url" content="https://www.facebook.com/demo_page/posts/3000000000000001/">',
+      `<meta property="og:image" content="${preview}">`,
+      `<script type="application/json">${JSON.stringify({
+        main: { post_id: "3000000000000001", message: { text: "demo text" }, attachments: [{ media: { __typename: "Photo", id: "3000000000000002" } }] },
+        foreign: { post_id: "4600000000000003", all_subattachments: foreignAlbum },
+        relatedVideo: { post_id: "4600000000000004", attachments: [{ media: { __typename: "Video", id: "4600000000000005" } }], video: { browser_native_sd_url: "https://video.xx.fbcdn.net/o1/related-sd.mp4", browser_native_hd_url: "https://video.xx.fbcdn.net/o1/related-hd.mp4", id: "4600000000000005" } },
+      })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect({ originalUrl: canonical, canonicalUrl: canonical, kind: "photo_post", provider: "facebook", position: 0 });
+    expect(post.author).toBe("Demo Author");
+    expect(post.description).toBe("demo post description");
+    expect(post.completeness).toBe("complete");
+    expect(post.media).toHaveLength(1);
+    expect(post.media[0]).toMatchObject({ kind: "image", sourceField: "og:image", width: 2048, height: 1570 });
+    const url = new URL(post.media[0]!.url);
+    expect(url.searchParams.get("ctp")).toBe("s2048x1570");
+    expect(url.href).not.toContain("foreign");
+  });
+
+  it("picks the main post's album even when a foreign album appears earlier on the page", async () => {
+    const canonical = "https://www.facebook.com/groups/55/posts/555/";
+    const html = [
+      '<meta property="og:title" content="Main Author | Facebook">',
+      '<meta property="og:url" content="https://www.facebook.com/groups/55/posts/555/">',
+      `<script type="application/json">${JSON.stringify({
+        first: { post_id: "111", all_subattachments: { count: 1, nodes: [photoNode("7001", 1)] } },
+        second: { post_id: "555", all_subattachments: { count: 2, nodes: [photoNode("7101", 11), photoNode("7102", 12)] } },
+      })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect(groupLink("55", "555"));
+    expect(post.media.map((item) => item.url)).toEqual([fbImageUrl("full-11"), fbImageUrl("full-12")]);
+    expect(post.completeness).toBe("complete");
+  });
+
+  it("extracts the native video of the main video post and ignores unrelated videos", async () => {
+    const canonical = "https://www.facebook.com/groups/55/posts/555/";
+    const mainHd = "https://video.demo10-1.fna.fbcdn.net/o1/main-hd.mp4?oh=1";
+    const mainSd = "https://video.demo7-2.fna.fbcdn.net/o1/main-sd.mp4?oh=2";
+    const html = [
+      '<meta property="og:title" content="Video Author | Facebook">',
+      '<meta property="og:url" content="https://www.facebook.com/groups/55/posts/555/">',
+      `<script type="application/json">${JSON.stringify({
+        main: { post_id: "555", attachments: [{ media: { __typename: "Video", id: "424242" } }] },
+        mainVideo: { browser_native_sd_url: mainSd, browser_native_hd_url: mainHd, id: "424242" },
+        related: { post_id: "888", attachments: [{ media: { __typename: "Video", id: "999999" } }] },
+        relatedVideo: { browser_native_sd_url: "https://video.xx.fbcdn.net/o1/other-sd.mp4", browser_native_hd_url: "https://video.xx.fbcdn.net/o1/other-hd.mp4", id: "999999" },
+      })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect(groupLink("55", "555"));
+    expect(post.author).toBe("Video Author");
+    expect(post.media).toEqual([
+      { url: mainHd, kind: "video", sourceField: "hd_src_no_ratelimit" },
+      { url: mainSd, kind: "video", sourceField: "sd_src_no_ratelimit" },
+    ]);
+  });
+
+  it("does not substitute an image for a video post whose native MP4 is missing", async () => {
+    const canonical = "https://www.facebook.com/groups/55/posts/555/";
+    const html = [
+      '<meta property="og:title" content="Video Author | Facebook">',
+      '<meta property="og:url" content="https://www.facebook.com/groups/55/posts/555/">',
+      `<meta property="og:image" content="${fbImageUrl("video-poster")}">`,
+      `<script type="application/json">${JSON.stringify({
+        main: { post_id: "555", attachments: [{ media: { __typename: "Video", id: "424242" } }] },
+        video: { browser_native_sd_url: null, browser_native_hd_url: null, id: "424242" },
+      })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    await expect(resolveFacebookDirect(groupLink("55", "555"))).rejects.toMatchObject({ code: "no_media" });
+  });
 });

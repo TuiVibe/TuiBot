@@ -27,7 +27,7 @@ Post `https://www.facebook.com/share/p/1DemoFbPost/` in topic A.
 - [ ] Telegram receives the album in topic A, not topic B or the other group.
 - [ ] `https://www.facebook.com/share/p/1DemoPrivCc/` and `https://www.facebook.com/groups/1000000000000002/permalink/2000000000000002/` (same restricted post) are recognized; the bot sends the public `og:image` preview image upgraded to full resolution once (or reports `no_media` if Facebook exposes no public preview).
 - [ ] Inspect the Facebook source: the three images are genuinely the entire original post, not just a preview/truncated subset.
-- [ ] Where the resolver exposes them, the concise caption shows `👤 <author>`, `📝 <post text>` truncated to 50 characters plus `...` when longer, and ends with `🔗 <original source link>`; empty metadata does not create placeholder caption text.
+- [ ] Where the resolver exposes them, the concise caption shows `👤 <author>`, `📝 <post text>` truncated to 100 characters plus `...` when longer, and ends with `🔗 <original source link>`; empty metadata does not create placeholder caption text.
 - [ ] On posting a supported link, the bot immediately replies with `⏳ Đang tải nội dung...` in the original topic; after resolution, media is sent as a reply to the original comment and the loading placeholder is deleted. On a media/resolution error, the placeholder is edited to the error message beginning with `❌ Không tải được nội dung.`.
 - [ ] Photo/video posts reply to the original link comment and keep the proper forum thread. If that comment was deleted while processing, the send still finishes without inventing a reply to another comment (`allow_sending_without_reply = true`).
 

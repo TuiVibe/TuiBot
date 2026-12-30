@@ -33,24 +33,24 @@ describe("Friendly source captions and reply presentation", () => {
       .toBe(`👤 Example\n\n🔗 ${sourceLink.originalUrl}`);
   });
 
-  it("limits post text to 50 characters and appends three dots when longer", () => {
-    const exact = "A".repeat(50);
+  it("limits post text to 100 characters and appends three dots when longer", () => {
+    const exact = "A".repeat(100);
     expect(captionForPost({ description: exact, link: sourceLink }))
       .toBe(`📝 ${exact}\n\n🔗 ${sourceLink.originalUrl}`);
 
-    const longer = "B".repeat(51);
+    const longer = "B".repeat(101);
     expect(captionForPost({ description: longer, link: sourceLink }))
-      .toBe(`📝 ${"B".repeat(50)}...\n\n🔗 ${sourceLink.originalUrl}`);
+      .toBe(`📝 ${"B".repeat(100)}...\n\n🔗 ${sourceLink.originalUrl}`);
 
-    const emoji = "🙂".repeat(51);
+    const emoji = "🙂".repeat(101);
     expect(captionForPost({ description: emoji, link: sourceLink }))
-      .toBe(`📝 ${"🙂".repeat(50)}...\n\n🔗 ${sourceLink.originalUrl}`);
+      .toBe(`📝 ${"🙂".repeat(100)}...\n\n🔗 ${sourceLink.originalUrl}`);
   });
 
   it("honours the Telegram 1024-character limit while retaining the source link", () => {
     const caption = captionForPost({
       author: "A".repeat(1500),
-      description: "B".repeat(51),
+      description: "B".repeat(101),
       link: sourceLink,
     });
     expect([...caption].length).toBeLessThanOrEqual(1024);
