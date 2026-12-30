@@ -241,7 +241,7 @@ function extractNativeVideos(html: string, mainIds: Set<string>): MediaCandidate
 
   const media: MediaCandidate[] = [];
   const seen = new Set<string>();
-  for (const [, entry] of selected.sort((left, right) => left.order - right.order)) {
+  for (const [, entry] of selected.sort((left, right) => left[1].order - right[1].order)) {
     const choices: [string | undefined, "hd_src_no_ratelimit" | "sd_src_no_ratelimit"][] = [
       [entry.hd, "hd_src_no_ratelimit"],
       [entry.sd, "sd_src_no_ratelimit"],
