@@ -18,6 +18,7 @@ export default defineConfig(async () => ({
             async send(body) {
               const global = globalThis;
               (global.__test_queue_messages ??= []).push(body);
+              return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
             },
           },
         },

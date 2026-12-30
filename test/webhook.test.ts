@@ -3,20 +3,20 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import worker from "../src/index.ts";
 import { network } from "./network.ts";
-import { testEnv, queuedMessages } from "./test-env.ts";
+import { testEnv, queuedMessages, IncomingRequest } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 
 beforeEach(() => { queuedMessages().length = 0; });
 
 function request(body: unknown, secret = "test-webhook-secret") {
-  return new Request("https://tui-bot.example.workers.dev/telegram/webhook", {
+  return new IncomingRequest("https://tui-bot.example.workers.dev/telegram/webhook", {
     method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret }, body: JSON.stringify(body),
   });
 }
 
 async function callWebhook(body: unknown, secret?: string) {
   const ctx = createExecutionContext();
-  const response = await worker.fetch(request(body, secret), testEnv, ctx);
+  const response = await worker.fetch!(request(body, secret), testEnv, ctx);
   await waitOnExecutionContext(ctx);
   return response;
 }
@@ -68,7 +68,7 @@ describe("Telegram webhook, D1 and admin isolation", () => {
 
   it("health check returns only the fixed status object", async () => {
     const ctx = createExecutionContext();
-    const response = await worker.fetch(new Request("https://tui-bot.example.workers.dev/healthz"), testEnv, ctx);
+    const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/healthz"), testEnv, ctx);
     expect(await response.text()).toBe('{"status":"ok"}');
     await waitOnExecutionContext(ctx);
   });
