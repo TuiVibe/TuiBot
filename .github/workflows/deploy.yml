@@ -116,4 +116,5 @@ jobs:
           WORKER_ORIGIN="${{ steps.origin.outputs.worker-origin }}" node scripts/ci/set-webhook.mjs
       - name: Publish verified backend to the step summary
         shell: bash
-        run: printf 'Live bot backend: %s\n' "${{ steps.webhook.outputs.webhook-url }}" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          printf 'Live bot backend: %s\n' "${{ steps.webhook.outputs.webhook-url }}" >> "$GITHUB_STEP_SUMMARY"
