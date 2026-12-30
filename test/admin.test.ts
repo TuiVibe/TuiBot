@@ -22,6 +22,7 @@ beforeEach(async () => {
   await testEnv.DB.batch([
     testEnv.DB.prepare("DELETE FROM outcomes"),
     testEnv.DB.prepare("DELETE FROM links"),
+    testEnv.DB.prepare("DELETE FROM dead_letters"),
     testEnv.DB.prepare("DELETE FROM jobs"),
   ]);
 });

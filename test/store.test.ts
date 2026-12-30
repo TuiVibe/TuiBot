@@ -1,5 +1,5 @@
 import { env, resetQueueMock } from "./test-env.ts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OperationError } from "../src/lib/util.ts";
 import { claimJob, cleanupJobs, createJob, finishJob, hasOutcome, recordOutcome, retryJob } from "../src/jobs/store.ts";
 import type { LinkJob } from "../src/types.ts";
@@ -15,14 +15,19 @@ beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM outcomes"),
     env.DB.prepare("DELETE FROM links"),
+    env.DB.prepare("DELETE FROM dead_letters"),
     env.DB.prepare("DELETE FROM jobs"),
   ]);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("D1 durable jobs", () => {
   it("creates a job and two claims cannot both process it", async () => {
     expect(await createJob(env, job)).toBe(true);
-    expect(await createJob(env, { ...job, id: "different-id-should-not-enqueue" })).toBe(true);
+    expect(await createJob(env, { ...job, id: "different-id-should-not-enqueue" })).toBe(false);
     const first = await claimJob(env, job.id, 1_000);
     expect(first?.id).toBe(job.id);
     expect(await claimJob(env, job.id, 1_000)).toBeNull();
@@ -47,15 +52,21 @@ describe("D1 durable jobs", () => {
   });
 
   it("bounds retries and leaves a dead-letter record", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000);
     await createJob(env, job);
-    const first = (await claimJob(env, job.id, 1_000))!;
+    const claimAt = async (time: number) => {
+      vi.setSystemTime(time * 1_000);
+      return (await claimJob(env, job.id, time))!;
+    };
+    const first = await claimAt(1_000);
     await expect(finishJob(env, first, new OperationError("timeout", "upstream_timeout", true))).rejects.toMatchObject({ code: "retry_scheduled" });
     expect(await claimJob(env, job.id, 1_001)).toBeNull();
-    const second = (await claimJob(env, job.id, 2_000))!;
+    const second = await claimAt(1_030);
     await expect(finishJob(env, second, new OperationError("timeout", "upstream_timeout", true))).rejects.toMatchObject({ code: "retry_scheduled" });
-    const third = (await claimJob(env, job.id, 3_000))!;
+    const third = await claimAt(1_090);
     await expect(finishJob(env, third, new OperationError("timeout", "upstream_timeout", true))).rejects.toMatchObject({ code: "retry_scheduled" });
-    const fourth = (await claimJob(env, job.id, 4_000))!;
+    const fourth = await claimAt(1_150);
     await finishJob(env, fourth, new OperationError("timeout", "upstream_timeout", true));
     expect((await env.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(job.id).first())?.status).toBe("failed");
     expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM dead_letters").first())?.count).toBe(1);
