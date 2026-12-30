@@ -20,7 +20,8 @@ describe("Friendly source captions and reply presentation", () => {
     const caption = captionForPost({ description: "🙂".repeat(1100) });
     expect(caption).toBeDefined();
     expect([...caption!].length).toBe(1024);
-    expect(caption!.startsWith("🙂")).toBe(true);
+    expect(caption!.startsWith("📝 🙂")).toBe(true);
+    expect(caption!.endsWith("🙂")).toBe(true);
   });
 
   it("replies to the source comment and permits fallback if it is deleted", () => {
