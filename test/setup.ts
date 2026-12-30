@@ -1,5 +1,5 @@
 import { applyD1Migrations } from "cloudflare:test";
-import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { env } from "./test-env.ts";
 import { network } from "./network.ts";
@@ -18,6 +18,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   network.resetHandlers();
 });
 

@@ -19,14 +19,14 @@ export async function createJob(env: Env, job: LinkJob): Promise<boolean> {
   const now = Math.floor(Date.now() / 1000);
   const insert = env.DB.prepare(
     `INSERT INTO jobs (id, update_id, chat_id, message_id, thread_id, payload, status, attempt, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?) ON CONFLICT(update_id) DO NOTHING`,
+     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?) ON CONFLICT(update_id) DO NOTHING RETURNING id`,
   ).bind(job.id, job.updateId, job.chatId, job.messageId, job.threadId, JSON.stringify(job), job.attempt, now, now);
   const links = job.links.map((link) => env.DB.prepare(
     "INSERT INTO links (job_id, chat_id, position, canonical_url, source_kind) VALUES (?, ?, ?, ?, ?)",
   ).bind(job.id, job.chatId, link.position, link.canonicalUrl, link.kind));
   try {
     const [result] = await env.DB.batch([insert, ...links]);
-    return result?.meta.changes === 1;
+    return result?.results.length === 1;
   } catch {
     // Only the update ID should cause a repeated Queue send. A link-level
     // unique conflict rolls back the entire batch, so there is no half job.

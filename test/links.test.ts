@@ -28,7 +28,8 @@ describe("Facebook URL extraction", () => {
 
   it("reads text_link entities and trims only actual trailing punctuation", () => {
     expect(extractFacebookLinks({ text: "Look", entities: [{ type: "text_link", url: "https://www.facebook.com/reel/123/?ref=external" }] })[0]?.canonicalUrl).toBe("https://www.facebook.com/reel/123/");
-    expect(trimTrailingPunctuation("(https://www.facebook.com/share/p/a/),")).toBe("(https://www.facebook.com/share/p/a/");
+    expect(trimTrailingPunctuation("(https://www.facebook.com/share/p/a/),")).toBe("(https://www.facebook.com/share/p/a/)");
+    expect(extractFacebookLinks({ text: "(https://www.facebook.com/share/p/a/)," })[0]?.canonicalUrl).toBe("https://www.facebook.com/share/p/a/");
     expect(extractFacebookLinks({ text: "https://www.facebook.com/share/p/1DvBoW2CB5/，" })[0]?.canonicalUrl).toBe("https://www.facebook.com/share/p/1DvBoW2CB5/");
   });
 

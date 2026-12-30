@@ -6,7 +6,14 @@ import { network } from "./network.ts";
 import { testEnv, queuedMessages, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 
-beforeEach(() => { resetQueueMock(); });
+beforeEach(async () => {
+  resetQueueMock();
+  await testEnv.DB.batch([
+    testEnv.DB.prepare("DELETE FROM outcomes"),
+    testEnv.DB.prepare("DELETE FROM links"),
+    testEnv.DB.prepare("DELETE FROM jobs"),
+  ]);
+});
 
 function request(body: unknown, secret = "test-webhook-secret") {
   return new IncomingRequest("https://tui-bot.example.workers.dev/telegram/webhook", {
