@@ -1,15 +1,16 @@
-import { cloudflareApi, telegramApi } from "./lib.mjs";
+import { cloudflareApi, telegramApi, parseAllowedChats } from "./lib.mjs";
 
 const databases = await cloudflareApi("/d1/database?per_page=100");
 const matches = databases.filter((entry) => entry.name === "tui-bot");
 if (matches.length !== 1) throw new Error(`Expected exactly one reserved tui-bot D1 database, found ${matches.length}`);
 
-const [bot, webhook, jobStats, recentJobs, outcomes] = await Promise.all([
+const [bot, webhook, jobStats, recentJobs, outcomes, groupAccess] = await Promise.all([
   telegramApi("getMe", {}),
   telegramApi("getWebhookInfo", {}),
   query("SELECT status, COUNT(*) AS count FROM jobs GROUP BY status"),
   query("SELECT status, attempt, last_error, created_at, updated_at FROM jobs ORDER BY id DESC LIMIT 10"),
   query("SELECT canonical_url, status, reason, created_at FROM outcomes ORDER BY rowid DESC LIMIT 10"),
+  groupAccess(),
 ]);
 
 console.log(JSON.stringify({
@@ -26,7 +27,34 @@ console.log(JSON.stringify({
   job_status_counts: jobStats,
   recent_jobs_without_chat_payloads: recentJobs,
   outcomes,
+  allowed_groups_without_ids: groupAccess,
 }, null, 2));
+
+async function groupAccess() {
+  const { id: botId } = await telegramApi("getMe", {});
+  const result = [];
+  for (const [index, chatId] of parseAllowedChats().entries()) {
+    try {
+      const [chat, member] = await Promise.all([
+        telegramApi("getChat", { chat_id: chatId }),
+        telegramApi("getChatMember", { chat_id: chatId, user_id: botId }),
+      ]);
+      result.push({
+        group_index: index + 1,
+        chat_type: chat.type,
+        is_forum: chat.is_forum ?? null,
+        bot_role: member.status,
+        can_post_messages: member.can_post_messages ?? null,
+      });
+    } catch (error) {
+      result.push({
+        group_index: index + 1,
+        error_kind: error instanceof Error && /HTTP \d{3}/.test(error.message) ? "http_error" : "network_error",
+      });
+    }
+  }
+  return result;
+}
 
 async function query(sql) {
   const result = await cloudflareApi(`/d1/database/${encodeURIComponent(matches[0].uuid)}/query`, {
