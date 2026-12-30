@@ -87,6 +87,17 @@ function parseFacebookUrl(value: string): ParsedLink | null {
     kind = "photo_post";
     canonicalPath = `/groups/${groupPost[1]!}/posts/${groupPost[2]!}`;
   }
+  // Group feed links put the post id in the query string:
+  // /groups/<group>/?multi_permalinks=<post>[,...]&notif_id=...
+  const groupFeed = !kind ? path.match(/^\/groups\/([^/]+)$/i) : null;
+  if (groupFeed) {
+    const multi = url.searchParams.get("multi_permalinks") || "";
+    const first = multi.split(",").map((value) => value.trim()).find((value) => /^\d+$/.test(value));
+    if (first) {
+      kind = "photo_post";
+      canonicalPath = `/groups/${groupFeed[1]!}/posts/${first}`;
+    }
+  }
   if (!kind) return null;
   if (path !== "watch") {
     if (path === "/permalink.php" && (!/^\d+$/.test(url.searchParams.get("story_fbid") || "") || !/^\d+$/.test(url.searchParams.get("id") || ""))) return null;

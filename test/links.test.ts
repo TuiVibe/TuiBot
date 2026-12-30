@@ -108,6 +108,21 @@ describe("Facebook URL extraction", () => {
     expect(hasFacebookUrl({ text: "https://www.facebook.com/groups/1000000000000001/permalink/2000000000000001/" })).toBe(true);
   });
 
+  it("recognizes group feed links that carry multi_permalinks and strips feed tracking", () => {
+    expect(canonicalSocialUrl("https://www.facebook.com/groups/1000000000000003/?multi_permalinks=2000000000000003")).toEqual({
+      url: "https://www.facebook.com/groups/1000000000000003/posts/2000000000000003/",
+      kind: "photo_post",
+      provider: "facebook",
+    });
+    expect(canonicalSocialUrl("https://www.facebook.com/groups/1000000000000003?multi_permalinks=2000000000000003&notif_id=123&ref=group_activity")?.url)
+      .toBe("https://www.facebook.com/groups/1000000000000003/posts/2000000000000003/");
+    expect(canonicalSocialUrl("https://m.facebook.com/groups/1000000000000003/?multi_permalinks=111,222")?.url)
+      .toBe("https://www.facebook.com/groups/1000000000000003/posts/111/");
+    expect(extractSocialLinks({ text: "https://www.facebook.com/groups/1000000000000003/?multi_permalinks=2000000000000003" })).toHaveLength(1);
+    expect(canonicalSocialUrl("https://www.facebook.com/groups/1000000000000003/?multi_permalinks=abc")).toBeNull();
+    expect(canonicalSocialUrl("https://www.facebook.com/groups/1000000000000003/")).toBeNull();
+  });
+
   it("recognizes Threads and TikTok post links", () => {
     expect(canonicalSocialUrl("https://www.threads.com/@demo_threads/post/SynthThread1?xmt=abc")).toEqual({
       url: "https://www.threads.com/@demo_threads/post/SynthThread1",
