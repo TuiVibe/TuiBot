@@ -101,7 +101,7 @@ test("resource creation writes IDs to the next job and never hits real APIs", as
         return Response.json({ success: true, result: { uuid: databaseId } });
       }
       if (target.pathname.endsWith("/queues")) {
-        return Response.json({ success: true, result: { queue_id: body.queue_name === "tui-bot-jobs" ? jobsId : dlqId });
+        return Response.json({ success: true, result: { queue_id: body.queue_name === "tui-bot-jobs" ? jobsId : dlqId } });
       }
       throw new Error(`Unexpected mocked Cloudflare request: ${method} ${target.pathname}`);
     };
