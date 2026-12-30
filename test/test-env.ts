@@ -2,18 +2,19 @@ import { env as cloudflareEnv } from "cloudflare:workers";
 import type { applyD1Migrations } from "cloudflare:test";
 import type { Env, LinkJob } from "../src/types.ts";
 
-interface TestBindings extends Env {
+type TestBindings = {
   TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1];
-  TEST_QUEUE: Env["JOBS"];
-}
+  TEST_QUEUE: Pick<Env["JOBS"], "send">;
+};
 
-const configuredEnv = cloudflareEnv as unknown as TestBindings;
+type TestEnv = Env & TestBindings;
 
-// The plugin dynamically supplies these bindings from wrangler.test.jsonc and
-// Vitest miniflare options. Use the explicit test configuration contract at
-// the boundary instead of assuming a legacy ProvidedEnv name is populated.
-export const env: Env & { TEST_MIGRATIONS: TestBindings["TEST_MIGRATIONS"] } = { ...configuredEnv, JOBS: configuredEnv.TEST_QUEUE } as unknown as Env & { TEST_MIGRATIONS: TestBindings["TEST_MIGRATIONS"] };
-export const testEnv: Env = env;
+const configuredEnv = cloudflareEnv as unknown as TestEnv;
+
+// The plugin dynamically supplies these bindings from the test configuration.
+// Only the test worker needs these additional bindings; production Env is unchanged.
+export const env: TestEnv = { ...configuredEnv, JOBS: configuredEnv.TEST_QUEUE } as unknown as TestEnv;
+export const testEnv = env;
 export const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
 export function queuedMessages(): LinkJob[] {
