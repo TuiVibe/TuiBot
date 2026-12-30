@@ -95,7 +95,19 @@ Các chỗ dedup URL ảnh/media từng dùng `media.some(item => item.url === u
 
 `extractSocialLinks`, `hasSocialUrl`, `hasFacebookUrl` từng lặp lại ba bản sao của cùng logic lấy URL từ text + `text_link` entity. Đã gom vào `messageUrlCandidates()` và `candidateHost()`; `trimTrailingPunctuation` dùng regex hằng thay vì tạo regex mỗi ký tự.
 
-### 2.9 Minify bundle
+### 2.9 Timeout gửi media qua URL tới Telegram
+
+`telegramCall` mặc định timeout 15 giây. Với `sendPhoto`/`sendVideo`/`sendMediaGroup` dùng URL công khai, Telegram phải tự tải ảnh/video từ CDN về trước khi trả `message_id`; đo thực tế từ Worker cho album 3 ảnh mất ~10–15 giây. Album 15 ảnh chia hai lần `sendMediaGroup` (10 + 5) có thể vượt 15 giây, gây `telegram_network_error` và retry/gửi trùng hoặc báo lỗi oan dù media hợp lệ.
+
+Đã sửa trong `src/telegram/publisher.ts`: `sendPhoto`, `sendVideo`, `sendMediaGroup` dùng `timeoutMs: 90_000` và `attempts: 1` (không tự retry ngay khi request có thể đang được Telegram xử lý). Lỗi mạng/timeout trở thành `OperationError` retryable để Queue quyết định retry theo `max_retries`. `editMessageText`, `deleteMessage`, `sendMessage` giữ timeout ngắn (8–15 giây) vì không phải tải media.
+
+**Không làm:** hạ timeout media trở lại 15 giây hoặc retry dày trong cùng một invocation với payload đã có thể được Telegram nhận.
+
+### 2.10 Chẩn đoán phải đo đúng đường production
+
+`diagnose.yml` chạy chẩn đoán Worker trước (`scripts/ci/diagnose-worker.mjs`): gọi `/diag/facebook` với `send: true` để Worker tự resolve, probe và **tự gọi `publishPost`** (silent, xoá ngay), trả về `workerSend.ok/count/elapsedMs`. Đây mới là kiểm chứng đúng đường Worker → Telegram (egress, caption, reply, media group). Các bước gửi Telegram từ GitHub runner chỉ là phụ (có thể lỗi mạng riêng của runner) nên bước runner được `continue-on-error` và chỉ kiểm tra khi Worker chưa có `workerSend`. Diagnostic dùng lại kết quả `resolveMedia` đã probe cho `workerSend` để không vượt giới hạn subrequest (50) khi album 15 ảnh.
+
+### 2.11 Minify bundle
 
 `wrangler.template.jsonc` bật `"minify": true`; Wrangler sẽ minify bundle trước khi upload (và `wrangler deploy --dry-run` trong Validate xác nhận bundle hợp lệ). Bundle nhỏ hơn giúp giảm thời gian tải/parse script khi cold start, không thay đổi hành vi runtime. `scripts/ci/wrangler-config.mjs` sinh `wrangler.generated.json` từ template nên thuộc tính này đi theo bản deploy.
 
