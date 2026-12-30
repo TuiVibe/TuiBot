@@ -43,12 +43,25 @@ export async function cloudflareApi(path, { method = "GET", body, token = requir
 }
 
 export async function telegramApi(method, body, { token = required("TELEGRAM_BOT_TOKEN") } = {}) {
-  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || payload?.ok !== true) throw new Error(`Telegram ${method} failed: HTTP ${response.status}, error code ${payload?.error_code || "unknown"}`);
-  return payload.result;
+  let lastError;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let response;
+    try {
+      response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      lastError = error;
+      if (attempt === 3) break;
+      console.warn(`Telegram network error on ${method}, retrying (${attempt}/3).`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+      continue;
+    }
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || payload?.ok !== true) throw new Error(`Telegram ${method} failed: HTTP ${response.status}, error code ${payload?.error_code || "unknown"}`);
+    return payload.result;
+  }
+  throw new Error(`Telegram ${method} network request failed after retries: ${lastError instanceof Error ? lastError.name : "unknown"}`);
 }
 
 export function isResourceIdentifier(name, value) {
