@@ -101,8 +101,8 @@ async function probeDirectMedia(endpoint: URL, timeoutMs: number): Promise<{ url
       ? "video"
       : ["image/jpeg", "image/png", "image/webp"].includes(contentType) ? "image" : null;
     if (!kind) return null;
-    const finalUrl = validateInstagramMediaUrl((response.url || endpoint.href));
-    return { url: finalUrl.href, kind };
+    validateInstagramMediaUrl(endpoint.href);
+    return { url: endpoint.href, kind };
   } finally {
     await response.body?.cancel().catch(() => {});
   }

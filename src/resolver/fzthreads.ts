@@ -117,8 +117,8 @@ async function probeMediaEndpoint(endpoint: URL, timeoutMs: number): Promise<{ u
       ? "video"
       : ["image/jpeg", "image/png", "image/webp"].includes(contentType) ? "image" : null;
     if (!kind) return null;
-    const finalUrl = validateThreadsMediaUrl(response.url || endpoint.href);
-    return { url: finalUrl.href, kind };
+    validateThreadsMediaUrl(endpoint.href);
+    return { url: endpoint.href, kind };
   } catch {
     return null;
   } finally {

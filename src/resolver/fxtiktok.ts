@@ -54,7 +54,7 @@ export async function resolveFxtiktok(
   }
 
   const media: MediaCandidate[] = [];
-  const addImages = (source: string) => {
+  const addImages = (source: string[]) => {
     for (const value of source) {
       try {
         const url = validateTikTokMediaUrl(new URL(value, target).href);

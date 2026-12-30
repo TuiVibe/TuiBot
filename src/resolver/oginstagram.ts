@@ -44,7 +44,7 @@ export async function resolveOgInstagram(
       break;
     }
     if (candidate.index !== null && candidate.index !== index) break;
-    if (isReel && candidate.kind !== "video") {
+    if (isReel && candidate.candidate.kind !== "video") {
       throw new OperationError("OGInstagram returned only a still image for this reel; video was not exposed", "access_denied", false);
     }
     media.push(candidate.candidate);
