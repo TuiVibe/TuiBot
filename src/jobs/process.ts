@@ -65,6 +65,24 @@ async function processLink(env: Env, job: LinkJob, canonicalUrl: string, canRetr
   }
 }
 
+export async function reportJobFailure(env: Env, job: LinkJob, code: string): Promise<void> {
+  try {
+    const config = runtimeConfig(env);
+    if (!config.allowedChats.has(job.chatId)) {
+      await removeLoadingPlaceholder(env, job);
+      return;
+    }
+  } catch {
+    return;
+  }
+  const text = errorText(code);
+  if (job.loadingMessageId !== undefined) {
+    await replaceLoadingWithError(env, job, text);
+  } else {
+    await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, { chatId: job.chatId, threadId: job.threadId }, text).catch(() => undefined);
+  }
+}
+
 async function removeLoadingPlaceholder(env: Env, job: LinkJob): Promise<void> {
   if (job.loadingMessageId === undefined) return;
   try {

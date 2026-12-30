@@ -1,11 +1,13 @@
 import { isAdmin, runtimeConfig } from "./config.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
 import { extractFacebookLinks, hasFacebookUrl } from "./links.ts";
-import { processJob } from "./jobs/process.ts";
+import { processJob, reportJobFailure } from "./jobs/process.ts";
 import { DOWNLOAD_FAILED_TEXT } from "./telegram/client.ts";
 import type { Env, LinkJob } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
 import { deleteTopicMessage, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
+
+const MAX_QUEUE_ATTEMPTS = 4; // initial delivery + max_retries (3) from wrangler.template.jsonc
 
 const worker: ExportedHandler<Env, LinkJob> = {
   fetch: async (request: Request<unknown, IncomingRequestCfProperties<unknown>>, env: Env): Promise<Response> => {
@@ -34,10 +36,17 @@ const worker: ExportedHandler<Env, LinkJob> = {
         message.ack();
       } catch (error) {
         if (error instanceof OperationError && error.retryable) {
-          message.retry(error.retryAfterSeconds === undefined ? {} : { delaySeconds: error.retryAfterSeconds });
+          // Keep the loading placeholder while Queue retries are still available.
+          if (message.attempts < MAX_QUEUE_ATTEMPTS) {
+            message.retry(error.retryAfterSeconds === undefined ? {} : { delaySeconds: error.retryAfterSeconds });
+            continue;
+          }
+          await reportJobFailure(env, job, "retry_exhausted").catch(() => undefined);
+          message.ack();
           continue;
         }
         console.error("Queue processing failed", safePublicError(error));
+        await reportJobFailure(env, job, safePublicError(error)).catch(() => undefined);
         message.ack();
       }
     }

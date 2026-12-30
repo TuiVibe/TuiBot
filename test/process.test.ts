@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
-import { processJob } from "../src/jobs/process.ts";
+import { processJob, reportJobFailure } from "../src/jobs/process.ts";
 import { DOWNLOAD_FAILED_TEXT, limitationMessages } from "../src/telegram/client.ts";
 import type { LinkJob } from "../src/types.ts";
 import { network } from "./network.ts";
@@ -77,6 +77,19 @@ describe("Queue job placeholder replacement", () => {
     expect(calls).toEqual([{
       method: "editMessageText",
       payload: { chat_id: CHAT_ID, message_id: 777, text: `${DOWNLOAD_FAILED_TEXT}\n${limitationMessages.no_media}` },
+    }]);
+  });
+
+  it("reports a failed retry-exhausted job by editing the loading placeholder", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    network.use(http.post(`https://api.telegram.org/bot${TOKEN}/editMessageText`, async ({ request }) => {
+      calls.push({ method: "editMessageText", payload: await request.json() as Record<string, any> });
+      return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+    }));
+    await reportJobFailure(testEnv, job(), "retry_exhausted");
+    expect(calls).toEqual([{
+      method: "editMessageText",
+      payload: { chat_id: CHAT_ID, message_id: 777, text: `${DOWNLOAD_FAILED_TEXT}\n${limitationMessages.retry_exhausted}` },
     }]);
   });
 });
