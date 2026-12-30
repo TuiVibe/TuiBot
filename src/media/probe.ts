@@ -3,6 +3,8 @@ import { validateMediaUrl } from "../resolver/media-url.ts";
 import { pickHighestVideoCandidate } from "../resolver/policy.ts";
 import type { ResolvedMedia, ResolvedPost, SourceProvider } from "../types.ts";
 
+const TELEGRAM_BOT_UA = "TelegramBot (like TwitterBot)";
+
 export interface MediaProbe extends ResolvedMedia {
   canonicalUrl: string;
   width?: number;
@@ -50,8 +52,12 @@ export async function resolveMedia(post: ResolvedPost, fetcher: typeof fetch = f
       }
       const finalUrl = new URL(response.url || url.href);
       validateMediaUrl(provider, finalUrl.href);
+      // Telegram can download the original Facebook CDN URL directly (verified
+      // through Bot API) while a redirect target returned to Cloudflare Workers
+      // may be unusable by Telegram. Keep the signed candidate URL for Facebook.
+      const sourceUrl = provider === "facebook" ? url.href : finalUrl.href;
       results.push({
-        kind: candidate.kind, sourceUrl: finalUrl.href, canonicalUrl: post.link.canonicalUrl,
+        kind: candidate.kind, sourceUrl, canonicalUrl: post.link.canonicalUrl,
         size, contentType, width: candidate.width,
       });
     } finally {
@@ -67,17 +73,26 @@ async function probeMedia(provider: SourceProvider, url: URL, fetcher: typeof fe
   if (provider === "instagram" || provider === "threads" || provider === "tiktok") {
     return fetcher(url, {
       method: "GET",
-      headers: { range: "bytes=0-0", "user-agent": "TelegramBot (like TwitterBot)" },
+      headers: { range: "bytes=0-0", "user-agent": TELEGRAM_BOT_UA },
       redirect: "follow",
       signal,
     });
   }
-  const response = await fetcher(url, { method: "HEAD", redirect: "follow", signal });
-  if (response.status === 405 || response.status === 403) {
-    await response.body?.cancel().catch(() => undefined);
-    return fetcher(url, { method: "GET", headers: { range: "bytes=0-0" }, redirect: "follow", signal });
-  }
-  return response;
+  const response = await fetcher(url, {
+    method: "HEAD",
+    headers: { "user-agent": TELEGRAM_BOT_UA },
+    redirect: "follow",
+    signal,
+  });
+  const contentType = (response.headers.get("content-type") || "").split(";")[0]!.toLowerCase();
+  if (response.ok && contentType && !contentType.startsWith("text/") && contentType !== "application/json") return response;
+  await response.body?.cancel().catch(() => undefined);
+  return fetcher(url, {
+    method: "GET",
+    headers: { range: "bytes=0-0", "user-agent": TELEGRAM_BOT_UA },
+    redirect: "follow",
+    signal,
+  });
 }
 
 function mediaSize(response: Response): number | null {
