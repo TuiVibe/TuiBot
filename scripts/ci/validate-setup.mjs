@@ -1,4 +1,4 @@
-import { parseAllowedChats, requiredEnvironment, booleanVariable, RESOURCE_VARIABLES } from './lib.mjs';
+import { parseAllowedChats, requiredEnvironment, booleanVariable, RESOURCE_VARIABLES, isResourceIdentifier } from './lib.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
 const dryRun = process.argv.includes('--dry-run');
@@ -19,6 +19,6 @@ if (dryRun) {
   booleanVariable(process.env.ALLOW_PARTIAL, 'ALLOW_PARTIAL');
   const provisioning = process.env.PROVISION === 'true';
   for (const variable of RESOURCE_VARIABLES) {
-    if (!provisioning && !/^[a-f\d-]{36}$/.test(process.env[variable] || '')) throw new Error(`${variable} is missing or not a resource UUID. Run protected Bootstrap first.`);
+    if (!provisioning && !isResourceIdentifier(variable, process.env[variable])) throw new Error(`${variable} is missing or has an invalid Cloudflare resource identifier. Run protected Bootstrap first.`);
   }
 }

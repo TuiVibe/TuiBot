@@ -1,9 +1,9 @@
-import { cloudflareApi, required, TEST_DATABASE_ID, TEST_JOBS_QUEUE_ID, TEST_DLQ_QUEUE_ID, RESOURCE_VARIABLES } from './lib.mjs';
+import { cloudflareApi, required, isResourceIdentifier, TEST_DATABASE_ID, TEST_JOBS_QUEUE_ID, TEST_DLQ_QUEUE_ID, RESOURCE_VARIABLES } from './lib.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const test = process.argv.includes('--test');
 const ids = test ? [TEST_DATABASE_ID, TEST_JOBS_QUEUE_ID, TEST_DLQ_QUEUE_ID] : RESOURCE_VARIABLES.map((name) => required(name));
-for (const id of ids) if (!/^[a-f\d-]{36}$/.test(id)) throw new Error('Invalid resource UUID supplied');
+for (const [index, id] of ids.entries()) if (!isResourceIdentifier(RESOURCE_VARIABLES[index], id)) throw new Error('Invalid Cloudflare resource identifier supplied');
 const config = readFileSync('wrangler.template.jsonc', 'utf8');
 const environment = process.env.CLOUDFLARE_ENVIRONMENT || 'production';
 const allowed = test ? '-1001234567890' : required('ALLOWED_CHAT_IDS');

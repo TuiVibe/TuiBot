@@ -1,4 +1,4 @@
-import { cloudflareApi, isUuid, setOutput, setEnvironment } from './lib.mjs';
+import { cloudflareApi, isResourceIdentifier, setOutput, setEnvironment } from './lib.mjs';
 
 const setup = process.argv.includes('--setup');
 const found = await Promise.all([
@@ -25,11 +25,11 @@ async function namedResource(variable, path, resourceName, nameField, idField) {
     if (!setup) throw new Error(`Resource ${resourceName} does not exist. Run Setup workflow with bootstrap permission.`);
     const create = path.startsWith('/d1/') ? { name: resourceName } : { queue_name: resourceName };
     const created = await cloudflareApi(path.split('?')[0], { method: 'POST', body: create });
-    if (!created || !isUuid(created[idField])) throw new Error(`Cloudflare did not return a UUID for ${resourceName}. Identifier metadata: ${JSON.stringify(resourceMetadata(created))}`);
+    if (!created || !isResourceIdentifier(variable, created[idField])) throw new Error(`Cloudflare did not return a valid identifier for ${resourceName}. Identifier metadata: ${JSON.stringify(resourceMetadata(created))}`);
     return { name: variable, id: created[idField] };
   }
   const id = existing[idField];
-  if (!isUuid(id)) throw new Error(`Cloudflare returned an invalid UUID for ${resourceName}. Identifier metadata: ${JSON.stringify(resourceMetadata(existing))}`);
+  if (!isResourceIdentifier(variable, id)) throw new Error(`Cloudflare returned an invalid identifier for ${resourceName}. Identifier metadata: ${JSON.stringify(resourceMetadata(existing))}`);
   if (configured && configured !== id) throw new Error(`${variable} does not match ${resourceName} in the configured Cloudflare account. Refusing to replace it.`);
   return { name: variable, id };
 }
