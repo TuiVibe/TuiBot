@@ -10,7 +10,8 @@
   "scripts": {
     "check": "tsc --noEmit",
     "test": "vitest run",
-    "validate": "node scripts/ci/validate-setup.mjs --dry-run && node scripts/ci/wrangler-config.mjs --test && npm run check && npm test && wrangler deploy --dry-run --config wrangler.generated.json",
+    "test:ci": "node --test --test-reporter=spec test-ci/*.test.mjs",
+    "validate": "node scripts/ci/validate-setup.mjs --dry-run && node scripts/ci/wrangler-config.mjs --test && npm run check && npm test && npm run test:ci && wrangler deploy --dry-run --config wrangler.generated.json",
     "secrets:example": "node scripts/ci/secret-names.mjs"
   },
   "devDependencies": {

@@ -17,7 +17,8 @@ if (dryRun) {
   booleanVariable(process.env.BROWSER_ENABLED, 'BROWSER_ENABLED');
   if (process.env.BROWSER_ENABLED !== 'false') throw new Error('BROWSER_ENABLED must remain false in the public-only Free build');
   booleanVariable(process.env.ALLOW_PARTIAL, 'ALLOW_PARTIAL');
+  const provisioning = process.env.PROVISION === 'true';
   for (const variable of RESOURCE_VARIABLES) {
-    if (variable.endsWith('_ID') && !/^[a-f\d-]{36}$/.test(process.env[variable] || '')) throw new Error(`${variable} is missing or not a resource UUID. Run protected Bootstrap first.`);
+    if (!provisioning && !/^[a-f\d-]{36}$/.test(process.env[variable] || '')) throw new Error(`${variable} is missing or not a resource UUID. Run protected Bootstrap first.`);
   }
 }

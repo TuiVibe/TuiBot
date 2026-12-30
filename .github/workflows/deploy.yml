@@ -1,6 +1,8 @@
 name: Build and deploy production
 
 on:
+  push:
+    branches: [main]
   workflow_call:
     inputs:
       provision:
@@ -30,6 +32,7 @@ jobs:
 
   production:
     needs: validate
+    if: needs.validate.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     env:

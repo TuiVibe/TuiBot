@@ -32,4 +32,12 @@ jobs:
       - name: Report runtime test errors as annotations
         if: failure()
         run: node scripts/ci/report-test-failure.mjs "${RUNNER_TEMP}/vitest.log"
+      - name: Run deployment workflow rehearsals
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:ci 2>&1 | tee "${RUNNER_TEMP}/deployment-rehearsal.log"
+      - name: Report deployment rehearsal failures
+        if: failure()
+        run: node scripts/ci/report-test-failure.mjs "${RUNNER_TEMP}/deployment-rehearsal.log"
       - run: ./node_modules/.bin/wrangler deploy --dry-run --config wrangler.generated.json
