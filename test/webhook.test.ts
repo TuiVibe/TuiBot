@@ -1,5 +1,6 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LINK_DEDUPE_WINDOW_SECONDS } from "../src/jobs/store.ts";
 import { http, HttpResponse } from "msw";
 import worker from "../src/index.ts";
 import { network } from "./network.ts";
@@ -13,6 +14,10 @@ beforeEach(async () => {
     testEnv.DB.prepare("DELETE FROM links"),
     testEnv.DB.prepare("DELETE FROM jobs"),
   ]);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 function request(body: unknown, secret = "test-webhook-secret") {
@@ -38,6 +43,26 @@ describe("Telegram webhook, D1 and admin isolation", () => {
     await callWebhook(group);
     expect(queuedMessages()).toHaveLength(1);
     expect((await testEnv.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(queuedMessages()[0]!.id).first())?.status).toBe("queued");
+  });
+
+  it("suppresses an immediate repost but queues a new comment after the cooldown", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const firstNow = Date.now();
+    expect((await callWebhook(groupUpdate(501_000, 42))).status).toBe(200);
+    expect((await callWebhook(groupUpdate(501_001, 43))).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(1);
+
+    vi.setSystemTime(firstNow + LINK_DEDUPE_WINDOW_SECONDS * 1_000);
+    const laterComment = groupUpdate(501_002, 43);
+    expect((await callWebhook(laterComment)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(2);
+    expect(queuedMessages().map((job) => job.updateId)).toEqual([501_000, 501_002]);
+    expect(queuedMessages()[1]?.threadId).toBe(43);
+    expect(queuedMessages()[1]?.messageId).toBe(laterComment.message.message_id);
+
+    // A delivery retry of that same Telegram update still cannot re-enqueue.
+    expect((await callWebhook(laterComment)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(2);
   });
 
   it("drops an invalid secret without a queue operation", async () => {

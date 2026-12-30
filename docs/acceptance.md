@@ -22,7 +22,8 @@ Post `https://www.facebook.com/share/p/1DemoFbPost/` in topic A.
 - [ ] Inspect the Facebook source: the three images are genuinely the entire original post, not just a preview/truncated subset.
 - [ ] Where Facebed exposes them, the author's name and public post text appear in the concise caption format `👤 <author>` and optionally `📝 <post text>`; an empty description does not create placeholder caption text.
 - [ ] Photo/video posts reply to the original link comment and keep the proper forum thread. If that comment was deleted while processing, the send still finishes without inventing a reply to another comment (`allow_sending_without_reply = true`).
-- [ ] Duplicate webhook delivery does not publish it twice.
+- [ ] Duplicate delivery of the exact same Telegram update never publishes twice, including after 30 seconds.
+- [ ] A new comment with the same URL within 30 seconds is suppressed; one after 30 seconds is accepted and sends media with its own topic and source-reply context.
 
 ### Reel
 

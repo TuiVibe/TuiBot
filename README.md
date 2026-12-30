@@ -20,7 +20,7 @@ Runtime: **TypeScript + Cloudflare Workers Free + D1 + Queues**. Installation, t
 - Facebed only exposes four `og:image` entries for larger albums. By default a detected partial album is **not sent**. `ALLOW_PARTIAL=true` allows a partial album only after a clear warning has been posted in the same topic.
 - A video is sent to Telegram by direct URL only when its HEAD probe reports **20 MiB or less**, with a compatible MIME type. A known video up to 50 MiB is prevalidated. Large multipart streaming is **disabled in this first version**: unknown lengths and videos above 20 MiB produce an explicit limit rather than RAM buffering or ambiguous duplicate retries.
 - There is no FFmpeg/DASH transcode/merge on Workers Free. No promise that every Facebook public URL, album over four images or best-possible original video will be available. Facebed is a non-SLA third-party network dependency.
-- D1 dedupe lasts until the job retention cleanup (typically seven days). A `done` job includes both published and explicitly skipped/error-reported links. An unknown Telegram delivery is **not automatically resent**. See `docs/acceptance.md`.
+- D1 dedupes the same canonical URL within one group for **30 seconds**. A later, new source comment is processed again; repeated delivery of the same Telegram update remains idempotent. Retention removes completed history after seven days. A `done` job includes both published and explicitly skipped/error-reported links. An unknown Telegram delivery is **not automatically resent**. See `docs/acceptance.md`.
 
 ## One-time GitHub configuration
 
@@ -83,7 +83,7 @@ Unit tests on a GitHub runner simulate D1/Queue and external HTTP. They are **no
 
 - Photo share `https://www.facebook.com/share/p/1DemoFbPost/` resolves three JPEGs and sends an album into the original thread. Confirm in Facebook that the original album actually contains those images.
 - Reel share `https://www.facebook.com/share/r/1DemoFbReel/` resolves a current, valid MP4, with visible/audible playback and the best accessible candidate Facebed provides. Caches and signed URLs expire; repeat a live source check rather than assuming the original probe's bytes are permanent.
-- Duplicate update, same URL in different topics, invalid Telegram secret, two group IDs and private admin/non-admin behavior are validated. Live delivery across more than one topic must also stay correctly routed.
+- Duplicate updates, immediate reposts within 30 seconds, invalid Telegram secrets, two group IDs and private admin/non-admin behavior are validated. A fresh comment after 30 seconds is intentionally allowed to request the same media again; live delivery across more than one topic must still stay correctly routed.
 - Supply a public, unexpired sample story to validate story behavior. Do not claim story support verified without it.
 - Review Cloudflare request/CPU/subrequest/Queue/D1 rows usage and Facebed errors before opening more groups. Free quotas are finite, not an uptime guarantee.
 

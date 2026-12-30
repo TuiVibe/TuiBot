@@ -1,6 +1,8 @@
 import { OperationError, safePublicError } from "../lib/util.ts";
 import type { Env, LinkJob, TerminalReason } from "../types.ts";
 
+export const LINK_DEDUPE_WINDOW_SECONDS = 30;
+
 export function parseJob(payload: string): LinkJob {
   let value: LinkJob;
   try {
@@ -17,10 +19,27 @@ export function parseJob(payload: string): LinkJob {
 export async function createJob(env: Env, job: LinkJob): Promise<boolean> {
   if (!job.links.length || job.links.length > 3 || !job.id || !Number.isSafeInteger(job.updateId)) return false;
   const now = Math.floor(Date.now() / 1000);
+  // The recent-link predicate and parent/child writes share one atomic D1
+  // batch. A new comment after this window can publish again, whereas a
+  // retry of the same Telegram update is rejected by jobs.update_id.
   const insert = env.DB.prepare(
     `INSERT INTO jobs (id, update_id, chat_id, message_id, thread_id, payload, status, attempt, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?) ON CONFLICT(update_id) DO NOTHING RETURNING id`,
-  ).bind(job.id, job.updateId, job.chatId, job.messageId, job.threadId, JSON.stringify(job), job.attempt, now, now);
+     SELECT ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?
+     WHERE NOT EXISTS (
+       SELECT 1 FROM links
+       JOIN jobs AS previous_job
+         ON previous_job.id = links.job_id AND previous_job.chat_id = links.chat_id
+       WHERE links.chat_id = ?
+         AND previous_job.created_at > ?
+         AND links.canonical_url IN (SELECT value FROM json_each(?))
+     )
+     ON CONFLICT DO NOTHING RETURNING id`,
+  ).bind(
+    job.id, job.updateId, job.chatId, job.messageId, job.threadId,
+    JSON.stringify(job), job.attempt, now, now,
+    job.chatId, now - LINK_DEDUPE_WINDOW_SECONDS,
+    JSON.stringify(job.links.map((link) => link.canonicalUrl)),
+  );
   const links = job.links.map((link) => env.DB.prepare(
     "INSERT INTO links (job_id, chat_id, position, canonical_url, source_kind) VALUES (?, ?, ?, ?, ?)",
   ).bind(job.id, job.chatId, link.position, link.canonicalUrl, link.kind));
@@ -28,8 +47,8 @@ export async function createJob(env: Env, job: LinkJob): Promise<boolean> {
     const [result] = await env.DB.batch([insert, ...links]);
     return result?.results.length === 1;
   } catch (error) {
-    // Duplicate update IDs or already-seen links are expected idempotency
-    // conflicts. Do not hide outages or other invalid writes as duplicates.
+    // Duplicate Telegram updates and per-job link conflicts are expected
+    // idempotency conflicts. Other D1 failures are never hidden as duplicates.
     const message = error instanceof Error ? error.message : String(error);
     if (!message.toLowerCase().includes("unique constraint failed")) throw error;
     return false;

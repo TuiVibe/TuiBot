@@ -34,10 +34,51 @@ describe("D1 durable jobs", () => {
     expect(first?.attempt).toBe(1);
   });
 
-  it("deduplicates a URL posted again by another member", async () => {
+  it("deduplicates a fresh repost for 30 seconds but allows a later comment", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(10_000 * 1_000);
     expect(await createJob(env, job)).toBe(true);
-    expect(await createJob(env, { ...job, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", updateId: 1_000_002 })).toBe(false);
+
+    const repost: LinkJob = {
+      ...job,
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      updateId: 1_000_002,
+      messageId: 2,
+      threadId: 43,
+    };
+    expect(await createJob(env, repost)).toBe(false);
+    vi.setSystemTime(10_029 * 1_000);
+    expect(await createJob(env, repost)).toBe(false);
     expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(1);
+
+    vi.setSystemTime(10_030 * 1_000);
+    expect(await createJob(env, repost)).toBe(true);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(2);
+    expect((await env.DB.prepare("SELECT thread_id FROM jobs WHERE id = ?").bind(repost.id).first())?.thread_id).toBe(43);
+
+    // Job age cannot let Telegram deliver the same update twice.
+    expect(await createJob(env, { ...job, id: "another-job-for-same-update" })).toBe(false);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(2);
+  });
+
+  it("admits only one of two simultaneous reposts of the same source link", async () => {
+    expect(await createJob(env, job)).toBe(true);
+    const results = await Promise.all([
+      createJob(env, {
+        ...job,
+        id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        updateId: 1_000_002,
+        messageId: 2,
+      }),
+      createJob(env, {
+        ...job,
+        id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        updateId: 1_000_003,
+        messageId: 3,
+      }),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(2);
   });
 
   it("records outcomes before finalization and rejects a later duplicate delivery", async () => {
