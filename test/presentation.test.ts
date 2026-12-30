@@ -6,14 +6,14 @@ describe("Friendly source captions and reply presentation", () => {
     expect(captionForPost({
       author: " Public author ",
       description: "  Nội dung thử nghiệm.\n\n\nDòng thứ hai  ",
-    })).toBe("Bài viết của Public author\n\nNội dung thử nghiệm.\n\nDòng thứ hai");
-    expect(captionForPost({ author: "An author", description: "   " })).toBe("Bài viết của An author");
+    })).toBe("👤 Public author\n\n📝 Nội dung thử nghiệm.\n\nDòng thứ hai");
+    expect(captionForPost({ author: "An author", description: "   " })).toBe("👤 An author");
     expect(captionForPost({ author: "   ", description: "   " })).toBeUndefined();
     expect(captionForPost({})).toBeUndefined();
   });
 
   it("does not repeat an identical author/description", () => {
-    expect(captionForPost({ author: "Example", description: "example" })).toBe("Bài viết của Example");
+    expect(captionForPost({ author: "Example", description: "example" })).toBe("👤 Example");
   });
 
   it("honours the Telegram 1024-character limit without splitting an emoji", () => {

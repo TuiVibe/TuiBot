@@ -10,9 +10,9 @@ export function captionForPost(post: Pick<ResolvedPost, "author" | "description"
   const author = cleanText(post.author);
   const description = cleanText(post.description);
   const text = [
-    author ? `Bài viết của ${author}` : "",
+    author ? `👤 ${author}` : "",
     // Do not duplicate an author when the text is the same metadata value.
-    description && description.toLowerCase() !== author.toLowerCase() ? description : "",
+    description && description.toLowerCase() !== author.toLowerCase() ? `📝 ${description}` : "",
   ].filter(Boolean).join("\n\n");
   // Captions for photos/videos are limited to 1024 characters. Slice by
   // code point instead of cutting a surrogate pair in an emoji.

@@ -9,7 +9,7 @@ Runtime: **TypeScript + Cloudflare Workers Free + D1 + Queues**. Installation, t
 - `facebook.com/share/p/...`, `share/r/...`, `share/v/...`, public posts, reels and `/watch/?v=...`.
 - A message can contain up to three distinct links in `text`/`caption` or a `text_link` entity.
 - Up to 10 photos per Facebed result; Telegram media groups are sent in batches of 10.
-- Where available, Facebed's `og:title` (author) and `og:description` (post text) become a friendly caption without placeholder text. Photo albums caption the first item; videos use the same caption within Telegram's 1024-character limit.
+- Where available, Facebed's `og:title` (author) and `og:description` (post text) become a concise friendly caption: `👤 <author>` and optionally `📝 <post text>`. Missing metadata is omitted rather than replaced by placeholder text. Photo albums caption the first item; video captions use Telegram's 1024-character limit.
 - Photo/video replies use the original link message's ID while keeping the correct forum topic. `allow_sending_without_reply` lets publishing finish normally if that original comment has since been deleted, rather than fabricating a reply to another comment.
 - Public story links are accepted **best-effort** when Facebed exposes actual image/video metadata. Story support still needs a real public, unexpired sample for acceptance.
 - Private admin: `/status [job_id]`, `/retry <job_id>`, `/cancel <job_id>`.
