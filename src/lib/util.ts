@@ -56,7 +56,7 @@ function parseRetryAfter(value: string | null): number | undefined {
   return Number.isFinite(seconds) && seconds >= 0 ? Math.min(seconds, 60) : undefined;
 }
 
-export async function readTextBounded(response: Response, limit: number): Promise<string> {
+export async function readTextBounded(response: Request | Response, limit: number): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: false });

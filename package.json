@@ -16,6 +16,8 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.2",
     "@cloudflare/workers-types": "5.20261227.1",
+    "@msw/cloudflare": "^0.2.0",
+    "msw": "^3.0.13",
     "typescript": "7.1.2",
     "vitest": "4.1.12",
     "wrangler": "4.177.0"
