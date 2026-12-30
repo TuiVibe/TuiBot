@@ -25,11 +25,22 @@ async function namedResource(variable, path, resourceName, nameField, idField) {
     if (!setup) throw new Error(`Resource ${resourceName} does not exist. Run Setup workflow with bootstrap permission.`);
     const create = path.startsWith('/d1/') ? { name: resourceName } : { queue_name: resourceName };
     const created = await cloudflareApi(path.split('?')[0], { method: 'POST', body: create });
-    if (!created || !isUuid(created[idField])) throw new Error(`Cloudflare did not return a UUID for ${resourceName}`);
+    if (!created || !isUuid(created[idField])) throw new Error(`Cloudflare did not return a UUID for ${resourceName}. Identifier metadata: ${JSON.stringify(resourceMetadata(created))}`);
     return { name: variable, id: created[idField] };
   }
   const id = existing[idField];
-  if (!isUuid(id)) throw new Error(`Cloudflare returned an invalid UUID for ${resourceName}`);
+  if (!isUuid(id)) throw new Error(`Cloudflare returned an invalid UUID for ${resourceName}. Identifier metadata: ${JSON.stringify(resourceMetadata(existing))}`);
   if (configured && configured !== id) throw new Error(`${variable} does not match ${resourceName} in the configured Cloudflare account. Refusing to replace it.`);
   return { name: variable, id };
+}
+
+function resourceMetadata(record) {
+  if (!record || typeof record !== 'object') return { responseType: typeof record };
+  const metadata = { responseKeys: Object.keys(record) };
+  for (const key of ['queue_id', 'id', 'uuid', 'queue_name', 'name', 'created_on', 'modified_on']) {
+    if (!(key in record)) continue;
+    const value = record[key];
+    metadata[key] = typeof value === 'string' ? (value.length <= 64 ? value : `${value.slice(0, 32)}… (${value.length} chars)`) : value === null || typeof value !== 'object' ? value : `[${Array.isArray(value) ? 'array' : 'object'}]`;
+  }
+  return metadata;
 }
