@@ -32,7 +32,7 @@ describe("Resolver and source quality policy", () => {
     expect(validateMediaUrl("tiktok", "https://proxy.embedez.com/advanced.mp4").hostname).toBe("proxy.embedez.com");
     expect(validateMediaUrl("twitter", "https://video.twimg.com/v/video.mp4").hostname).toBe("video.twimg.com");
     expect(() => validateMediaUrl("twitter", "https://twimg.com.attacker.example/video.mp4")).toThrow();
-    expect(validateMediaUrl("threads", "https://fzthreads.com.evil.example/m/ABC/0")).toThrow();
+    expect(() => validateMediaUrl("threads", "https://fzthreads.com.evil.example/m/ABC/0")).toThrow();
     expect(() => validateMediaUrl("threads", "https://static.cdninstagram.com/rsrc.php/yd/r/placeholder.webp")).toThrow();
     expect(() => validateMediaUrl("instagram", "https://static.cdninstagram.com/rsrc.php/v4/yb/x.js")).toThrow();
     expect(() => validateMediaUrl("tiktok", "https://tnktok.com.evil.example/video.mp4")).toThrow();
