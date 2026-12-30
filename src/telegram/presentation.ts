@@ -1,4 +1,5 @@
 import type { ResolvedPost } from "../types.ts";
+import { cleanText } from "../lib/text.ts";
 import { topicFields } from "./client.ts";
 
 export interface PublishOptions {
@@ -50,12 +51,4 @@ export function publicationFields(topic: { chatId: string; threadId: number | nu
       },
     } : {}),
   };
-}
-
-function cleanText(value: string | undefined): string {
-  return (value || "")
-    .replaceAll("\r", "")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }

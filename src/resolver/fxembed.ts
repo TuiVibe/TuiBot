@@ -1,5 +1,6 @@
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
-import { validateTwitterMediaUrl } from "./media-url.ts";
+import { cleanCaptionText } from "../lib/text.ts";
+import { validateTwitterMediaUrl } from "../sources/media-url.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export const FXEMBED_API_ORIGIN = "https://api.fxtwitter.com";
@@ -72,60 +73,40 @@ export async function resolveFxEmbed(
     );
   }
   const status = payload.status;
-  const author = (status.author?.name || status.author?.screen_name || "").trim() || undefined;
-  const description = (status.text || status.raw_text?.text || "").trim() || undefined;
+  const author = cleanCaptionText(status.author?.name || status.author?.screen_name || "");
+  const description = cleanCaptionText(status.text || status.raw_text?.text || "");
   const media: MediaCandidate[] = [];
+  const seen = new Set<string>();
   const mediaBlock = status.media || {};
 
-  for (const video of Array.isArray(mediaBlock.videos) ? mediaBlock.videos : []) {
-    const url = bestTwitterVideoUrl(video);
-    if (!url) continue;
+  const add = (rawUrl: string | undefined, kind: "image" | "video", width?: number, height?: number) => {
+    if (!rawUrl) return;
     try {
-      const validated = validateTwitterMediaUrl(url);
-      if (!media.some((candidate) => candidate.url === validated.href)) {
-        media.push({
-          url: validated.href,
-          kind: "video",
-          sourceField: "twitter_video",
-          width: video.width,
-          height: video.height,
-        });
-      }
+      const validated = validateTwitterMediaUrl(rawUrl);
+      if (seen.has(validated.href)) return;
+      seen.add(validated.href);
+      media.push({
+        url: validated.href,
+        kind,
+        sourceField: kind === "video" ? "twitter_video" : "twitter_photo",
+        ...(width !== undefined ? { width } : {}),
+        ...(height !== undefined ? { height } : {}),
+      });
     } catch {
       // Skip media URLs from untrusted hosts.
     }
-  }
+  };
 
+  for (const video of Array.isArray(mediaBlock.videos) ? mediaBlock.videos : []) {
+    add(bestTwitterVideoUrl(video), "video", video.width, video.height);
+  }
   if (!media.length) {
     for (const photo of Array.isArray(mediaBlock.photos) ? mediaBlock.photos : []) {
-      if (!photo.url) continue;
-      try {
-        const validated = validateTwitterMediaUrl(photo.url);
-        if (!media.some((candidate) => candidate.url === validated.href)) {
-          media.push({
-            url: validated.href,
-            kind: "image",
-            sourceField: "twitter_photo",
-            width: photo.width,
-            height: photo.height,
-          });
-        }
-      } catch {
-        // Skip media URLs from untrusted hosts.
-      }
+      add(photo.url, "image", photo.width, photo.height);
     }
   }
-
   if (!media.length && mediaBlock.mosaic) {
-    const mosaicUrl = mediaBlock.mosaic.url || mediaBlock.mosaic.formats?.jpeg || mediaBlock.mosaic.formats?.webp;
-    if (mosaicUrl) {
-      try {
-        const validated = validateTwitterMediaUrl(mosaicUrl);
-        media.push({ url: validated.href, kind: "image", sourceField: "twitter_photo" });
-      } catch {
-        // Skip invalid mosaic URL.
-      }
-    }
+    add(mediaBlock.mosaic.url || mediaBlock.mosaic.formats?.jpeg || mediaBlock.mosaic.formats?.webp, "image");
   }
 
   if (!media.length) throw new OperationError("FxEmbed did not expose public media for this post", "no_media", false);

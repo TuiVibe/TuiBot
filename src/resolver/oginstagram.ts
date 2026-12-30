@@ -1,7 +1,10 @@
-import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
-import { parseOpenGraph } from "./policy.ts";
-import { validateInstagramMediaUrl } from "./media-url.ts";
-import { cleanCaptionText, stripLeadingStats } from "./text.ts";
+import { normalizeHost } from "../lib/host.ts";
+import { firstMeta, metaDimension, parseOpenGraph } from "../lib/html.ts";
+import { cleanCaptionText, isInstagramUnavailable, stripLeadingStats } from "../lib/text.ts";
+import { OperationError } from "../lib/util.ts";
+import { validateInstagramMediaUrl } from "../sources/media-url.ts";
+import { ogVideoValues } from "../sources/metadata.ts";
+import { fetchHtmlPage } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export const OGINSTAGRAM_ORIGIN = "https://oginstagram.com";
@@ -29,10 +32,10 @@ export async function resolveOgInstagram(
       if (index === 1) throw new OperationError("OGInstagram did not expose this public post", "no_media", false);
       break;
     }
-    const title = firstValue(metadata, "og:title");
-    const rawDescription = firstValue(metadata, "og:description");
+    const title = firstMeta(metadata, "og:title");
+    const rawDescription = firstMeta(metadata, "og:description");
     if (index === 1) {
-      if (isUnavailable(title, rawDescription)) {
+      if (isInstagramUnavailable(title, rawDescription)) {
         throw new OperationError("Instagram post is unavailable, private or requires login", "no_media", false);
       }
       author = cleanCaptionText(title);
@@ -78,37 +81,32 @@ async function fetchMetadataPage(
 ): Promise<Map<string, string[]> | null> {
   const url = new URL(path, base.origin);
   if (mediaIndex !== null) url.searchParams.set("img_index", String(mediaIndex));
-  const response = await fetchWithBudget(url, {
-    headers: { "user-agent": "TelegramBot (like TwitterBot)", accept: "text/html" },
-    redirect: "follow",
-  }, { timeoutMs, retries: firstPage ? 1 : 0 });
-  const finalUrl = new URL(response.url || url.href);
-  if (finalUrl.hostname.toLowerCase().replace(/\.$/, "") !== base.hostname.toLowerCase().replace(/\.$/, "")) {
-    await response.body?.cancel().catch(() => {});
-    return null;
-  }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+  const baseHost = normalizeHost(base.hostname);
+  const page = await fetchHtmlPage(url, {
+    timeoutMs,
+    retries: firstPage ? 1 : 0,
+    maxBytes: 2_000_000,
+    expectHost: (host) => host === baseHost,
+  });
+  if (!page.hostOk) return null;
+  if (!page.ok) {
     if (firstPage) {
       throw new OperationError(
         "OGInstagram did not expose this public post",
-        response.status === 401 || response.status === 403 ? "access_denied" : "no_media",
-        response.status >= 500,
+        page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
+        page.status >= 500,
       );
     }
     return null;
   }
-  return parseOpenGraph(await readTextBounded(response, 2_000_000));
+  return parseOpenGraph(page.html ?? "");
 }
 
 function mediaFromMetadata(
   metadata: Map<string, string[]>,
   base: URL,
 ): { candidate: MediaCandidate; index: number | null } | null {
-  const videoValues = [
-    ...(metadata.get("og:video:secure_url") || []),
-    ...(metadata.get("og:video") || []),
-  ].filter(Boolean);
+  const videoValues = ogVideoValues(metadata);
   const imageValues = [
     ...(metadata.get("og:image:secure_url") || []),
     ...(metadata.get("og:image") || []),
@@ -133,8 +131,8 @@ function mediaFromMetadata(
     return null;
   }
   const kind = videoValues.length ? "video" as const : "image" as const;
-  const width = dimension(metadata, kind === "video" ? "og:video:width" : "og:image:width");
-  const height = dimension(metadata, kind === "video" ? "og:video:height" : "og:image:height");
+  const width = metaDimension(metadata, kind === "video" ? "og:video:width" : "og:image:width");
+  const height = metaDimension(metadata, kind === "video" ? "og:video:height" : "og:image:height");
   return {
     index,
     candidate: {
@@ -145,19 +143,4 @@ function mediaFromMetadata(
       ...(height !== undefined ? { height } : {}),
     },
   };
-}
-
-function firstValue(metadata: Map<string, string[]>, key: string): string | undefined {
-  return metadata.get(key)?.[0]?.trim() || undefined;
-}
-
-function dimension(metadata: Map<string, string[]>, key: string): number | undefined {
-  const value = Number(firstValue(metadata, key));
-  return Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
-}
-
-function isUnavailable(title: string | undefined, description: string | undefined): boolean {
-  return /^post unavailable$/i.test(title || "")
-    || /this post isn.t available/i.test(description || "")
-    || /couldn.t be loaded/i.test(description || "");
 }

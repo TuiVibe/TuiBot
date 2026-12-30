@@ -1,10 +1,13 @@
-import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
-import { parseOpenGraph } from "./policy.ts";
-import { validateTikTokMediaUrl } from "./media-url.ts";
-import { cleanCaptionText } from "./text.ts";
+import { parseOpenGraph } from "../lib/html.ts";
+import { cleanCaptionText } from "../lib/text.ts";
+import { OperationError } from "../lib/util.ts";
+import { validateTikTokMediaUrl } from "../sources/media-url.ts";
+import { ogImageValues, ogVideoValues } from "../sources/metadata.ts";
+import { fetchHtmlPage, urlOnOrigin } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export const EMBEDEZ_ORIGIN = "https://tiktokez.com";
+const EMBEDEZ_HOSTS = new Set(["embedez.com", "tiktokez.com", "www.tiktokez.com"]);
 
 export async function resolveEmbedEz(
   link: SourceLink,
@@ -12,33 +15,24 @@ export async function resolveEmbedEz(
   timeoutMs = 20_000,
 ): Promise<ResolvedPost> {
   const base = new URL(origin);
-  const target = new URL(link.canonicalUrl);
-  target.protocol = "https:";
-  target.hostname = base.hostname;
-  target.port = base.port;
-  target.search = "";
-  target.hash = "";
+  const target = urlOnOrigin(link.canonicalUrl, base, { clearSearch: true });
 
-  const response = await fetchWithBudget(target, {
-    headers: { "user-agent": "TelegramBot (like TwitterBot)", accept: "text/html" },
-    redirect: "follow",
-  }, { timeoutMs, retries: 1 });
-  const finalUrl = new URL(response.url || target.href);
-  const finalHost = finalUrl.hostname.toLowerCase().replace(/\.$/, "");
-  if (finalHost !== "embedez.com" && finalHost !== "tiktokez.com" && finalHost !== "www.tiktokez.com") {
-    await response.body?.cancel().catch(() => {});
-    throw new OperationError("EmbedEZ resolved to an unexpected site", "access_denied", false);
-  }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+  const page = await fetchHtmlPage(target, {
+    timeoutMs,
+    retries: 1,
+    maxBytes: 2_000_000,
+    expectHost: (host) => EMBEDEZ_HOSTS.has(host),
+  });
+  if (!page.hostOk) throw new OperationError("EmbedEZ resolved to an unexpected site", "access_denied", false);
+  if (!page.ok) {
     throw new OperationError(
       "EmbedEZ did not expose this public post",
-      response.status === 401 || response.status === 403 ? "access_denied" : "no_media",
-      response.status >= 500,
+      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
+      page.status >= 500,
     );
   }
 
-  const metadata = parseOpenGraph(await readTextBounded(response, 2_000_000));
+  const metadata = parseOpenGraph(page.html ?? "");
   const rawTitle = metadata.get("og:title")?.[0] || "";
   const rawDescription = metadata.get("og:description")?.[0] || "";
   if (/post unavailable|video unavailable|not found/i.test(rawTitle) || /private or was deleted/i.test(rawDescription)) {
@@ -46,13 +40,8 @@ export async function resolveEmbedEz(
   }
   const author = cleanCaptionText(rawTitle.replace(/\s*\|\s*EmbedEZ\s*$/i, ""));
   const description = cleanCaptionText(rawDescription);
-  const videos = [
-    ...(metadata.get("og:video:secure_url") || []),
-    ...(metadata.get("og:video") || []),
-    ...(metadata.get("twitter:player:stream") || []),
-  ].filter(Boolean);
+  const video = ogVideoValues(metadata, ["twitter:player:stream"])[0];
   const media: MediaCandidate[] = [];
-  const video = videos[0];
   if (video) {
     try {
       const url = validateTikTokMediaUrl(new URL(video, base).href);
@@ -61,12 +50,13 @@ export async function resolveEmbedEz(
       throw new OperationError("EmbedEZ returned an unsupported video URL", "invalid_media", false);
     }
   } else {
-    for (const value of [...(metadata.get("og:image") || []), ...(metadata.get("twitter:image") || [])]) {
+    const seen = new Set<string>();
+    for (const value of ogImageValues(metadata, ["twitter:image"])) {
       try {
         const url = validateTikTokMediaUrl(new URL(value, base).href);
-        if (!media.some((candidate) => candidate.url === url.href)) {
-          media.push({ url: url.href, kind: "image", sourceField: "tiktok_photo" });
-        }
+        if (seen.has(url.href)) continue;
+        seen.add(url.href);
+        media.push({ url: url.href, kind: "image", sourceField: "tiktok_photo" });
       } catch {
         // Ignore generic share images or media from unapproved hosts.
       }

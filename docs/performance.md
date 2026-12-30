@@ -1,0 +1,127 @@
+# TuiBot — hiệu năng, cấu trúc module và các bẫy làm chậm
+
+Tài liệu này mô tả những chỗ từng làm chậm Worker, cách chúng đã được sửa, và các quy tắc để không tái tạo lại các điểm nghẽn đó khi thêm provider/tính năng.
+
+Không có số đo thời gian tuyệt đối trong tài liệu này vì mọi kiểm chứng chạy trên GitHub Actions, không phải benchmark phần cứng cố định. Các cải thiện dưới đây là thay đổi cấu trúc có thể kiểm chứng bằng code và test.
+
+## 1. Cấu trúc thư mục sau khi nhóm theo chức năng
+
+```text
+src/
+  index.ts              Worker entry: health, /diag/facebook, webhook, queue consumer
+  config.ts             runtimeConfig (parse env một lần cho mỗi job/webhook)
+  links.ts              nhận diện + canonical hóa + trích link Telegram
+  types.ts              kiểu dùng chung
+  jobs/
+    process.ts          xử lý một job Queue (link → resolver → probe → publish)
+  media/
+    probe.ts            kiểm tra loại/kích thước media và chọn HD/SD
+  telegram/
+    client.ts           telegramCall / telegramJson, topicFields, thông điệp lỗi
+    publisher.ts        placeholder, reply, đăng ảnh/album/video, sửa/xoá tin
+    presentation.ts     caption 👤/📝/🔗 và reply_parameters
+  lib/                  tiện ích thuần, không phụ thuộc mạng
+    util.ts             OperationError, fetchWithBudget, readTextBounded, verifySecret
+    html.ts             parseOpenGraph một lượt, decode HTML entity, đọc meta
+    json.ts             balancedObject, jsonStringLiteral, isObject, positiveInt
+    text.ts             cleanText/Caption, lọc thống kê, thông báo unavailable
+    host.ts             normalizeHost, hostIs, hostInSet
+    concurrency.ts      mapLimit (chạy việc độc lập có giới hạn, giữ thứ tự)
+  sources/              tiện ích dùng chung cho các nguồn/resolver
+    metadata.ts         ogVideoValues / ogImageValues / collectMeta
+    shared.ts           fetchHtmlPage, urlOnOrigin, probeRangeEndpoint, mediaKindFor
+    media-url.ts        validateMediaUrl + validator CDN từng nền tảng
+    video-policy.ts     thứ tự HD/SD dùng chung
+  resolver/
+    index.ts            chọn chuỗi resolver/fallback theo provider
+    facebed.ts, facebook-direct.ts, oginstagram.ts, instagramfix.ts,
+    instagram-direct.ts, threads-direct.ts, fzthreads.ts, viewthreads.ts,
+    fxtiktok.ts, embedez.ts, fxembed.ts
+```
+
+Các file trùng chức năng trước đây (`resolver/policy.ts`, `resolver/text.ts`, `resolver/media-url.ts`) đã được gộp vào `lib/` và `sources/` để chỉ còn một bản cài đặt cho mỗi hành vi.
+
+## 2. Những điểm nghẽn đã tìm thấy và cách sửa
+
+### 2.1 Probe nhiều ảnh tuần tự
+
+Trước đây `resolveMedia` lặp `for (const candidate of candidates) await probeCandidate(...)`. Một album 9 ảnh phải chờ 9 lần HEAD nối tiếp nhau; với album 20 ảnh là 20 vòng mạng liên tiếp.
+
+Đã sửa: chuẩn hoá/dedup URL trước, sau đó dùng `mapLimit(..., 4, ...)` để probe tối đa **4 ảnh song song** và vẫn ghép kết quả đúng thứ tự gốc. Kết quả gửi Telegram vẫn theo đúng thứ tự album.
+
+**Không làm:** tăng concurrency tuỳ ý. Workers Free có giới hạn số subrequest mỗi invocation; album lớn + nhiều lần thử lại có thể vượt ngân sách. Giữ hằng số `IMAGE_PROBE_CONCURRENCY` nhỏ (hiện là 4) và luôn dedup URL trước khi probe.
+
+### 2.2 Probe video HD/SD vẫn phải tuần tự
+
+`selectVideo` cố ý probe **HD trước, SD sau** và dừng ở bản đầu tiên có kích thước ≤ 20 MiB (giới hạn Telegram tải URL trực tiếp) hoặc thử bản kế tiếp nếu bản trước lỗi. Không chạy song song các rendition video vì:
+
+- cần biết bản HD có vượt 20 MiB không mới chọn SD;
+- probe song song sẽ tải/HEAD thừa lưu lượng và có thể tiêu tốn subrequest vô ích.
+
+**Không làm:** đổi thứ tự để SD trước hoặc probe mọi rendition song song.
+
+### 2.3 Parse HTML/meta lặp lại trên trang lớn
+
+Trước đây `parseOpenGraph` quét từng thẻ `<meta>` rồi gọi `attribute(tag, "property")`, `attribute(tag, "name")`, `attribute(tag, "content")`; mỗi lần gọi `attribute` tạo một `new RegExp(...)`. Trên trang Facebook/Threads 1–4 MB có rất nhiều thẻ meta, việc cấp phát regex liên tục là overhead CPU vô ích.
+
+Đã sửa trong `src/lib/html.ts`:
+
+- quét tất cả attribute của một thẻ `<meta>` trong **một lượt** `matchAll`;
+- ưu tiên `property` hơn `name` như hành vi cũ;
+- cache regex trong `attribute()` cho các chỗ còn gọi;
+- `ogVideoValues`/`ogImageValues`/`firstMeta`/`metaDimension` dùng chung thay vì mỗi resolver tự ghép mảng key.
+
+**Không làm:** thêm `new RegExp` bên trong vòng lặp theo từng thẻ hoặc gọi `parseOpenGraph` nhiều lần trên cùng một HTML.
+
+### 2.4 Ghép chuỗi khi đọc body lớn
+
+`readTextBounded` trước đây dùng `text += decoder.decode(chunk, {stream: true})` trong vòng lặp đọc stream. Với trang 1–4 MB, ghép chuỗi liên tiếp tạo nhiều bản sao chuỗi trung gian.
+
+Đã sửa: gom các mảnh đã decode vào mảng rồi `join("")` một lần. Đồng thời `contentTypeOf` gom việc tách `;`/lowercase MIME về một helper.
+
+### 2.5 Mỗi webhook nhập lại CryptoKey HMAC
+
+`verifySecret` trước đây gọi `crypto.subtle.importKey` cho mỗi request webhook/chẩn đoán. Đã cache `Promise<CryptoKey>` ở phạm vi module (`webhookSigningKey()`); isolate tái sử dụng key này giữa các request, giảm việc khởi tạo lặp lại. Không cache giá trị secret hay token.
+
+### 2.6 Parse cấu hình lặp lại theo từng link
+
+`runtimeConfig(env)` (đọc/validate chat allowlist, admin ID, cờ) từng được gọi lại trong `processLink` cho mỗi link. Đã truyền `RuntimeConfig` đã parse từ `processJob` xuống `processLink`, chỉ parse một lần cho mỗi job.
+
+### 2.7 Dò trùng bằng mảng `some` → `Set`
+
+Các chỗ dedup URL ảnh/media từng dùng `media.some(item => item.url === url).href` (O(n²) theo số item). Đã thay bằng `Set<string>` ở media probe, các resolver và danh sách link Telegram. Với album/carousel tối đa 10–20 item, khác biệt không lớn nhưng tránh vòng lặp lồng nhau khi thay đổi giới hạn.
+
+### 2.8 URL lặp lại trong webhook
+
+`extractSocialLinks`, `hasSocialUrl`, `hasFacebookUrl` từng lặp lại ba bản sao của cùng logic lấy URL từ text + `text_link` entity. Đã gom vào `messageUrlCandidates()` và `candidateHost()`; `trimTrailingPunctuation` dùng regex hằng thay vì tạo regex mỗi ký tự.
+
+### 2.9 Minify bundle
+
+`wrangler.template.jsonc` bật `"minify": true`; Wrangler sẽ minify bundle trước khi upload (và `wrangler deploy --dry-run` trong Validate xác nhận bundle hợp lệ). Bundle nhỏ hơn giúp giảm thời gian tải/parse script khi cold start, không thay đổi hành vi runtime. `scripts/ci/wrangler-config.mjs` sinh `wrangler.generated.json` từ template nên thuộc tính này đi theo bản deploy.
+
+Không có bước build/transpile thủ công nào khác: Wrangler tự bundle TypeScript, `npm run check` chỉ typecheck, không thêm `tsc` emit hay watcher vào CI.
+
+## 3. Giới hạn mạng và Queue cần nhớ
+
+- Mỗi lời gọi resolver → fetch trang → (tuỳ nguồn) fetch trang phụ như `media/set`, trang carousel `?img_index=N`, trang `/m/<code>/<n>` `/images/<code>/<n>` có thể là nhiều subrequest tuần tự. Chỉ chạy các bước đó khi resolver chính thất bại/không đủ; không gọi song song mọi fallback (sẽ nhân đôi traffic tới dịch vụ công khai).
+- `fetchWithBudget` mặc định retry 1 lần (timeout 15–20 s mỗi lần); `retries: 1` chỉ dùng cho trang đầu, trang phân trang/carousel thêm thường `retries: 0`. Không tăng retry vô hạn; Queue đã có `max_retries: 3` và `retry_delay: 30`.
+- Queue consumer hiện `max_batch_size: 2`, `max_batch_timeout: 2`, `max_concurrency: 1`. Tăng `max_concurrency` giúp nhiều job chạy song song nhưng có thể tăng áp lực lên Telegram (429) và vì build **không có dedupe**, retry có thể gửi trùng; nếu tăng phải theo dõi lỗi Telegram và giữ giới hạn retry.
+- Webhook phải nhẹ: chỉ xác thực, gửi placeholder (một request Telegram, timeout 8 s) và enqueue. Không resolve link hay tải trang trong webhook, tránh Telegram retry webhook khi phản hồi chậm.
+
+## 4. Checklist khi thêm resolver/tính năng mới
+
+- [ ] Dùng `fetchHtmlPage` + `urlOnOrigin` cho trang HTML thay vì tự viết lại fetch/kiểm host.
+- [ ] Dùng `parseOpenGraph` + `firstMeta`/`metaDimension`/`ogVideoValues`/`ogImageValues`, không tự viết regex meta.
+- [ ] Dùng `validate*MediaUrl` trong `sources/media-url.ts`; không nhân bản danh sách host.
+- [ ] Dedup URL bằng `Set` trước khi gọi mạng/probe.
+- [ ] Việc độc lập (nhiều ảnh, nhiều item gallery) dùng `mapLimit` với concurrency nhỏ (≤ 4) và giữ thứ tự kết quả.
+- [ ] Việc phụ thuộc kết quả trước (HD → SD, carousel trang kế, trang phân trang TikTok) giữ tuần tự và dừng sớm khi hết dữ liệu.
+- [ ] Không fetch cùng một URL hai lần trong cùng một lần resolve nếu đã có kết quả; tận dụng dữ liệu `all_subattachments`/`data.media` thay vì refetch.
+- [ ] Không thêm subrequest không cần thiết vào đường webhook.
+- [ ] Cập nhật test cho hành vi mới; test chạy trên GitHub Workers Vitest, kèm `wrangler deploy --dry-run` để xác nhận bundle minify build được.
+
+## 5. Kiểm thử lại sau refactor
+
+- `npm run check` (TypeScript strict) và Workers Vitest chạy trên GitHub Actions, không chạy local.
+- Bộ test đã bao phủ: parse meta/entities, thống kê IG/Threads, CDN allowlist, HD/SD policy, ảnh/media probe (HEAD → GET Range fallback), Facebook album/video/preview, Threads JSON, Instagram direct/OGInstagram/InstagramFix, TikTok FxTikTok/EmbedEZ, X FxEmbed, webhook/diag/admin/queue, caption 100 ký tự và thông báo lỗi rút gọn.
+- Các mẫu HTML công khai đã lưu (story.php, album group 9 ảnh, profile 3 ảnh, reel/share video, share/p album 3 ảnh) được chạy lại qua resolver mới để so sánh kết quả trước/sau refactor; các link production đã deploy được kiểm tra lại bằng workflow `diagnose.yml`.

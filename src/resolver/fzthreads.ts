@@ -1,11 +1,15 @@
-import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
-import { parseOpenGraph } from "./policy.ts";
-import { validateThreadsMediaUrl } from "./media-url.ts";
-import { cleanCaptionText, stripTrailingStats } from "./text.ts";
+import { OperationError } from "../lib/util.ts";
+import { parseOpenGraph } from "../lib/html.ts";
+import { cleanCaptionText, stripTrailingStats } from "../lib/text.ts";
+import { validateThreadsMediaUrl } from "../sources/media-url.ts";
+import { ogImageValues, ogVideoValues } from "../sources/metadata.ts";
+import { fetchHtmlPage, probeRangeEndpoint, urlOnOrigin } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export const FZTHREADS_ORIGIN = "https://fzthreads.com";
+const FZTHREADS_HOSTS = new Set(["fzthreads.com", "l.fzthreads.com"]);
 const MAX_THREADS_ITEMS = 20;
+const MEDIA_LINK = /\/m\/([A-Za-z0-9_-]+)\/(\d+)/g;
 
 export async function resolveFzThreads(
   link: SourceLink,
@@ -13,45 +17,34 @@ export async function resolveFzThreads(
   timeoutMs = 20_000,
 ): Promise<ResolvedPost> {
   const base = new URL(origin);
-  const target = new URL(link.canonicalUrl);
-  target.protocol = "https:";
-  target.hostname = base.hostname;
-  target.port = base.port;
-  target.search = "";
-  target.hash = "";
+  const target = urlOnOrigin(link.canonicalUrl, base, { clearSearch: true });
 
-  const response = await fetchWithBudget(target, {
-    headers: { "user-agent": "TelegramBot (like TwitterBot)", accept: "text/html" },
-    redirect: "follow",
-  }, { timeoutMs, retries: 1 });
-  const finalUrl = new URL(response.url || target.href);
-  if (
-    finalUrl.hostname.toLowerCase().replace(/\.$/, "") !== base.hostname.toLowerCase().replace(/\.$/, "")
-    && finalUrl.hostname.toLowerCase().replace(/\.$/, "") !== "fzthreads.com"
-    && finalUrl.hostname.toLowerCase().replace(/\.$/, "") !== "l.fzthreads.com"
-  ) {
-    await response.body?.cancel().catch(() => {});
-    throw new OperationError("FzThreads resolved to an unexpected site", "access_denied", false);
-  }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+  const page = await fetchHtmlPage(target, {
+    timeoutMs,
+    retries: 1,
+    maxBytes: 2_000_000,
+    expectHost: (host) => FZTHREADS_HOSTS.has(host),
+  });
+  if (!page.hostOk) throw new OperationError("FzThreads resolved to an unexpected site", "access_denied", false);
+  if (!page.ok) {
     throw new OperationError(
       "FzThreads did not expose this public post",
-      response.status === 401 || response.status === 403 ? "access_denied" : "no_media",
-      response.status >= 500,
+      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
+      page.status >= 500,
     );
   }
 
-  const html = await readTextBounded(response, 2_000_000);
+  const html = page.html ?? "";
   const metadata = parseOpenGraph(html);
   const author = cleanCaptionText(metadata.get("og:title")?.[0]);
   const description = stripTrailingStats(metadata.get("og:description")?.[0]);
   const canonicalPath = new URL(link.canonicalUrl).pathname;
   let postCode = canonicalPath.match(/\/post\/([A-Za-z0-9_-]+)/)?.[1]
     || canonicalPath.match(/^\/(?:t|share)\/([A-Za-z0-9_-]+)/)?.[1];
-  const found = [...html.matchAll(/\/m\/([A-Za-z0-9_-]+)\/(\d+)/g)]
+  const found = [...html.matchAll(MEDIA_LINK)]
     .map((match) => ({ code: match[1]!, index: Number(match[2]) }))
     .filter((item) => item.code && Number.isSafeInteger(item.index));
+  MEDIA_LINK.lastIndex = 0;
   if (!postCode) postCode = found[0]?.code;
 
   const indexes = postCode
@@ -60,20 +53,18 @@ export async function resolveFzThreads(
       .slice(0, MAX_THREADS_ITEMS)
     : [];
   const media: MediaCandidate[] = [];
+  const seen = new Set<string>();
   for (const index of indexes) {
     const endpoint = new URL(`/m/${encodeURIComponent(postCode!)}/${index}`, base.origin);
     let result: { url: string; kind: "image" | "video" } | null;
     try {
-      result = await probeMediaEndpoint(endpoint, timeoutMs);
-    } catch (error) {
-      if (!media.length && error instanceof OperationError && error.retryable) throw error;
-      break;
+      result = await probeRangeEndpoint(endpoint, timeoutMs, validateThreadsMediaUrl);
+    } catch {
+      result = null;
     }
-    if (!result) {
-      if (!media.length) break;
-      break;
-    }
-    if (media.some((candidate) => candidate.url === result!.url)) continue;
+    if (!result) break;
+    if (seen.has(result.url)) continue;
+    seen.add(result.url);
     media.push({
       url: result.url,
       kind: result.kind,
@@ -83,16 +74,17 @@ export async function resolveFzThreads(
 
   if (!media.length) {
     // Some layouts may expose only direct Open Graph media.
-    for (const [kind, values] of [
-      ["video", [...(metadata.get("og:video:secure_url") || []), ...(metadata.get("og:video") || [])]],
-      ["image", [...(metadata.get("og:image") || [])]],
-    ] as const) {
+    const groups = [
+      ["video", ogVideoValues(metadata)],
+      ["image", ogImageValues(metadata)],
+    ] as const;
+    for (const [kind, values] of groups) {
       for (const value of values) {
         try {
           const url = validateThreadsMediaUrl(new URL(value, base).href);
-          if (!media.some((candidate) => candidate.url === url.href)) {
-            media.push({ url: url.href, kind, sourceField: kind === "video" ? "threads_video" : "threads_photo" });
-          }
+          if (seen.has(url.href)) continue;
+          seen.add(url.href);
+          media.push({ url: url.href, kind, sourceField: kind === "video" ? "threads_video" : "threads_photo" });
         } catch {
           // Ignore media URLs that are not from an allowed Threads media host.
         }
@@ -102,26 +94,4 @@ export async function resolveFzThreads(
 
   if (!media.length) throw new OperationError("FzThreads did not expose public media for this URL", "no_media", false);
   return { link, media, completeness: media.length >= MAX_THREADS_ITEMS ? "truncated" : "complete", author, description };
-}
-
-async function probeMediaEndpoint(endpoint: URL, timeoutMs: number): Promise<{ url: string; kind: "image" | "video" } | null> {
-  const response = await fetchWithBudget(endpoint, {
-    method: "GET",
-    headers: { range: "bytes=0-0", "user-agent": "TelegramBot (like TwitterBot)" },
-    redirect: "follow",
-  }, { timeoutMs: Math.min(timeoutMs, 15_000), retries: 0 });
-  try {
-    if (!response.ok) return null;
-    const contentType = (response.headers.get("content-type") || "").split(";")[0]!.toLowerCase();
-    const kind = contentType === "video/mp4" || contentType === "video/quicktime"
-      ? "video"
-      : ["image/jpeg", "image/png", "image/webp"].includes(contentType) ? "image" : null;
-    if (!kind) return null;
-    validateThreadsMediaUrl(endpoint.href);
-    return { url: endpoint.href, kind };
-  } catch {
-    return null;
-  } finally {
-    await response.body?.cancel().catch(() => {});
-  }
 }

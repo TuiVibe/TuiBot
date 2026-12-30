@@ -1,17 +1,16 @@
-import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
-import { parseOpenGraph } from "./policy.ts";
-import { validateThreadsMediaUrl } from "./media-url.ts";
-import { cleanCaptionText, stripSuffix, stripTrailingStats } from "./text.ts";
+import { OperationError } from "../lib/util.ts";
+import { parseOpenGraph } from "../lib/html.ts";
+import { isObject, type JsonObject } from "../lib/json.ts";
+import { cleanCaptionText, stripSuffix, stripTrailingStats } from "../lib/text.ts";
+import { validateThreadsMediaUrl } from "../sources/media-url.ts";
+import { fetchHtmlPage, PUBLIC_BOT_UA } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
-const THREADS_PUBLIC_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
 const MAX_HTML_BYTES = 4_000_000;
 const MAX_THREADS_MEDIA = 20;
 const MAX_JSON_NODES = 60_000;
-
-interface JsonObject {
-  [key: string]: unknown;
-}
+const THREADS_HOSTS = new Set(["threads.com", "www.threads.com", "threads.net", "www.threads.net"]);
+const JSON_SCRIPT = /<script[^>]*\btype\s*=\s*["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
 
 /**
  * Direct public Threads scraper. Threads renders the requested post inside
@@ -20,7 +19,7 @@ interface JsonObject {
  */
 export async function resolveThreadsDirect(link: SourceLink, timeoutMs = 20_000): Promise<ResolvedPost> {
   const source = new URL(link.canonicalUrl);
-  if (!isThreadsHost(source.hostname)) {
+  if (!THREADS_HOSTS.has(source.hostname.toLowerCase())) {
     source.protocol = "https:";
     source.hostname = "www.threads.com";
     source.port = "";
@@ -29,25 +28,23 @@ export async function resolveThreadsDirect(link: SourceLink, timeoutMs = 20_000)
   const code = postCode(source.pathname);
   if (!code) throw new OperationError("Unsupported Threads link", "no_media", false);
 
-  const response = await fetchWithBudget(source, {
-    headers: { "user-agent": THREADS_PUBLIC_UA, accept: "text/html" },
-    redirect: "follow",
-  }, { timeoutMs, retries: 1 });
-  const finalUrl = new URL(response.url || source.href);
-  if (!isThreadsHost(finalUrl.hostname)) {
-    await response.body?.cancel().catch(() => {});
-    throw new OperationError("Threads redirected to an unexpected site", "access_denied", false);
-  }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+  const page = await fetchHtmlPage(source, {
+    userAgent: PUBLIC_BOT_UA,
+    timeoutMs,
+    retries: 1,
+    maxBytes: MAX_HTML_BYTES,
+    expectHost: (host) => THREADS_HOSTS.has(host),
+  });
+  if (!page.hostOk) throw new OperationError("Threads redirected to an unexpected site", "access_denied", false);
+  if (!page.ok) {
     throw new OperationError(
       "Threads public page is unavailable",
-      response.status === 401 || response.status === 403 ? "access_denied" : "no_media",
-      response.status >= 500 || response.status === 429,
+      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
+      page.status >= 500 || page.status === 429,
     );
   }
 
-  const html = await readTextBounded(response, MAX_HTML_BYTES);
+  const html = page.html ?? "";
   const metadata = parseOpenGraph(html);
   const post = findThreadsPost(html, code);
   if (!post) throw new OperationError("Threads public page did not expose this post's media data", "no_media", false);
@@ -69,11 +66,6 @@ export async function resolveThreadsDirect(link: SourceLink, timeoutMs = 20_000)
   };
 }
 
-function isThreadsHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, "");
-  return host === "threads.com" || host === "www.threads.com" || host === "threads.net" || host === "www.threads.net";
-}
-
 function postCode(pathname: string): string | null {
   const match = pathname.match(/\/@[^/]+\/post\/([A-Za-z0-9_-]+)/)
     || pathname.match(/^\/(?:t|share)\/([A-Za-z0-9_-]+)/);
@@ -82,7 +74,8 @@ function postCode(pathname: string): string | null {
 
 function findThreadsPost(html: string, code: string): JsonObject | null {
   const needle = `"code":"${code}"`;
-  for (const match of html.matchAll(/<script[^>]*\btype\s*=\s*["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+  JSON_SCRIPT.lastIndex = 0;
+  for (const match of html.matchAll(JSON_SCRIPT)) {
     const content = match[1]!;
     if (!content.includes(needle)) continue;
     if (!content.includes("image_versions2") && !content.includes("video_versions") && !content.includes("carousel_media")) continue;
@@ -181,8 +174,4 @@ function userLabel(post: JsonObject): string | undefined {
   const username = typeof user?.username === "string" ? cleanCaptionText(user.username) : undefined;
   if (fullName && username) return `${fullName} (@${username})`;
   return fullName ?? username;
-}
-
-function isObject(value: unknown): value is JsonObject {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }

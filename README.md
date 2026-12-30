@@ -105,14 +105,18 @@ Unit tests on a GitHub runner simulate Queue and external HTTP. They are **not**
 - **No job operations:** there is no stored job ID, `/status`, `/retry` or `/cancel`. Re-post a link to process it again (duplicates possible). Queue retries are controlled by Cloudflare Queue consumer configuration in `wrangler.template.jsonc` and the Worker only retries a job when processing has not sent any media yet.
 - **Rollback:** use Cloudflare Dashboard's deployment/version rollback for `tui-bot`, then validate origin and `getWebhookInfo`. There are no D1 migrations in this build.
 - **Change an allowlist:** modify `ALLOWED_CHAT_IDS` and redeploy. A removed group's queued job is ignored instead of posting to an unallowed destination.
-- **Change concurrency:** inspect queue consumer parameters in `wrangler.template.jsonc`; measured Free CPU/subrequest budgets matter more than raw throughput.
+- **Change concurrency:** inspect queue consumer parameters in `wrangler.template.jsonc`; measured Free CPU/subrequest budgets matter more than raw throughput. Image probes use bounded concurrency (4) and Wrangler minification is enabled; see `docs/performance.md` for bottleneck details and rules to avoid regressions.
 
 ## Implementation references
 
-- `src/index.ts`: authenticated webhook, Queue consumer, scoped private `/start`/`/help`.
+- `src/index.ts`: authenticated webhook, Queue consumer, scoped private `/start`/`/help`, secret-protected `/diag/facebook`.
+- `src/config.ts`, `src/links.ts`, `src/types.ts`: runtime config parsing, social URL detection/canonicalization, shared types.
 - `src/jobs/process.ts`: direct Queue job processing; no job storage, claims, outcomes or cron cleanup.
-- `src/resolver/facebed.ts`, `src/resolver/facebook-direct.ts`, `src/resolver/oginstagram.ts`, `src/resolver/instagramfix.ts`, `src/resolver/fzthreads.ts`, `src/resolver/viewthreads.ts`, `src/resolver/fxtiktok.ts`, `src/resolver/embedez.ts`, `src/resolver/fxembed.ts`, `src/resolver/index.ts`, `src/resolver/media-url.ts`, `src/resolver/policy.ts`, `src/resolver/text.ts`: provider-specific public resolution and fallback order, CDN hostname validation, media-type probing, stats cleanup and explicit HD candidate order `hd_src_no_ratelimit → hd_src → sd_src_no_ratelimit → sd_src` where those fields are actually present. DOM/userscript-only access is deliberately excluded.
-- `src/media/probe.ts`, `src/telegram/publisher.ts`: type/size checks and topic-preserving Telegram requests.
+- `src/lib/`: dependency-free helpers (`util.ts` errors/timeouts/bounded reads/HMAC cache, `html.ts` one-pass Open Graph parser, `json.ts` JSON extraction, `text.ts` caption/stats helpers, `host.ts` hostname matching, `concurrency.ts` bounded `mapLimit`).
+- `src/sources/`: shared resolver infrastructure (`metadata.ts` OG key helpers, `shared.ts` HTML fetch/range probe/UA, `media-url.ts` CDN validation, `video-policy.ts` HD→SD order).
+- `src/resolver/facebed.ts`, `src/resolver/facebook-direct.ts`, `src/resolver/oginstagram.ts`, `src/resolver/instagramfix.ts`, `src/resolver/instagram-direct.ts`, `src/resolver/threads-direct.ts`, `src/resolver/fzthreads.ts`, `src/resolver/viewthreads.ts`, `src/resolver/fxtiktok.ts`, `src/resolver/embedez.ts`, `src/resolver/fxembed.ts`, `src/resolver/index.ts`: provider-specific public resolution and fallback order, CDN hostname validation, media-type probing, stats cleanup and explicit HD candidate order `hd_src_no_ratelimit → hd_src → sd_src_no_ratelimit → sd_src` where those fields are actually present. DOM/userscript-only access is deliberately excluded.
+- `src/media/probe.ts`, `src/telegram/client.ts`, `src/telegram/presentation.ts`, `src/telegram/publisher.ts`: type/size checks (bounded-concurrency image probes, ordered HD/SD video probe) and topic-preserving Telegram requests.
+- `docs/performance.md`: performance bottleneck review, module grouping rationale, minification and rules to avoid reintroducing slow paths.
 - `scripts/ci`, `.github/workflows`: GitHub-only validation, idempotent Queue resources, verified version activation, subdomain resolution and Telegram webhook registration.
 - `test`: Workers-runtime tests with mocked outbound fetch and Queue mocks; no real media sends in CI.
 

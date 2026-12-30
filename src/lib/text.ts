@@ -1,10 +1,14 @@
-export function cleanCaptionText(value: string | undefined): string | undefined {
-  const cleaned = (value || "")
+/** Normalize caption/post text while keeping line breaks readable. */
+export function cleanText(value: string | undefined): string {
+  return (value || "")
     .replaceAll("\r", "")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return cleaned || undefined;
+}
+
+export function cleanCaptionText(value: string | undefined): string | undefined {
+  return cleanText(value) || undefined;
 }
 
 const UNAVAILABLE_NOTICE_PATTERNS = [
@@ -18,6 +22,14 @@ const UNAVAILABLE_NOTICE_PATTERNS = [
 export function isUnavailableNotice(value: string | undefined): boolean {
   const cleaned = (value || "").replace(/\s+/g, " ").trim();
   return Boolean(cleaned) && UNAVAILABLE_NOTICE_PATTERNS.some((pattern) => pattern.test(cleaned));
+}
+
+const INSTAGRAM_UNAVAILABLE_TITLE = /^post unavailable$/i;
+const INSTAGRAM_UNAVAILABLE_DESCRIPTION = /this post isn['’]t available|couldn['’]t be loaded|login-restricted|not available/i;
+
+/** True when Instagram metadata only carries an unavailable/login-restricted notice. */
+export function isInstagramUnavailable(title: string | undefined, description: string | undefined): boolean {
+  return INSTAGRAM_UNAVAILABLE_TITLE.test(title || "") || INSTAGRAM_UNAVAILABLE_DESCRIPTION.test(description || "");
 }
 
 const STATS_LINE = /^\s*(?:[^\p{L}\p{N}\s]+\s*\d[\d.,KkMm]*\s*){2,}$/u;

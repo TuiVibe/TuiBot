@@ -1,6 +1,6 @@
 import { OperationError, safePublicError } from "../lib/util.ts";
-import type { Env, LinkJob } from "../types.ts";
-import { runtimeConfig } from "../config.ts";
+import type { Env, LinkJob, SourceLink } from "../types.ts";
+import { runtimeConfig, type RuntimeConfig } from "../config.ts";
 import { resolvePost } from "../resolver/index.ts";
 import { resolveMedia } from "../media/probe.ts";
 import { deleteTopicMessage, editTopicMessage, publishPost, sendTopicMessage } from "../telegram/publisher.ts";
@@ -23,7 +23,7 @@ export async function processJob(env: Env, job: LinkJob): Promise<void> {
   let publishedAny = false;
   const failures: string[] = [];
   for (const link of [...job.links].sort((a, b) => a.position - b.position)) {
-    const result = await processLink(env, job, link.canonicalUrl, !attemptedAny);
+    const result = await processLink(env, config, job, link, !attemptedAny);
     if (result.status === "published") publishedAny = true;
     else failures.push(result.code);
     attemptedAny = true;
@@ -40,11 +40,9 @@ export async function processJob(env: Env, job: LinkJob): Promise<void> {
   }
 }
 
-async function processLink(env: Env, job: LinkJob, canonicalUrl: string, canRetry: boolean): Promise<LinkResult> {
-  const link = job.links.find((item) => item.canonicalUrl === canonicalUrl)!;
+async function processLink(env: Env, config: RuntimeConfig, job: LinkJob, link: SourceLink, canRetry: boolean): Promise<LinkResult> {
   const topic = { chatId: job.chatId, threadId: job.threadId };
   try {
-    const config = runtimeConfig(env);
     const post = await resolvePost(link, config.facebedOrigin);
     if (post.completeness === "truncated") {
       if (!config.allowPartial) throw new OperationError("The resolver exposes only a partial album", "truncated", false);

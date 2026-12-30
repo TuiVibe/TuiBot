@@ -1,19 +1,12 @@
 import { OperationError } from "../lib/util.ts";
 import type { ResolvedMedia, Topic } from "../types.ts";
-import { formData, telegramCall, topicFields } from "./client.ts";
-
-import { publicationFields, captionForPost, type PublishOptions } from "./presentation.ts";
+import { telegramJson, topicFields } from "./client.ts";
+import { publicationFields, type PublishOptions } from "./presentation.ts";
 
 export const LOADING_MESSAGE_TEXT = "⏳ Đang tải nội dung...";
 
-export async function sendSourceReply(
-  token: string,
-  topic: Topic,
-  replyToMessageId: number,
-  text: string,
-  fetcher: typeof fetch = fetch,
-): Promise<number | undefined> {
-  const payload = {
+function sourceReplyPayload(topic: Topic, replyToMessageId: number, text: string): Record<string, unknown> {
+  return {
     ...topicFields(topic),
     text,
     disable_web_page_preview: true,
@@ -22,7 +15,20 @@ export async function sendSourceReply(
       allow_sending_without_reply: true,
     },
   };
-  const result = await telegramCall(token, "sendMessage", JSON.stringify(payload), "application/json", { fetcher, attempts: 1, timeoutMs: 8_000 });
+}
+
+export async function sendSourceReply(
+  token: string,
+  topic: Topic,
+  replyToMessageId: number,
+  text: string,
+  fetcher: typeof fetch = fetch,
+): Promise<number | undefined> {
+  const result = await telegramJson(token, "sendMessage", sourceReplyPayload(topic, replyToMessageId, text), {
+    fetcher,
+    attempts: 1,
+    timeoutMs: 8_000,
+  });
   return result[0]?.message_id;
 }
 
@@ -32,17 +38,8 @@ export async function sendLoadingPlaceholder(
   replyToMessageId: number,
   fetcher: typeof fetch = fetch,
 ): Promise<number | undefined> {
-  const payload = {
-    ...topicFields(topic),
-    text: LOADING_MESSAGE_TEXT,
-    disable_web_page_preview: true,
-    reply_parameters: {
-      message_id: replyToMessageId,
-      allow_sending_without_reply: true,
-    },
-  };
   try {
-    const result = await telegramCall(token, "sendMessage", JSON.stringify(payload), "application/json", {
+    const result = await telegramJson(token, "sendMessage", sourceReplyPayload(topic, replyToMessageId, LOADING_MESSAGE_TEXT), {
       fetcher,
       attempts: 1,
       timeoutMs: 8_000,
@@ -55,11 +52,21 @@ export async function sendLoadingPlaceholder(
 }
 
 export async function editTopicMessage(token: string, chatId: string, messageId: number, text: string, fetcher: typeof fetch = fetch): Promise<void> {
-  await telegramCall(token, "editMessageText", JSON.stringify({ chat_id: chatId, message_id: messageId, text }), "application/json", { fetcher });
+  await telegramJson(token, "editMessageText", { chat_id: chatId, message_id: messageId, text }, { fetcher });
 }
 
 export async function deleteTopicMessage(token: string, chatId: string, messageId: number, fetcher: typeof fetch = fetch): Promise<void> {
-  await telegramCall(token, "deleteMessage", JSON.stringify({ chat_id: chatId, message_id: messageId }), "application/json", { fetcher });
+  await telegramJson(token, "deleteMessage", { chat_id: chatId, message_id: messageId }, { fetcher });
+}
+
+function withCaption(payload: Record<string, unknown>, caption: string | undefined): Record<string, unknown> {
+  return caption ? { ...payload, caption } : payload;
+}
+
+async function sendPhoto(token: string, topic: Topic, options: PublishOptions, url: string, fetcher: typeof fetch): Promise<number[]> {
+  const payload = withCaption({ ...publicationFields(topic, options), photo: url }, options.caption);
+  const result = await telegramJson(token, "sendPhoto", payload, { fetcher });
+  return result.map((message) => message.message_id);
 }
 
 export async function publishPost(token: string, topic: Topic, media: ResolvedMedia[], fetcher: typeof fetch = fetch, options: PublishOptions = {}): Promise<{ messageIds: number[]; fileId?: string }> {
@@ -67,21 +74,23 @@ export async function publishPost(token: string, topic: Topic, media: ResolvedMe
   if (media.length === 1) {
     const only = media[0]!;
     if (only.kind === "video") return publishVideo(token, topic, only, fetcher, options);
-    const result = await telegramCall(token, "sendPhoto", JSON.stringify({ ...publicationFields(topic, options), photo: only.sourceUrl, ...(options.caption ? { caption: options.caption } : {}) }), "application/json", { fetcher });
-    return { messageIds: result.map((message) => message.message_id) };
+    return { messageIds: await sendPhoto(token, topic, options, only.sourceUrl, fetcher) };
   }
   if (media.every((item) => item.kind === "image")) {
     const messageIds: number[] = [];
     for (let offset = 0; offset < media.length; offset += 10) {
       const group = media.slice(offset, offset + 10);
       if (group.length === 1) {
-        const result = await telegramCall(token, "sendPhoto", JSON.stringify({ ...publicationFields(topic, options), photo: group[0]!.sourceUrl, ...(options.caption ? { caption: options.caption } : {}) }), "application/json", { fetcher });
-        messageIds.push(...result.map((message) => message.message_id));
+        messageIds.push(...await sendPhoto(token, topic, options, group[0]!.sourceUrl, fetcher));
       } else {
-        const result = await telegramCall(token, "sendMediaGroup", JSON.stringify({
+        const result = await telegramJson(token, "sendMediaGroup", {
           ...publicationFields(topic, options),
-          media: group.map((item, index) => ({ type: "photo", media: item.sourceUrl, ...(index === 0 && options.caption ? { caption: options.caption } : {}) })),
-        }), "application/json", { fetcher });
+          media: group.map((item, index) => ({
+            type: "photo",
+            media: item.sourceUrl,
+            ...(index === 0 && options.caption ? { caption: options.caption } : {}),
+          })),
+        }, { fetcher });
         messageIds.push(...result.map((message) => message.message_id));
       }
     }
@@ -99,17 +108,24 @@ export async function publishPost(token: string, topic: Topic, media: ResolvedMe
       messageIds.push(...result.messageIds);
       if (result.fileId) fileId = result.fileId;
     } else {
-      const result = await telegramCall(token, "sendPhoto", JSON.stringify({ ...publicationFields(topic, itemOptions), photo: item.sourceUrl, ...(itemOptions.caption ? { caption: itemOptions.caption } : {}) }), "application/json", { fetcher });
-      messageIds.push(...result.map((message) => message.message_id));
+      messageIds.push(...await sendPhoto(token, topic, itemOptions, item.sourceUrl, fetcher));
     }
   }
   return { messageIds, fileId };
 }
 
+const DIRECT_VIDEO_LIMIT = 20 * 1024 * 1024;
+const VIDEO_LIMIT = 50 * 1024 * 1024;
+
 async function publishVideo(token: string, topic: Topic, media: ResolvedMedia, fetcher: typeof fetch, options: PublishOptions): Promise<{ messageIds: number[]; fileId?: string }> {
-  if (media.size !== null && media.size > 50 * 1024 * 1024) throw new OperationError("Video is too large for Telegram", "too_large", false);
-  if (media.size !== null && media.size <= 20 * 1024 * 1024) {
-    const result = await telegramCall(token, "sendVideo", JSON.stringify({ ...publicationFields(topic, options), video: media.sourceUrl, supports_streaming: true, ...(options.caption ? { caption: options.caption } : {}) }), "application/json", { fetcher });
+  if (media.size !== null && media.size > VIDEO_LIMIT) throw new OperationError("Video is too large for Telegram", "too_large", false);
+  if (media.size !== null && media.size <= DIRECT_VIDEO_LIMIT) {
+    const payload = withCaption({
+      ...publicationFields(topic, options),
+      video: media.sourceUrl,
+      supports_streaming: true,
+    }, options.caption);
+    const result = await telegramJson(token, "sendVideo", payload, { fetcher });
     return { messageIds: result.map((item) => item.message_id), fileId: videoFileId(result) };
   }
   // Unknown or large lengths are not prevalidated. Do not automatically buffer,
@@ -126,6 +142,6 @@ function videoFileId(messages: { video?: { file_id?: string } }[]): string | und
 }
 
 export async function sendTopicMessage(token: string, topic: Topic, text: string): Promise<number | undefined> {
-  const result = await telegramCall(token, "sendMessage", JSON.stringify({ ...topicFields(topic), text, disable_web_page_preview: true }), "application/json");
+  const result = await telegramJson(token, "sendMessage", { ...topicFields(topic), text, disable_web_page_preview: true });
   return result[0]?.message_id;
 }

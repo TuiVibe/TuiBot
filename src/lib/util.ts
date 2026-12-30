@@ -61,31 +61,40 @@ export async function readTextBounded(response: Request | Response, limit: numbe
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: false });
   let size = 0;
-  let text = "";
+  const chunks: string[] = [];
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
       if (size > limit) throw new OperationError("Resolver response is too large", "invalid_resolver_response", false);
-      text += decoder.decode(value, { stream: true });
+      chunks.push(decoder.decode(value, { stream: true }));
     }
-    return text + decoder.decode();
+    chunks.push(decoder.decode());
+    return chunks.join("");
   } finally {
     await reader.cancel().catch(() => {});
   }
 }
 
-export function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+/** Normalized MIME type (no parameters) from a fetch Response. */
+export function contentTypeOf(response: Response): string {
+  return (response.headers.get("content-type") || "").split(";")[0]!.toLowerCase();
+}
+
+let webhookKey: Promise<CryptoKey> | undefined;
+
+function webhookSigningKey(): Promise<CryptoKey> {
+  webhookKey ??= crypto.subtle.importKey(
+    "raw", new TextEncoder().encode("TuiBot webhook verification v1"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+  );
+  return webhookKey;
 }
 
 export async function verifySecret(actual: string | null, expected: string): Promise<boolean> {
   if (!actual) return false;
   const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw", encoder.encode("TuiBot webhook verification v1"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
-  );
+  const key = await webhookSigningKey();
   const [left, right] = await Promise.all([
     crypto.subtle.sign("HMAC", key, encoder.encode(actual)),
     crypto.subtle.sign("HMAC", key, encoder.encode(expected)),

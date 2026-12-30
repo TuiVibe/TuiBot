@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parseOpenGraph, pickHighestVideoCandidate } from "../src/resolver/policy.ts";
-import { validateFacebookMediaUrl } from "../src/resolver/facebed.ts";
-import { validateMediaUrl } from "../src/resolver/media-url.ts";
-import { stripLeadingStats, stripTrailingStats } from "../src/resolver/text.ts";
+import { parseOpenGraph } from "../src/lib/html.ts";
+import { pickHighestVideoCandidate } from "../src/sources/video-policy.ts";
+import { validateFacebookMediaUrl, validateMediaUrl } from "../src/sources/media-url.ts";
+import { stripLeadingStats, stripTrailingStats } from "../src/lib/text.ts";
 import type { MediaCandidate } from "../src/types.ts";
 
 describe("Resolver and source quality policy", () => {

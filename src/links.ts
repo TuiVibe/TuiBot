@@ -1,4 +1,5 @@
 import type { SourceKind, SourceLink, SourceProvider } from "./types.ts";
+import { normalizeHost } from "./lib/host.ts";
 
 const FACEBOOK_HOSTS = new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com"]);
 const INSTAGRAM_HOSTS = new Set(["instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am"]);
@@ -12,32 +13,8 @@ interface ParsedLink {
   provider: SourceProvider;
 }
 
-function normalizedHost(url: URL): string {
-  return url.hostname.toLowerCase().replace(/\.$/, "");
-}
-
-function isFacebookHost(hostname: string): boolean {
-  return FACEBOOK_HOSTS.has(hostname);
-}
-
-function isInstagramHost(hostname: string): boolean {
-  return INSTAGRAM_HOSTS.has(hostname);
-}
-
-function isThreadsHost(hostname: string): boolean {
-  return THREADS_HOSTS.has(hostname);
-}
-
-function isTikTokHost(hostname: string): boolean {
-  return TIKTOK_HOSTS.has(hostname);
-}
-
-function isTwitterHost(hostname: string): boolean {
-  return TWITTER_HOSTS.has(hostname);
-}
-
 function isSocialHost(hostname: string): boolean {
-  return isFacebookHost(hostname) || isInstagramHost(hostname) || isThreadsHost(hostname) || isTikTokHost(hostname) || isTwitterHost(hostname);
+  return FACEBOOK_HOSTS.has(hostname) || INSTAGRAM_HOSTS.has(hostname) || THREADS_HOSTS.has(hostname) || TIKTOK_HOSTS.has(hostname) || TWITTER_HOSTS.has(hostname);
 }
 
 function basicUrl(value: string): URL | null {
@@ -54,7 +31,7 @@ function basicUrl(value: string): URL | null {
 
 function parseFacebookUrl(value: string): ParsedLink | null {
   const url = basicUrl(value);
-  if (!url || !isFacebookHost(normalizedHost(url))) return null;
+  if (!url || !FACEBOOK_HOSTS.has(normalizeHost(url.hostname))) return null;
   url.protocol = "https:";
   url.hostname = "www.facebook.com";
   url.port = "";
@@ -110,7 +87,7 @@ function parseFacebookUrl(value: string): ParsedLink | null {
 
 function parseInstagramUrl(value: string): ParsedLink | null {
   const url = basicUrl(value);
-  if (!url || !isInstagramHost(normalizedHost(url))) return null;
+  if (!url || !INSTAGRAM_HOSTS.has(normalizeHost(url.hostname))) return null;
   const path = url.pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
   let kind: SourceKind | null = null;
   let canonicalPath: string | null = null;
@@ -137,7 +114,7 @@ function parseInstagramUrl(value: string): ParsedLink | null {
 
 function parseThreadsUrl(value: string): ParsedLink | null {
   const url = basicUrl(value);
-  if (!url || !isThreadsHost(normalizedHost(url))) return null;
+  if (!url || !THREADS_HOSTS.has(normalizeHost(url.hostname))) return null;
   const path = url.pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
   let canonicalPath: string | null = null;
   let match: RegExpMatchArray | null;
@@ -154,8 +131,9 @@ function parseThreadsUrl(value: string): ParsedLink | null {
 
 function parseTikTokUrl(value: string): ParsedLink | null {
   const url = basicUrl(value);
-  if (!url || !isTikTokHost(normalizedHost(url))) return null;
-  const host = normalizedHost(url);
+  if (!url) return null;
+  const host = normalizeHost(url.hostname);
+  if (!TIKTOK_HOSTS.has(host)) return null;
   const path = url.pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
   let canonicalPath: string | null = null;
   let kind: SourceKind = "photo_post";
@@ -177,7 +155,7 @@ function parseTikTokUrl(value: string): ParsedLink | null {
 
 function parseTwitterUrl(value: string): ParsedLink | null {
   const url = basicUrl(value);
-  if (!url || !isTwitterHost(normalizedHost(url))) return null;
+  if (!url || !TWITTER_HOSTS.has(normalizeHost(url.hostname))) return null;
   const path = url.pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
   let match: RegExpMatchArray | null;
   let handle = "i";
@@ -204,26 +182,45 @@ export function canonicalSocialUrl(value: string): ParsedLink | null {
   return parseFacebookUrl(value) ?? parseInstagramUrl(value) ?? parseThreadsUrl(value) ?? parseTikTokUrl(value) ?? parseTwitterUrl(value);
 }
 
-export function extractSocialLinks(message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities">): SourceLink[] {
-  const seen = new Set<string>();
-  const links: SourceLink[] = [];
+type MessageLinks = Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities">;
+
+const URL_IN_TEXT = /https?:\/\/[^\s<>"']+/gi;
+const TRAILING_PUNCTUATION = /[.,!?;:，。！？；：]$/;
+
+/** Every URL candidate in a Telegram message's text/caption and text_link entities. */
+function messageUrlCandidates(message: MessageLinks): string[] {
+  const candidates: string[] = [];
   for (const [text, entities] of [[message.text, message.entities], [message.caption, message.caption_entities]] as const) {
     if (!text) continue;
-    const candidates = [...(text.match(/https?:\/\/[^\s<>"']+/gi) || [])];
+    for (const match of text.match(URL_IN_TEXT) || []) candidates.push(trimTrailingPunctuation(match));
     for (const entity of entities || []) {
-      if (entity.type === "text_link" && entity.url) candidates.push(entity.url);
+      if (entity.type === "text_link" && entity.url) candidates.push(trimTrailingPunctuation(entity.url));
     }
-    for (const candidate of candidates.map(trimTrailingPunctuation)) {
-      const parsed = canonicalSocialUrl(candidate);
-      if (!parsed || seen.has(parsed.url)) continue;
-      seen.add(parsed.url);
-      links.push({ originalUrl: parsed.url, canonicalUrl: parsed.url, kind: parsed.kind, provider: parsed.provider, position: 0 });
-    }
+  }
+  return candidates;
+}
+
+function candidateHost(candidate: string): string | null {
+  try {
+    return normalizeHost(new URL(candidate).hostname);
+  } catch {
+    return null;
+  }
+}
+
+export function extractSocialLinks(message: MessageLinks): SourceLink[] {
+  const seen = new Set<string>();
+  const links: SourceLink[] = [];
+  for (const candidate of messageUrlCandidates(message)) {
+    const parsed = canonicalSocialUrl(candidate);
+    if (!parsed || seen.has(parsed.url)) continue;
+    seen.add(parsed.url);
+    links.push({ originalUrl: parsed.url, canonicalUrl: parsed.url, kind: parsed.kind, provider: parsed.provider, position: 0 });
   }
   return links.slice(0, 3).map((link, position) => ({ ...link, position }));
 }
 
-export function extractFacebookLinks(message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities">): SourceLink[] {
+export function extractFacebookLinks(message: MessageLinks): SourceLink[] {
   return extractSocialLinks(message)
     .filter((link) => link.provider === "facebook")
     .map((link, position) => ({ ...link, position }));
@@ -231,43 +228,32 @@ export function extractFacebookLinks(message: Pick<TelegramMessage, "text" | "ca
 
 export function trimTrailingPunctuation(value: string): string {
   let url = value;
-  while (/[.,!?;:，。！？；：]$/.test(url)) url = url.slice(0, -1);
-  while (url.endsWith(")") && (url.match(/\)/g)?.length || 0) > (url.match(/\(/g)?.length || 0)) url = url.slice(0, -1);
+  while (url && TRAILING_PUNCTUATION.test(url)) url = url.slice(0, -1);
+  while (url.endsWith(")")) {
+    let open = 0;
+    let close = 0;
+    for (const char of url) {
+      if (char === "(") open++;
+      else if (char === ")") close++;
+    }
+    if (close <= open) break;
+    url = url.slice(0, -1);
+  }
   return url;
 }
 
-export function hasSocialUrl(message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities">): boolean {
-  for (const [text, entities] of [[message.text, message.entities], [message.caption, message.caption_entities]] as const) {
-    if (!text) continue;
-    const candidates = [...(text.match(/https?:\/\/[^\s<>"']+/gi) || [])];
-    for (const entity of entities || []) {
-      if (entity.type === "text_link" && entity.url) candidates.push(entity.url);
-    }
-    for (const candidate of candidates.map(trimTrailingPunctuation)) {
-      try {
-        if (isSocialHost(normalizedHost(new URL(candidate)))) return true;
-      } catch {
-        // Ignore malformed URLs and continue looking for a valid social link.
-      }
-    }
+export function hasSocialUrl(message: MessageLinks): boolean {
+  for (const candidate of messageUrlCandidates(message)) {
+    const host = candidateHost(candidate);
+    if (host && isSocialHost(host)) return true;
   }
   return false;
 }
 
-export function hasFacebookUrl(message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities">): boolean {
-  for (const [text, entities] of [[message.text, message.entities], [message.caption, message.caption_entities]] as const) {
-    if (!text) continue;
-    const candidates = [...(text.match(/https?:\/\/[^\s<>"']+/gi) || [])];
-    for (const entity of entities || []) {
-      if (entity.type === "text_link" && entity.url) candidates.push(entity.url);
-    }
-    for (const candidate of candidates.map(trimTrailingPunctuation)) {
-      try {
-        if (isFacebookHost(normalizedHost(new URL(candidate)))) return true;
-      } catch {
-        // Ignore malformed URLs and continue looking for a valid Facebook link.
-      }
-    }
+export function hasFacebookUrl(message: MessageLinks): boolean {
+  for (const candidate of messageUrlCandidates(message)) {
+    const host = candidateHost(candidate);
+    if (host && FACEBOOK_HOSTS.has(host)) return true;
   }
   return false;
 }

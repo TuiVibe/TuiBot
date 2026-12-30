@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseOpenGraph } from "../src/resolver/policy.ts";
+import { parseOpenGraph } from "../src/lib/html.ts";
 
 export function parseSampleEmbed(kind: "photo" | "video"): Map<string, string[]> {
   const metadata = Array.from({ length: kind === "photo" ? 3 : 1 }, (_, index) =>

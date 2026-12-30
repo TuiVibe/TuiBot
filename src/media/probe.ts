@@ -1,17 +1,14 @@
-import { OperationError } from "../lib/util.ts";
-import { validateMediaUrl } from "../resolver/media-url.ts";
+import { OperationError, contentTypeOf } from "../lib/util.ts";
+import { mapLimit } from "../lib/concurrency.ts";
+import { validateMediaUrl } from "../sources/media-url.ts";
+import { videoFieldRank } from "../sources/video-policy.ts";
+import { mediaKindFor, TELEGRAM_BOT_UA } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedMedia, ResolvedPost, SourceProvider } from "../types.ts";
 
-const TELEGRAM_BOT_UA = "TelegramBot (like TwitterBot)";
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 const TELEGRAM_DIRECT_VIDEO_BYTES = 20 * 1024 * 1024;
-const VIDEO_PRIORITY: Record<string, number> = {
-  hd_src_no_ratelimit: 0,
-  hd_src: 1,
-  sd_src_no_ratelimit: 2,
-  sd_src: 3,
-};
+const IMAGE_PROBE_CONCURRENCY = 4;
 
 export interface MediaProbe extends ResolvedMedia {
   canonicalUrl: string;
@@ -36,15 +33,19 @@ export async function resolveMedia(post: ResolvedPost, fetcher: typeof fetch = f
     : post.link.kind === "story"
       ? post.media.slice(0, 1)
       : post.media;
-  const unique = new Set<string>();
-  const results: MediaProbe[] = [];
+  const unique: { candidate: MediaCandidate; url: URL }[] = [];
+  const seen = new Set<string>();
   for (const candidate of candidates) {
     if (!candidate) continue;
     const url = validateMediaUrl(provider, candidate.url);
-    if (unique.has(url.href)) continue;
-    unique.add(url.href);
-    results.push(await probeCandidate(provider, candidate, url, post.link.canonicalUrl, fetcher));
+    if (seen.has(url.href)) continue;
+    seen.add(url.href);
+    unique.push({ candidate, url });
   }
+  // Independent image probes run with bounded concurrency; a 9-photo album
+  // no longer waits for 9 sequential HEAD requests.
+  const results = await mapLimit(unique, IMAGE_PROBE_CONCURRENCY, ({ candidate, url }) =>
+    probeCandidate(provider, candidate, url, post.link.canonicalUrl, fetcher));
   if (!results.length) throw new OperationError("No accessible media was returned", "no_media", false);
   return results;
 }
@@ -63,7 +64,7 @@ async function selectVideo(
 ): Promise<MediaProbe> {
   const ordered = videos
     .map((candidate, index) => ({ candidate, index }))
-    .sort((left, right) => (VIDEO_PRIORITY[left.candidate.sourceField] ?? 50) - (VIDEO_PRIORITY[right.candidate.sourceField] ?? 50) || left.index - right.index)
+    .sort((left, right) => videoFieldRank(left.candidate.sourceField) - videoFieldRank(right.candidate.sourceField) || left.index - right.index)
     .map((item) => item.candidate);
   const unique = new Set<string>();
   let fallback: MediaProbe | null = null;
@@ -107,14 +108,15 @@ async function probeCandidate(
         response.status >= 500,
       );
     }
-    const contentType = (response.headers.get("content-type") || "").split(";")[0]!.toLowerCase();
+    const contentType = contentTypeOf(response);
     const size = mediaSize(response);
     const mediaLimit = candidate.kind === "video" ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
     if (size !== null && size > mediaLimit) throw new OperationError("Media is too large for Telegram", "too_large", false);
-    if (candidate.kind === "video" && !["video/mp4", "video/quicktime"].includes(contentType)) {
+    const detected = mediaKindFor(contentType);
+    if (candidate.kind === "video" && detected !== "video") {
       throw new OperationError("The best available video is not a Telegram-compatible MP4 stream", "invalid_media", false);
     }
-    if (candidate.kind === "image" && !["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+    if (candidate.kind === "image" && detected !== "image") {
       throw new OperationError("The resolver returned an unsupported image format", "invalid_media", false);
     }
     const finalUrl = new URL(response.url || url.href);
@@ -152,7 +154,7 @@ async function probeMedia(provider: SourceProvider, url: URL, fetcher: typeof fe
     redirect: "follow",
     signal,
   });
-  const contentType = (response.headers.get("content-type") || "").split(";")[0]!.toLowerCase();
+  const contentType = contentTypeOf(response);
   if (response.ok && contentType && !contentType.startsWith("text/") && contentType !== "application/json") return response;
   await response.body?.cancel().catch(() => undefined);
   return fetcher(url, {

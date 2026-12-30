@@ -1,7 +1,8 @@
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
-import { parseOpenGraph } from "./policy.ts";
-import { validateFacebookMediaUrl } from "./media-url.ts";
-import { cleanCaptionText, isUnavailableNotice } from "./text.ts";
+import { parseOpenGraph, type JsonObject } from "../lib/html.ts";
+import { balancedObject, jsonStringLiteral, positiveInt } from "../lib/json.ts";
+import { cleanCaptionText, isUnavailableNotice } from "../lib/text.ts";
+import { validateFacebookMediaUrl } from "../sources/media-url.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const FACEBOOK_PUBLIC_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
@@ -33,10 +34,6 @@ interface PublicPage {
 interface PostScope {
   mainPostId: string | null;
   hasPostMarkers: boolean;
-}
-
-interface JsonObject {
-  [key: string]: unknown;
 }
 
 export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000): Promise<ResolvedPost> {
@@ -384,28 +381,6 @@ function extractNativeVideos(html: string, mainIds: Set<string>, scope: PostScop
   return media;
 }
 
-function jsonStringLiteral(text: string, quotePosition: number): { value: string; end: number } | null {
-  if (text[quotePosition] !== "\"") return null;
-  let index = quotePosition + 1;
-  while (index < text.length) {
-    const char = text[index]!;
-    if (char === "\\") {
-      index += 2;
-      continue;
-    }
-    if (char === "\"") {
-      try {
-        const value = JSON.parse(text.slice(quotePosition, index + 1)) as unknown;
-        return typeof value === "string" ? { value, end: index + 1 } : null;
-      } catch {
-        return null;
-      }
-    }
-    index++;
-  }
-  return null;
-}
-
 function extractMainAlbum(html: string, scope: PostScope): AlbumInfo | "unsupported" | null {
   const key = "\"all_subattachments\":";
   let cursor = 0;
@@ -577,33 +552,6 @@ function thumbnailDimensions(url: URL): { width: number; height: number } | null
   return { width, height };
 }
 
-function balancedObject(text: string, start: number): string | null {
-  if (text[start] !== "{") return null;
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let index = start; index < text.length; index++) {
-    const char = text[index]!;
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === "\"") inString = false;
-      continue;
-    }
-    if (char === "\"") inString = true;
-    else if (char === "{") depth++;
-    else if (char === "}") {
-      depth--;
-      if (depth === 0) return text.slice(start, index + 1);
-    }
-  }
-  return null;
-}
-
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
-}
-
-function positiveInt(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
 }

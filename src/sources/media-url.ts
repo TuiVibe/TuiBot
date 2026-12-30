@@ -1,0 +1,63 @@
+import { OperationError } from "../lib/util.ts";
+import { hostIs } from "../lib/host.ts";
+import type { SourceProvider } from "../types.ts";
+
+function parseHttpsUrl(value: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new OperationError("Invalid media URL", "invalid_media", false);
+  }
+  if (url.protocol !== "https:" || url.username || url.password) {
+    throw new OperationError("Media URL must use HTTPS without credentials", "invalid_media", false);
+  }
+  return url;
+}
+
+function hostAllowed(hostname: string, domains: readonly string[]): boolean {
+  for (const domain of domains) if (hostIs(hostname, domain)) return true;
+  return false;
+}
+
+const FACEBOOK_CDN = ["fbcdn.net"];
+const INSTAGRAM_SOURCES = ["instagramfix.com", "oginstagram.com", "cdninstagram.com", "fbcdn.net"];
+const THREADS_SOURCES = ["fzthreads.com", "viewthreads.com", "cdninstagram.com", "fbcdn.net"];
+const TIKTOK_SOURCES = ["tnktok.com", "tiktokez.com", "embedez.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokv.com"];
+const TWITTER_SOURCES = ["twimg.com"];
+
+function validateWith(value: string, domains: readonly string[], label: string): URL {
+  const url = parseHttpsUrl(value);
+  if (!hostAllowed(url.hostname, domains)) {
+    throw new OperationError(`Media did not come from ${label}`, "invalid_media", false);
+  }
+  return url;
+}
+
+export function validateFacebookMediaUrl(value: string): URL {
+  return validateWith(value, FACEBOOK_CDN, "the Facebook CDN");
+}
+
+export function validateInstagramMediaUrl(value: string): URL {
+  return validateWith(value, INSTAGRAM_SOURCES, "an Instagram media source");
+}
+
+export function validateThreadsMediaUrl(value: string): URL {
+  return validateWith(value, THREADS_SOURCES, "a Threads media source");
+}
+
+export function validateTikTokMediaUrl(value: string): URL {
+  return validateWith(value, TIKTOK_SOURCES, "a TikTok media source");
+}
+
+export function validateTwitterMediaUrl(value: string): URL {
+  return validateWith(value, TWITTER_SOURCES, "the Twitter CDN");
+}
+
+export function validateMediaUrl(provider: SourceProvider, value: string): URL {
+  if (provider === "instagram") return validateInstagramMediaUrl(value);
+  if (provider === "threads") return validateThreadsMediaUrl(value);
+  if (provider === "tiktok") return validateTikTokMediaUrl(value);
+  if (provider === "twitter") return validateTwitterMediaUrl(value);
+  return validateFacebookMediaUrl(value);
+}

@@ -6,12 +6,29 @@ export interface TelegramCallResponse {
   result?: unknown;
 }
 
+export interface TelegramCallOptions {
+  upload?: boolean;
+  fetcher?: typeof fetch;
+  attempts?: number;
+  timeoutMs?: number;
+}
+
+/** POST a JSON payload to a Telegram Bot API method. */
+export function telegramJson(
+  token: string,
+  method: string,
+  payload: unknown,
+  options: TelegramCallOptions = {},
+): Promise<TelegramMessage[]> {
+  return telegramCall(token, method, JSON.stringify(payload), "application/json", options);
+}
+
 export async function telegramCall(
   token: string,
   method: string,
   body: BodyInit,
   contentType?: string,
-  options: { upload?: boolean; fetcher?: typeof fetch; attempts?: number; timeoutMs?: number } = {},
+  options: TelegramCallOptions = {},
 ): Promise<TelegramMessage[]> {
   const headers = contentType ? { "content-type": contentType } : undefined;
   const attempts = Math.max(1, options.attempts ?? (options.upload ? 1 : 3));
@@ -54,12 +71,6 @@ export async function telegramCall(
     throw new OperationError(description, options.upload ? "publication_unknown" : "invalid_media", options.upload ?? false);
   }
   throw new OperationError("Telegram delivery did not finish", "telegram_network_error", true);
-}
-
-export function formData(fields: Record<string, string | number>): FormData {
-  const form = new FormData();
-  for (const [key, value] of Object.entries(fields)) form.append(key, String(value));
-  return form;
 }
 
 export function topicFields(topic: { chatId: string; threadId: number | null }): Record<string, string | number> {

@@ -1,15 +1,12 @@
-import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
-import { parseOpenGraph } from "./policy.ts";
-import { validateInstagramMediaUrl } from "./media-url.ts";
-import { cleanCaptionText } from "./text.ts";
+import { OperationError } from "../lib/util.ts";
+import { parseOpenGraph } from "../lib/html.ts";
+import { cleanCaptionText } from "../lib/text.ts";
+import { validateInstagramMediaUrl } from "../sources/media-url.ts";
+import { fetchHtmlPage, PUBLIC_BOT_UA } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
-const INSTAGRAM_PUBLIC_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
+const INSTAGRAM_HOSTS = new Set(["instagram.com", "www.instagram.com", "m.instagram.com"]);
 const MAX_HTML_BYTES = 2_000_000;
-
-interface JsonObject {
-  [key: string]: unknown;
-}
 
 /**
  * Direct public Instagram scraper for single-photo posts. Instagram's logged-out
@@ -29,27 +26,23 @@ export async function resolveInstagramDirect(link: SourceLink, timeoutMs = 20_00
     throw new OperationError("Instagram direct scraper handles /p/ photo posts only", "no_media", false);
   }
   const pageUrl = new URL(`/p/${code}/`, "https://www.instagram.com");
-  const response = await fetchWithBudget(pageUrl, {
-    headers: { "user-agent": INSTAGRAM_PUBLIC_UA, accept: "text/html" },
-    redirect: "follow",
-  }, { timeoutMs, retries: 1 });
-  const finalUrl = new URL(response.url || pageUrl.href);
-  const host = finalUrl.hostname.toLowerCase().replace(/\.$/, "");
-  if (host !== "instagram.com" && host !== "www.instagram.com" && host !== "m.instagram.com") {
-    await response.body?.cancel().catch(() => {});
-    throw new OperationError("Instagram redirected to an unexpected site", "access_denied", false);
-  }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+  const page = await fetchHtmlPage(pageUrl, {
+    userAgent: PUBLIC_BOT_UA,
+    timeoutMs,
+    retries: 1,
+    maxBytes: MAX_HTML_BYTES,
+    expectHost: (host) => INSTAGRAM_HOSTS.has(host),
+  });
+  if (!page.hostOk) throw new OperationError("Instagram redirected to an unexpected site", "access_denied", false);
+  if (!page.ok) {
     throw new OperationError(
       "Instagram public page is unavailable",
-      response.status === 401 || response.status === 403 ? "access_denied" : "no_media",
-      response.status >= 500 || response.status === 429,
+      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
+      page.status >= 500 || page.status === 429,
     );
   }
 
-  const html = await readTextBounded(response, MAX_HTML_BYTES);
-  const metadata = parseOpenGraph(html);
+  const metadata = parseOpenGraph(page.html ?? "");
   const ogImage = metadata.get("og:image")?.[0];
   if (!ogImage) throw new OperationError("Instagram public page did not expose a preview image", "no_media", false);
   let imageUrl: URL;
@@ -84,8 +77,8 @@ function efgTag(url: URL): string | null {
     const normalized = efg.replace(/-/g, "+").replace(/_/g, "/");
     const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
     const parsed = JSON.parse(atob(padded)) as unknown;
-    if (parsed && typeof parsed === "object" && typeof (parsed as JsonObject).efg_tag === "string") {
-      return (parsed as JsonObject).efg_tag as string;
+    if (parsed && typeof parsed === "object" && typeof (parsed as Record<string, unknown>).efg_tag === "string") {
+      return (parsed as Record<string, unknown>).efg_tag as string;
     }
   } catch {
     return null;
