@@ -70,7 +70,10 @@ jobs:
           else
             node scripts/ci/cloudflare-resources.mjs
           fi
-          node scripts/ci/repository-variables.mjs
+      # GITHUB_ENV is exported to subsequent steps, not to another command
+      # inside this same step. Keep the resource-variable update separate.
+      - name: Save resource IDs as non-secret GitHub variables
+        run: node scripts/ci/repository-variables.mjs
       - name: Validate Telegram bot before changing the live Worker
         run: node --input-type=module -e "import {telegramApi} from './scripts/ci/lib.mjs'; await telegramApi('getMe', {}); console.log('Telegram Bot token is valid.')"
       - name: Generate production bindings and check the package
