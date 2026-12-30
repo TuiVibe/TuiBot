@@ -35,16 +35,22 @@ describe("OGInstagram resolver", () => {
       "https://oginstagram.com/offload/TEST/1?v=2&sig=i1",
       "https://oginstagram.com/offload/TEST/2?v=2&sig=i2",
     ]);
+    const requested: string[] = [];
     const fakeFetch: typeof fetch = async (input, init) => {
       expect(init?.method).toBe("GET");
       expect(new Headers(init?.headers).get("range")).toBe("bytes=0-0");
-      expect(String(input)).toBe("https://oginstagram.com/offload/TEST/1?v=2&sig=i1");
+      requested.push(String(input));
       return new Response(null, {
         status: 206,
         headers: { "content-type": "image/jpeg", "content-range": "bytes 0-0/293168" },
       });
     };
     const media = await resolveMedia(post, fakeFetch);
+    expect(requested).toEqual([
+      "https://oginstagram.com/offload/TEST/1?v=2&sig=i1",
+      "https://oginstagram.com/offload/TEST/2?v=2&sig=i2",
+    ]);
+    expect(media).toHaveLength(2);
     expect(media[0]?.kind).toBe("image");
     expect(media[0]?.size).toBe(293_168);
   });
