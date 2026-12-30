@@ -84,6 +84,7 @@ export interface TelegramMessage {
   caption_entities?: TelegramEntity[];
   message_thread_id?: number;
   media_group_id?: string;
+  video?: { file_id?: string };
   chat: TelegramChat;
   from?: TelegramUser;
   sender_chat?: { id: number; type: string };

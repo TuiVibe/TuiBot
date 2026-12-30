@@ -1,8 +1,8 @@
+import { env } from "./test-env.ts";
 import { beforeEach, describe, expect, it } from "vitest";
-import { env } from "cloudflare:test";
 import { OperationError } from "../src/lib/util.ts";
 import { claimJob, cleanupJobs, createJob, finishJob, hasOutcome, recordOutcome, retryJob } from "../src/jobs/store.ts";
-import type { Env, LinkJob } from "../src/types.ts";
+import type { LinkJob } from "../src/types.ts";
 
 const job: LinkJob = {
   id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -20,64 +20,62 @@ beforeEach(async () => {
 
 describe("D1 durable jobs", () => {
   it("creates a job and two claims cannot both process it", async () => {
-    expect(await createJob(env as Env, job)).toBe(true);
-    expect(await createJob(env as Env, { ...job, id: "different-id-should-not-enqueue" })).toBe(true);
-    const first = await claimJob(env as Env, job.id, 1_000);
-    const second = await claimJob(env as Env, job.id, 1_000);
+    expect(await createJob(env, job)).toBe(true);
+    expect(await createJob(env, { ...job, id: "different-id-should-not-enqueue" })).toBe(true);
+    const first = await claimJob(env, job.id, 1_000);
     expect(first?.id).toBe(job.id);
-    expect(second).toBeNull();
+    expect(await claimJob(env, job.id, 1_000)).toBeNull();
     expect(first?.attempt).toBe(1);
   });
 
-  it("returns false for an already handled group link, not just the same update", async () => {
-    expect(await createJob(env as Env, job)).toBe(true);
-    expect(await createJob(env as Env, { ...job, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", updateId: 1_000_002 })).toBe(false);
+  it("deduplicates a URL posted again by another member", async () => {
+    expect(await createJob(env, job)).toBe(true);
+    expect(await createJob(env, { ...job, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", updateId: 1_000_002 })).toBe(false);
     expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(1);
   });
 
-  it("records outcomes before the final done state and tolerates a later duplicate Queue delivery", async () => {
-    await createJob(env as Env, job);
-    const claimed = (await claimJob(env as Env, job.id, 1_000))!;
-    await recordOutcome(env as Env, job.id, job.links[0]!.canonicalUrl, { status: "published", telegramMessageIds: [45] });
+  it("records outcomes before finalization and rejects a later duplicate delivery", async () => {
+    await createJob(env, job);
+    const claimed = (await claimJob(env, job.id, 1_000))!;
+    await recordOutcome(env, job.id, job.links[0]!.canonicalUrl, { status: "published", telegramMessageIds: [45] });
     expect((await env.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(job.id).first())?.status).toBe("publishing");
-    await finishJob(env as Env, claimed);
-    expect(await hasOutcome(env as Env, job.id, job.links[0]!.canonicalUrl)).toBe(true);
+    await finishJob(env, claimed);
+    expect(await hasOutcome(env, job.id, job.links[0]!.canonicalUrl)).toBe(true);
     expect((await env.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(job.id).first())?.status).toBe("done");
-    expect(await claimJob(env as Env, job.id, 1_001)).toBeNull();
+    expect(await claimJob(env, job.id, 1_001)).toBeNull();
   });
 
-  it("schedules bounded retries and then fails without silently recycling the job", async () => {
-    await createJob(env as Env, job);
-    let claimed = (await claimJob(env as Env, job.id, 1_000))!;
-    for (const now of [1_001, 2_000, 3_000, 4_000]) {
-      if (now < 4_000) {
-        await expect(finishJob(env as Env, claimed, new OperationError("timeout", "upstream_timeout", true))).rejects.toMatchObject({ code: "retry_scheduled" });
-        if (now === 1_001) expect(await claimJob(env as Env, job.id, 1_001)).toBeNull();
-        claimed = (await claimJob(env as Env, job.id, now + 1))!;
-      } else {
-        await finishJob(env as Env, claimed, new OperationError("timeout", "upstream_timeout", true));
-      }
-    }
+  it("bounds retries and leaves a dead-letter record", async () => {
+    await createJob(env, job);
+    const first = (await claimJob(env, job.id, 1_000))!;
+    await expect(finishJob(env, first, new OperationError("timeout", "upstream_timeout", true))).rejects.toMatchObject({ code: "retry_scheduled" });
+    expect(await claimJob(env, job.id, 1_001)).toBeNull();
+    const second = (await claimJob(env, job.id, 2_000))!;
+    await expect(finishJob(env, second, new OperationError("timeout", "upstream_timeout", true))).rejects.toMatchObject({ code: "retry_scheduled" });
+    const third = (await claimJob(env, job.id, 3_000))!;
+    await expect(finishJob(env, third, new OperationError("timeout", "upstream_timeout", true))).rejects.toMatchObject({ code: "retry_scheduled" });
+    const fourth = (await claimJob(env, job.id, 4_000))!;
+    await finishJob(env, fourth, new OperationError("timeout", "upstream_timeout", true));
     expect((await env.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(job.id).first())?.status).toBe("failed");
     expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM dead_letters").first())?.count).toBe(1);
-    expect(await claimJob(env as Env, job.id, 5_000)).toBeNull();
+    expect(await claimJob(env, job.id, 5_000)).toBeNull();
   });
 
-  it("permits retries only in an allowed chat and not for published/unknown jobs", async () => {
-    await createJob(env as Env, job);
-    expect(await retryJob(env as Env, job.id, [])).toBe("not_found");
-    expect(await retryJob(env as Env, job.id, [job.chatId])).toBe("unknown_delivery");
-    const claimed = (await claimJob(env as Env, job.id, 1_000))!;
-    await finishJob(env as Env, claimed, new OperationError("stopped", "invalid_media", false));
-    expect(await retryJob(env as Env, job.id, [])).toBe("not_found");
-    expect(await retryJob(env as Env, job.id, [job.chatId])).toBe("queued");
+  it("allows admin retries only for failed jobs in allowed groups", async () => {
+    await createJob(env, job);
+    expect(await retryJob(env, job.id, [])).toBe("not_found");
+    expect(await retryJob(env, job.id, [job.chatId])).toBe("unknown_delivery");
+    const claimed = (await claimJob(env, job.id, 1_000))!;
+    await finishJob(env, claimed, new OperationError("stopped", "invalid_media", false));
+    expect(await retryJob(env, job.id, [])).toBe("not_found");
+    expect(await retryJob(env, job.id, [job.chatId])).toBe("queued");
     expect((await env.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(job.id).first())?.status).toBe("queued");
   });
 
-  it("removes expired jobs after the retention window", async () => {
-    await createJob(env as Env, job);
+  it("cleans expired jobs after the retention window", async () => {
+    await createJob(env, job);
     await env.DB.prepare("UPDATE jobs SET status = 'done', updated_at = 1 WHERE id = ?").bind(job.id).run();
-    expect(await cleanupJobs(env as Env, 7 * 86_400 + 2)).toBe(1);
+    expect(await cleanupJobs(env, 7 * 86_400 + 2)).toBe(1);
     expect((await env.DB.prepare("SELECT COUNT(*) AS count FROM jobs").first())?.count).toBe(0);
   });
 });
