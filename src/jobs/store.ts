@@ -27,11 +27,12 @@ export async function createJob(env: Env, job: LinkJob): Promise<boolean> {
   try {
     const [result] = await env.DB.batch([insert, ...links]);
     return result?.results.length === 1;
-  } catch {
-    // Only the update ID should cause a repeated Queue send. A link-level
-    // unique conflict rolls back the entire batch, so there is no half job.
-    const row = await env.DB.prepare("SELECT 1 AS found FROM jobs WHERE update_id = ?").bind(job.updateId).first<{ found: number }>();
-    return Boolean(row);
+  } catch (error) {
+    // Duplicate update IDs or already-seen links are expected idempotency
+    // conflicts. Do not hide outages or other invalid writes as duplicates.
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.toLowerCase().includes("unique constraint failed")) throw error;
+    return false;
   }
 }
 
