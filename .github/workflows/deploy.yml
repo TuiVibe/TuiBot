@@ -103,11 +103,17 @@ jobs:
         run: ./node_modules/.bin/wrangler d1 migrations apply tui-bot --remote --config wrangler.generated.json
       - name: Activate exactly the uploaded version, without interactive input
         run: ./node_modules/.bin/wrangler versions deploy "${TUI_BOT_VERSION_ID}@100%" -y --config wrangler.generated.json
+      - name: Resolve the verified Worker origin
+        id: origin
+        run: node scripts/ci/worker-url.mjs
+      # A step only exposes its outputs AFTER it completes. Keep health,
+      # webhook registration and the consumption of their outputs separate.
       - name: Verify deployed origin and set Telegram webhook
-        id: live
+        id: webhook
         shell: bash
         run: |
-          node scripts/ci/worker-url.mjs
-          WORKER_ORIGIN="${{ steps.live.outputs.worker-origin }}" bash scripts/ci/verify-health.sh
-          WORKER_ORIGIN="${{ steps.live.outputs.worker-origin }}" node scripts/ci/set-webhook.mjs
-          printf 'Live bot backend: %s\n' "${{ steps.live.outputs.webhook-url }}" >> "$GITHUB_STEP_SUMMARY"
+          WORKER_ORIGIN="${{ steps.origin.outputs.worker-origin }}" bash scripts/ci/verify-health.sh
+          WORKER_ORIGIN="${{ steps.origin.outputs.worker-origin }}" node scripts/ci/set-webhook.mjs
+      - name: Publish verified backend to the step summary
+        shell: bash
+        run: printf 'Live bot backend: %s\n' "${{ steps.webhook.outputs.webhook-url }}" >> "$GITHUB_STEP_SUMMARY"
