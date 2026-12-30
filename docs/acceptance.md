@@ -20,6 +20,8 @@ Post `https://www.facebook.com/share/p/1DemoFbPost/` in topic A.
 - [ ] Facebed accessibility from the deployed Cloudflare network is confirmed.
 - [ ] Telegram receives the album in topic A, not topic B or the other group.
 - [ ] Inspect the Facebook source: the three images are genuinely the entire original post, not just a preview/truncated subset.
+- [ ] Where Facebed exposes them, the author's name and public post text appear as a friendly caption; an empty description does not create placeholder caption text.
+- [ ] Photo/video posts reply to the original link comment and keep the proper forum thread. If that comment was deleted while processing, the send still finishes without inventing a reply to another comment (`allow_sending_without_reply = true`).
 - [ ] Duplicate webhook delivery does not publish it twice.
 
 ### Reel

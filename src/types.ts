@@ -58,6 +58,7 @@ export interface ResolvedPost {
   media: MediaCandidate[];
   completeness: "complete" | "truncated";
   author?: string;
+  description?: string;
 }
 
 export type TerminalReason =

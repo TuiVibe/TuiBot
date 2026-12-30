@@ -42,7 +42,7 @@ export async function resolveFacebed(link: SourceLink, origin: string, timeoutMs
   if (!media.length) throw new OperationError("Facebed did not expose public media for this URL", "no_media", false);
   const title = metadata.get("og:title")?.[0] || "";
   const truncated = !videoUrls.length && imageUrls.length >= 4 && /contains\s+(?:4\+|more)/i.test(title);
-  return { link, media, completeness: truncated ? "truncated" : "complete", author: title || undefined };
+  return { link, media, completeness: truncated ? "truncated" : "complete", author: title || undefined, description: metadata.get("og:description")?.[0]?.trim() || undefined };
 }
 
 export function validateFacebookMediaUrl(value: string): URL {

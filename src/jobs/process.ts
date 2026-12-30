@@ -30,7 +30,7 @@ async function processLink(env: Env, job: LinkJob, canonicalUrl: string): Promis
       await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages.truncated!);
     }
     const media = await resolveMedia(post);
-    const result = await publishPost(env.TELEGRAM_BOT_TOKEN, topic, media);
+    const result = await publishPost(env.TELEGRAM_BOT_TOKEN, topic, media, fetch, { caption: captionForPost(post), replyToMessageId: job.messageId });
     try {
       await recordOutcome(env, job.id, canonicalUrl, { status: "published", telegramMessageIds: result.messageIds, fileId: result.fileId });
     } catch (error) {

@@ -41,6 +41,17 @@ describe("Facebed, CDN media limits and stories", () => {
     expect(result[0]?.size).toBe(3_072_748);
   });
 
+  it("exposes a public author and description but omits empty text", async () => {
+    mockEmbed(`${imageMeta(3, "Public author")}<meta property="og:description" content="  One public caption  ">`);
+    const post = await resolveFacebed(photo, "https://facebed.com");
+    expect(post.author).toBe("Public author");
+    expect(post.description).toBe("One public caption");
+    mockEmbed(`${imageMeta(1, "   ")}<meta property="og:description" content="   ">`);
+    const empty = await resolveFacebed(photo, "https://facebed.com");
+    expect(empty.author).toBeUndefined();
+    expect(empty.description).toBeUndefined();
+  });
+
   it("refuses to call a partial album complete", async () => {
     mockEmbed(imageMeta(4, "A public post contains 4+ images"));
     expect((await resolveFacebed(photo, "https://facebed.com")).completeness).toBe("truncated");
