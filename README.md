@@ -6,12 +6,12 @@ Runtime: **TypeScript + Cloudflare Workers Free + Queues**. There is **no D1/KV 
 
 ## What is supported
 
-- `facebook.com/share/p/...`, `share/r/...`, `share/v/...`, public posts, reels and `/watch/?v=...`.
+- `facebook.com/share/<short-code>/`, `facebook.com/share/p/...`, `share/r/...`, `share/v/...`, public posts, reels and `/watch/?v=...`.
 - A message can contain up to three distinct links in `text`/`caption` or a `text_link` entity.
 - Up to 10 photos per Facebed result; Telegram media groups are sent in batches of 10.
 - Where available, Facebed's `og:title` (author) and `og:description` (post text) become a concise friendly caption: `👤 <author>`, `📝 <post text>` (post text is limited to 30 characters before an optional `...`), and `🔗 <source link>` at the end. HTML entities in metadata are decoded before display. Missing metadata is omitted rather than replaced by placeholder text. Photo albums caption the first item; video captions use Telegram's 1024-character limit while retaining the source link.
 - Photo/video replies use the original link message's ID while keeping the correct forum topic. `allow_sending_without_reply` lets publishing finish normally if that original comment has since been deleted, rather than fabricating a reply to another comment.
-- On a valid group link, the bot immediately replies with `⏳ Đang tải nội dung...`; once media is ready, the actual media is sent as a reply to the original comment and the loading placeholder is deleted. If loading fails, the placeholder is edited into the error message. If the loading reply itself could not be sent, the media job still runs without it.
+- On a valid group link, the bot immediately replies with `⏳ Đang tải nội dung...`; once media is ready, the actual media is sent as a reply to the original comment and the loading placeholder is deleted. If loading fails, the placeholder is edited into the error `❌ Không tải được nội dung.` with details. If the loading reply itself could not be sent, the media job still runs without it. A link on a Facebook host that is not supported or cannot be resolved gets an immediate `❌ Không tải được nội dung.` reply instead of silence.
 - Public story links are accepted **best-effort** when Facebed exposes actual image/video metadata. Story support still needs a real public, unexpired sample for acceptance.
 - Private admin: `/start` and `/help` only. `/status`, `/retry` and `/cancel` are removed because no job history is stored.
 

@@ -2,6 +2,10 @@ import type { SourceKind, SourceLink } from "./types.ts";
 
 const FACEBOOK_HOSTS = new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com"]);
 
+function isFacebookHostname(hostname: string): boolean {
+  return FACEBOOK_HOSTS.has(hostname.toLowerCase().replace(/\.$/, ""));
+}
+
 export function canonicalFacebookUrl(value: string): { url: string; kind: SourceKind } | null {
   let url: URL;
   try {
@@ -11,7 +15,7 @@ export function canonicalFacebookUrl(value: string): { url: string; kind: Source
   }
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  if (!FACEBOOK_HOSTS.has(hostname) || url.username || url.password || url.port && url.port !== "443") return null;
+  if (!isFacebookHostname(hostname) || url.username || url.password || url.port && url.port !== "443") return null;
 
   url.protocol = "https:";
   url.hostname = "www.facebook.com";
@@ -21,6 +25,8 @@ export function canonicalFacebookUrl(value: string): { url: string; kind: Source
   let kind: SourceKind | null = null;
   if (/^\/stories\/[^/]+(?:\/[^/]+)?(?:\/\d+)?$/i.test(path)) kind = "story";
   if (/^\/share\/p\/[^/]+$/i.test(path)) kind = "photo_post";
+  // Generic Facebook share links use a single short code, e.g. /share/1DemoWatchFf/.
+  if (kind === null && /^\/share\/[^/]+$/i.test(path)) kind = "photo_post";
   if (/^\/share\/(?:r|v)\/[^/]+$/i.test(path) || /^\/reel\/\d+$/i.test(path) || /^\/[^/]+\/(?:videos|reel)\/\d+$/i.test(path)) kind = "reel";
   if (/^\/watch$/i.test(path) && /^\d+$/.test(url.searchParams.get("v") || "")) kind = "reel";
   if (/^\/(?:posts\/pfbid[^/]+|[^/]+\/posts\/[^/]+|permalink\.php)$/i.test(path)) kind = "photo_post";
@@ -58,6 +64,24 @@ export function trimTrailingPunctuation(value: string): string {
   while (/[.,!?;:，。！？；：]$/.test(url)) url = url.slice(0, -1);
   while (url.endsWith(")") && (url.match(/\)/g)?.length || 0) > (url.match(/\(/g)?.length || 0)) url = url.slice(0, -1);
   return url;
+}
+
+export function hasFacebookUrl(message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities">): boolean {
+  for (const [text, entities] of [[message.text, message.entities], [message.caption, message.caption_entities]] as const) {
+    if (!text) continue;
+    const candidates = [...(text.match(/https?:\/\/[^\s<>"']+/gi) || [])];
+    for (const entity of entities || []) {
+      if (entity.type === "text_link" && entity.url) candidates.push(entity.url);
+    }
+    for (const candidate of candidates.map(trimTrailingPunctuation)) {
+      try {
+        if (isFacebookHostname(new URL(candidate).hostname)) return true;
+      } catch {
+        // Ignore malformed URLs and continue looking for a valid Facebook link.
+      }
+    }
+  }
+  return false;
 }
 
 export interface TelegramEntity {

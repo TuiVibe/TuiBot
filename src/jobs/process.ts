@@ -5,7 +5,7 @@ import { resolveFacebed } from "../resolver/facebed.ts";
 import { resolveMedia } from "../media/probe.ts";
 import { deleteTopicMessage, editTopicMessage, publishPost, sendTopicMessage } from "../telegram/publisher.ts";
 import { captionForPost } from "../telegram/presentation.ts";
-import { limitationMessages } from "../telegram/client.ts";
+import { DOWNLOAD_FAILED_TEXT, limitationMessages } from "../telegram/client.ts";
 
 type LinkResult = { status: "published" } | { status: "failed"; code: string };
 
@@ -86,5 +86,6 @@ async function replaceLoadingWithError(env: Env, job: LinkJob, text: string): Pr
 }
 
 function errorText(code: string): string {
-  return limitationMessages[code] || limitationMessages.unexpected_error!;
+  const detail = limitationMessages[code] || limitationMessages.unexpected_error!;
+  return `${DOWNLOAD_FAILED_TEXT}\n${detail}`;
 }

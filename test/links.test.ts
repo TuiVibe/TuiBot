@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalFacebookUrl, extractFacebookLinks, trimTrailingPunctuation } from "../src/links.ts";
+import { canonicalFacebookUrl, extractFacebookLinks, hasFacebookUrl, trimTrailingPunctuation } from "../src/links.ts";
 import type { TelegramMessage } from "../src/links.ts";
 
 const message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities"> = {
@@ -31,6 +31,18 @@ describe("Facebook URL extraction", () => {
     expect(trimTrailingPunctuation("(https://www.facebook.com/share/p/a/),")).toBe("(https://www.facebook.com/share/p/a/)");
     expect(extractFacebookLinks({ text: "(https://www.facebook.com/share/p/a/)," })[0]?.canonicalUrl).toBe("https://www.facebook.com/share/p/a/");
     expect(extractFacebookLinks({ text: "https://www.facebook.com/share/p/1DemoFbPost/，" })[0]?.canonicalUrl).toBe("https://www.facebook.com/share/p/1DemoFbPost/");
+  });
+
+  it("recognizes generic Facebook share links and detects unsupported Facebook URLs", () => {
+    expect(canonicalFacebookUrl("https://www.facebook.com/share/1DemoWatchFf/")).toEqual({
+      url: "https://www.facebook.com/share/1DemoWatchFf/",
+      kind: "photo_post",
+    });
+    expect(extractFacebookLinks({ text: "https://www.facebook.com/share/1DemoWatchFf/" })).toHaveLength(1);
+    expect(extractFacebookLinks({ text: "https://www.facebook.com/messages/t/123" })).toHaveLength(0);
+    expect(hasFacebookUrl({ text: "https://www.facebook.com/share/1DemoWatchFf/" })).toBe(true);
+    expect(hasFacebookUrl({ text: "https://www.facebook.com/messages/t/123" })).toBe(true);
+    expect(hasFacebookUrl({ text: "https://example.com/share/1DemoWatchFf/" })).toBe(false);
   });
 
   it("limits a message to three distinct links", () => {

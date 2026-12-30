@@ -1,10 +1,11 @@
 import { isAdmin, runtimeConfig } from "./config.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
-import { extractFacebookLinks } from "./links.ts";
+import { extractFacebookLinks, hasFacebookUrl } from "./links.ts";
 import { processJob } from "./jobs/process.ts";
+import { DOWNLOAD_FAILED_TEXT } from "./telegram/client.ts";
 import type { Env, LinkJob } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
-import { deleteTopicMessage, sendLoadingPlaceholder, sendTopicMessage } from "./telegram/publisher.ts";
+import { deleteTopicMessage, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
 
 const worker: ExportedHandler<Env, LinkJob> = {
   fetch: async (request: Request<unknown, IncomingRequestCfProperties<unknown>>, env: Env): Promise<Response> => {
@@ -67,8 +68,14 @@ async function handleTelegram(request: Request, env: Env): Promise<Response> {
   }
   if (message.chat.type !== "group" && message.chat.type !== "supergroup" || !config.allowedChats.has(String(message.chat.id))) return new Response("OK");
   const links = extractFacebookLinks(message);
-  if (!links.length) return new Response("OK");
   const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+  if (!links.length) {
+    // A Facebook link that is not supported must not silently disappear.
+    if (hasFacebookUrl(message)) {
+      await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, DOWNLOAD_FAILED_TEXT).catch(() => undefined);
+    }
+    return new Response("OK");
+  }
   const loadingMessageId = await sendLoadingPlaceholder(env.TELEGRAM_BOT_TOKEN, topic, message.message_id);
   const job: LinkJob = {
     id: crypto.randomUUID(), chatId: String(message.chat.id), messageId: message.message_id,

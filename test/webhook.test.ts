@@ -65,6 +65,42 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     expect(queuedMessages()[0]?.loadingMessageId).toBeUndefined();
   });
 
+  it("recognizes generic single-segment Facebook share links and starts a loading job", async () => {
+    const group = groupUpdate(502_002, 88);
+    group.message.text = "https://www.facebook.com/share/1DemoWatchFf/";
+    let payload: Record<string, any> = {};
+    network.use(http.post("https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage", async ({ request }) => {
+      payload = await request.json() as Record<string, any>;
+      return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+    }));
+    expect((await callWebhook(group)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(1);
+    expect(queuedMessages()[0]?.links[0]).toMatchObject({
+      originalUrl: "https://www.facebook.com/share/1DemoWatchFf/",
+      canonicalUrl: "https://www.facebook.com/share/1DemoWatchFf/",
+      kind: "photo_post",
+    });
+    expect(String(payload.text)).toContain("⏳");
+  });
+
+  it("replies with the failure emoji for an unsupported Facebook link instead of ignoring it", async () => {
+    const group = groupUpdate(502_003, 89);
+    group.message.text = "https://www.facebook.com/messages/t/123";
+    let payload: Record<string, any> = {};
+    network.use(http.post("https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage", async ({ request }) => {
+      payload = await request.json() as Record<string, any>;
+      return HttpResponse.json({ ok: true, result: { message_id: 888 } });
+    }));
+    expect((await callWebhook(group)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(payload.text).toBe("❌ Không tải được nội dung.");
+    expect(payload).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 89,
+      reply_parameters: { message_id: group.message.message_id, allow_sending_without_reply: true },
+    });
+  });
+
   it("drops an invalid secret without a queue operation", async () => {
     expect((await callWebhook(groupUpdate(500_001, null), "incorrect-secret")).status).toBe(200);
     expect(queuedMessages()).toHaveLength(0);

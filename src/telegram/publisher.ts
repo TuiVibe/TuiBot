@@ -7,6 +7,26 @@ import { publicationFields, captionForPost, type PublishOptions } from "./presen
 
 export const LOADING_MESSAGE_TEXT = "⏳ Đang tải nội dung...";
 
+export async function sendSourceReply(
+  token: string,
+  topic: Topic,
+  replyToMessageId: number,
+  text: string,
+  fetcher: typeof fetch = fetch,
+): Promise<number | undefined> {
+  const payload = {
+    ...topicFields(topic),
+    text,
+    disable_web_page_preview: true,
+    reply_parameters: {
+      message_id: replyToMessageId,
+      allow_sending_without_reply: true,
+    },
+  };
+  const result = await telegramCall(token, "sendMessage", JSON.stringify(payload), "application/json", { fetcher, attempts: 1, timeoutMs: 8_000 });
+  return result[0]?.message_id;
+}
+
 export async function sendLoadingPlaceholder(
   token: string,
   topic: Topic,

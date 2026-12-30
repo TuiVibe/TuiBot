@@ -66,6 +66,8 @@ export function topicFields(topic: { chatId: string; threadId: number | null }):
   return topic.threadId === null ? { chat_id: topic.chatId } : { chat_id: topic.chatId, message_thread_id: topic.threadId };
 }
 
+export const DOWNLOAD_FAILED_TEXT = "❌ Không tải được nội dung.";
+
 export const limitationMessages: Record<string, string> = {
   no_media: "Không tìm thấy ảnh/video công khai trong link này. Bot không hỗ trợ nội dung cần đăng nhập hoặc story đã hết hạn.",
   access_denied: "Nội dung Facebook yêu cầu quyền truy cập. Bot chỉ xử lý nội dung công khai, không dùng cookie/tài khoản.",

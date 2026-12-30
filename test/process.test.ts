@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import { processJob } from "../src/jobs/process.ts";
-import { limitationMessages } from "../src/telegram/client.ts";
+import { DOWNLOAD_FAILED_TEXT, limitationMessages } from "../src/telegram/client.ts";
 import type { LinkJob } from "../src/types.ts";
 import { network } from "./network.ts";
 import { testEnv } from "./test-env.ts";
@@ -76,7 +76,7 @@ describe("Queue job placeholder replacement", () => {
 
     expect(calls).toEqual([{
       method: "editMessageText",
-      payload: { chat_id: CHAT_ID, message_id: 777, text: limitationMessages.no_media },
+      payload: { chat_id: CHAT_ID, message_id: 777, text: `${DOWNLOAD_FAILED_TEXT}\n${limitationMessages.no_media}` },
     }]);
   });
 });
