@@ -319,8 +319,8 @@ describe("Album caps (partial albums are sent with a notice, never as an error)"
 });
 
 describe("Text-only posts", () => {
-  const LONG_TEXT = "Đây là nội dung bài viết chỉ có chữ dùng cho kiểm thử, không kèm ảnh hay video. "
-    + "Thêm nội dung dài hơn 100 ký tự để chắc chắn bot viết ra toàn bộ nội dung chứ không cắt như caption ảnh. ".repeat(2);
+  const LONG_TEXT = ("Đây là nội dung bài viết chỉ có chữ dùng cho kiểm thử, không kèm ảnh hay video. "
+    + "Thêm nội dung dài hơn 100 ký tự để chắc chắn bot viết ra toàn bộ nội dung chứ không cắt như caption ảnh. ".repeat(2)).trimEnd();
 
   it("publishes the full post text as a reply when a Facebook post has no media", async () => {
     const calls: { method: string; payload: Record<string, any> }[] = [];

@@ -284,7 +284,7 @@ describe("Facebook direct public fallback", () => {
       '<meta property="og:url" content="https://www.facebook.com/demo_page/posts/3000000000000001/">',
       `<meta property="og:image" content="${preview}">`,
       `<script type="application/json">${JSON.stringify({
-        main: { post_id: "3000000000000001", message: { text: "demo text" }, attachments: [{ media: { __typename: "Photo", id: "3000000000000002" } }] },
+        main: { post_id: "3000000000000001", message: { text: "Demo post description" }, attachments: [{ media: { __typename: "Photo", id: "3000000000000002" } }] },
         foreign: { post_id: "4600000000000003", all_subattachments: foreignAlbum },
         relatedVideo: { post_id: "4600000000000004", attachments: [{ media: { __typename: "Video", id: "4600000000000005" } }], video: { browser_native_sd_url: "https://video.xx.fbcdn.net/o1/related-sd.mp4", browser_native_hd_url: "https://video.xx.fbcdn.net/o1/related-hd.mp4", id: "4600000000000005" } },
       })}</script>`,
