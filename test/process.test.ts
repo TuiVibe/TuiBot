@@ -59,10 +59,11 @@ describe("Queue job placeholder replacement", () => {
     expect(calls[1]!.payload).toEqual({ chat_id: CHAT_ID, message_id: 777 });
   });
 
-  it("dispatches an X/Twitter job to the FxEmbed resolver and publishes the photo", async () => {
+  it("falls back to the FxEmbed resolver for an X/Twitter job the direct crawler page cannot give and publishes the photo", async () => {
     const calls: { method: string; payload: Record<string, any> }[] = [];
     const twitterUrl = "https://x.com/DemoAccount/status/1800000000000000001";
     network.use(
+      http.get("https://x.com/DemoAccount/status/1800000000000000001", () => new HttpResponse(null, { status: 404 })),
       http.get("https://api.fxtwitter.com/2/status/1800000000000000001", () => HttpResponse.json({
         code: 200,
         status: {

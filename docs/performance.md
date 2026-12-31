@@ -45,7 +45,7 @@ src/
     index.ts            chọn chuỗi resolver/fallback theo provider
     facebed.ts, facebook-direct.ts, oginstagram.ts, instagramfix.ts,
     instagram-direct.ts, threads-direct.ts, fzthreads.ts, viewthreads.ts,
-    fxtiktok.ts, embedez.ts, fxembed.ts
+    fxtiktok.ts, embedez.ts, fxembed.ts, vxtwitter.ts, twitter-direct.ts
 ```
 
 Các file trùng chức năng trước đây (`resolver/policy.ts`, `resolver/text.ts`, `resolver/media-url.ts`) đã được gộp vào `lib/` và `sources/` để chỉ còn một bản cài đặt cho mỗi hành vi.
@@ -167,5 +167,5 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 ## 5. Kiểm thử lại sau refactor
 
 - `npm run check` (TypeScript strict) và Workers Vitest chạy trên GitHub Actions, không chạy local.
-- Bộ test đã bao phủ: parse meta/entities, thống kê IG/Threads, CDN allowlist, HD/SD policy, ảnh/media probe (HEAD → GET Range fallback), Facebook album/video/preview, Threads JSON, Instagram direct/OGInstagram/InstagramFix, TikTok FxTikTok/EmbedEZ, X FxEmbed, webhook/diag/admin/queue, caption 100 ký tự và thông báo lỗi rút gọn.
+- Bộ test đã bao phủ: parse meta/entities, thống kê IG/Threads, CDN allowlist, HD/SD policy, ảnh/media probe (HEAD → GET Range fallback), Facebook album/video/preview, Threads JSON, Instagram direct/OGInstagram/InstagramFix, TikTok FxTikTok/EmbedEZ, X direct/FxEmbed/vxTwitter, webhook/diag/admin/queue, caption 100 ký tự và thông báo lỗi rút gọn.
 - Các mẫu HTML công khai đã lưu (story.php, album group 9 ảnh, profile 3 ảnh, reel/share video, share/p album 3 ảnh) được chạy lại qua resolver mới để so sánh kết quả trước/sau refactor; các link production đã deploy được kiểm tra lại bằng workflow `diagnose.yml`.

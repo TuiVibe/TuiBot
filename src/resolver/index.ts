@@ -13,6 +13,8 @@ import { resolveViewThreads } from "./viewthreads.ts";
 import { resolveFxtiktok } from "./fxtiktok.ts";
 import { resolveEmbedEz } from "./embedez.ts";
 import { resolveFxEmbed } from "./fxembed.ts";
+import { resolveTwitterDirect } from "./twitter-direct.ts";
+import { resolveVxTwitter } from "./vxtwitter.ts";
 
 export interface ResolverTraceEntry {
   resolver: string;
@@ -59,7 +61,7 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string, trace
       { name: "embedez", run: () => resolveEmbedEz(link) },
     ], trace);
   }
-  if (link.provider === "twitter") return resolveFxEmbed(link);
+  if (link.provider === "twitter") return resolveTwitterWithFallback(link, trace);
   if (link.provider === "facebook") return resolveFacebookWithFallback(link, facebedOrigin, trace);
   return resolveFacebed(link, facebedOrigin);
 }
@@ -104,6 +106,42 @@ async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: stri
   }
   if (direct) return direct;
   throw chooseError([directError, facebedError]);
+}
+
+async function resolveTwitterWithFallback(link: SourceLink, trace?: ResolverTrace): Promise<ResolvedPost> {
+  // Direct public X crawler HTML first: it resolves single-photo posts on its
+  // own. Video/GIF, multi-photo, quoted and age-restricted posts are not
+  // exposed completely there, so the service resolvers run next.
+  let directError: unknown;
+  try {
+    const direct = await resolveTwitterDirect(link);
+    trace?.push({ resolver: "twitter_direct", ok: true, mediaCount: direct.media.length, completeness: direct.completeness });
+    return direct;
+  } catch (error) {
+    directError = error;
+    trace?.push(traceEntry("twitter_direct", error));
+  }
+  const serviceErrors: unknown[] = [];
+  for (const attempt of [
+    { name: "fxembed", run: () => resolveFxEmbed(link) },
+    { name: "vxtwitter", run: () => resolveVxTwitter(link) },
+  ]) {
+    try {
+      const post = await attempt.run();
+      trace?.push({ resolver: attempt.name, ok: true, mediaCount: post.media.length, completeness: post.completeness });
+      return post;
+    } catch (error) {
+      trace?.push(traceEntry(attempt.name, error));
+      serviceErrors.push(error);
+    }
+  }
+  // Keep a definitive age-restriction signal from the direct page; other
+  // direct errors (timeouts, X blocking Cloudflare egress) must not turn a
+  // permanent service answer into a retryable failure.
+  const candidates = directError instanceof OperationError && directError.code === "access_denied"
+    ? [directError, ...serviceErrors]
+    : serviceErrors;
+  throw chooseError(candidates.length ? candidates : [directError]);
 }
 
 async function resolveWithFallback(attempts: Resolver[], trace?: ResolverTrace): Promise<ResolvedPost> {
