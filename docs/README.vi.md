@@ -45,6 +45,7 @@ Vào GitHub: **Settings → Secrets and variables → Actions → Secrets → Ne
 | `AI_MODEL` *(tùy chọn — chat AI)* | Tên model gửi tới API AI (ví dụ `<your-model>`). Chỉ được truyền vào Worker khi AI bật. |
 | `AI_SYSTEM_PROMPT` *(tùy chọn — chat AI)* | Thay hoàn toàn system prompt mặc định (tiếng Anh) khi khác rỗng; bỏ trống để dùng mặc định (thái độ thân thiện của TuiBot, trả lời theo ngôn ngữ user, thiết kế Telegram Rich Markdown — tiêu đề, in đậm/nghiêng, trích dẫn, bảng, gạch đầu dòng, emoji vừa phải — không mở đầu “TuiBot trả lời:”, không tiết lộ model/kiến trúc/thông tin riêng tư AI). Prompt tự đặt thay thế hoàn toàn mặc định nên hãy giữ lại các quy tắc ngôn ngữ, định dạng và không tiết lộ tương đương. |
 | `INSTAGRAM_COOKIE` *(tùy chọn — fallback Instagram)* | Cookie phiên của tài khoản Instagram **phụ** để tải các bài bắt buộc đăng nhập (reel giới hạn độ tuổi / bị chặn đăng nhập) như fallback **cuối cùng**. Nhận 3 định dạng: chuỗi header `Cookie` (`sessionid=...; ds_user_id=...; csrftoken=...`), **JSON** xuất từ Cookie-Editor (mảng, `{ "cookies": [...] }` hoặc object phẳng) hoặc **Netscape** `cookies.txt`. Chỉ giữ cookie `instagram.com` còn hạn, bắt buộc có `sessionid`. Bỏ trống để giữ hành vi public-only; log deploy in `INSTAGRAM_COOKIE is not set; login-required Instagram posts will report access denied.` |
+| `THREADS_COOKIE` *(tùy chọn — fallback Threads)* | Cookie phiên của tài khoản Threads **phụ** (cookie threads.com khác cookie instagram.com) cho bài Threads bắt buộc đăng nhập, dùng làm fallback **cuối cùng** sau `threads_direct → fzthreads → viewthreads`. Cùng 3 định dạng (Cookie header / Cookie-Editor JSON / Netscape); chỉ giữ cookie `threads.com`/`threads.net` còn hạn, bắt buộc có `sessionid`. Bỏ trống để giữ hành vi public-only (`THREADS_COOKIE is not set; login-required Threads posts will report access denied.`). |
 
 Tất cả đều là **Secrets** — không đưa vào workflow YAML, Variables hay commit.
 
@@ -88,6 +89,16 @@ Hầu hết bài Instagram tải được không cần đăng nhập. Bài cần
 
 Cookie chỉ nằm trong Worker secret — không vào Variables, repo, log hay trace chẩn đoán. Khi `INSTAGRAM_COOKIE` trống, tính năng tắt và bài cần đăng nhập vẫn báo `❌ Không tải được nội dung.` như cũ.
 
+### Bài Threads cần đăng nhập (tùy chọn)
+
+Hầu hết bài Threads tải được không cần đăng nhập (link `/share/<token>` được follow redirect tới bài thật trước). Bài chỉ hiện khi đã đăng nhập sẽ gọi resolver `threads_session` **sau cùng**, chỉ khi mọi resolver công khai đều thất bại, dùng secret `THREADS_COOKIE`:
+
+1. Đăng nhập `https://www.threads.com` bằng tài khoản **phụ/throwaway** (Continue with Instagram; cookie Threads khác cookie instagram.com).
+2. Xuất cookie `threads.com` theo một trong các định dạng: Cookie-Editor → Export as Header String, Export as JSON hoặc Export as Netscape (`cookies.txt`).
+3. Thêm secret `THREADS_COOKIE` trên GitHub rồi deploy lại. Log deploy in `THREADS_COOKIE validated (N characters, M cookies); Threads session fallback enabled.` — không bao giờ in giá trị.
+4. Nếu cookie hết hạn (Threads lại hiện trang logged-out), xuất cookie mới và cập nhật secret.
+
+Cookie chỉ nằm trong header request — không vào Variables, repo, log hay trace chẩn đoán. Khi `THREADS_COOKIE` trống, tính năng tắt và bài cần đăng nhập vẫn báo `❌ Không tải được nội dung.` như cũ.
 ## Deploy bằng GitHub Actions
 
 Không có bước build/deploy local. Push code đã review lên **`main`** và thao tác hoàn toàn trên GitHub Actions (hoặc `gh` CLI). Workflow duy nhất `.github/workflows/deploy.yml` (**Build and deploy production**) chứa cả job `validate` và job `production`.

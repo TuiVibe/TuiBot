@@ -134,43 +134,51 @@ export function setEnvironment(name, value) {
   }
 }
 
-const INSTAGRAM_COOKIE_MAX_INPUT = 16384;
-const INSTAGRAM_COOKIE_MAX_HEADER = 4096;
-const INSTAGRAM_COOKIE_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
-const INSTAGRAM_COOKIE_CONTROL = /[\u0000-\u001f\u007f]/;
+const SESSION_COOKIE_MAX_INPUT = 16384;
+const SESSION_COOKIE_MAX_HEADER = 4096;
+const SESSION_COOKIE_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+const SESSION_COOKIE_CONTROL = /[\u0000-\u001f\u007f]/;
 
 /**
- * Mirror of `normalizeInstagramCookie` in src/config.ts: accepts a Cookie
- * header string, Cookie-Editor JSON (array, {cookies:[...]} or flat object) or
- * a Netscape cookies.txt export and returns { header, count } or null. Never
- * log the input or its parts.
+ * Mirror of `normalizeSessionCookie` in src/config.ts: accepts a Cookie header
+ * string, Cookie-Editor JSON (array, {cookies:[...]} or flat object) or a
+ * Netscape cookies.txt export for the allowed domains and returns
+ * { header, count } or null. Never log the input or its parts.
  */
-export function normalizeInstagramCookie(input, nowSeconds = Math.floor(Date.now() / 1000)) {
+export function normalizeSessionCookie(input, { domains, nowSeconds = Math.floor(Date.now() / 1000) } = {}) {
   if (typeof input !== "string") return null;
   const raw = input.replace(/^\uFEFF/, "").trim();
-  if (!raw || raw.length > INSTAGRAM_COOKIE_MAX_INPUT) return null;
+  if (!raw || raw.length > SESSION_COOKIE_MAX_INPUT) return null;
   const pairs = raw.startsWith("[") || raw.startsWith("{")
-    ? cookiePairsFromJson(raw, nowSeconds)
-    : cookiePairsFromText(raw, nowSeconds);
+    ? cookiePairsFromJson(raw, nowSeconds, domains)
+    : cookiePairsFromText(raw, nowSeconds, domains);
   if (!pairs) return null;
   const byName = new Map();
   for (const [name, value] of pairs) byName.set(name, value);
   if (!byName.has("sessionid")) return null;
   const header = [...byName].map(([name, value]) => `${name}=${value}`).join("; ");
-  if (header.length > INSTAGRAM_COOKIE_MAX_HEADER) return null;
+  if (header.length > SESSION_COOKIE_MAX_HEADER) return null;
   return { header, count: byName.size };
 }
 
-function cookiePairsFromJson(text, nowSeconds) {
+export function normalizeInstagramCookie(input, nowSeconds = Math.floor(Date.now() / 1000)) {
+  return normalizeSessionCookie(input, { domains: ["instagram.com"], nowSeconds });
+}
+
+export function normalizeThreadsCookie(input, nowSeconds = Math.floor(Date.now() / 1000)) {
+  return normalizeSessionCookie(input, { domains: ["threads.com", "threads.net"], nowSeconds });
+}
+
+function cookiePairsFromJson(text, nowSeconds, domains) {
   let parsed;
   try {
     parsed = JSON.parse(text);
   } catch {
     return null;
   }
-  if (Array.isArray(parsed)) return cookiePairsFromJsonArray(parsed, nowSeconds);
+  if (Array.isArray(parsed)) return cookiePairsFromJsonArray(parsed, nowSeconds, domains);
   if (!parsed || typeof parsed !== "object") return null;
-  if (Array.isArray(parsed.cookies)) return cookiePairsFromJsonArray(parsed.cookies, nowSeconds);
+  if (Array.isArray(parsed.cookies)) return cookiePairsFromJsonArray(parsed.cookies, nowSeconds, domains);
   const pairs = [];
   for (const [name, value] of Object.entries(parsed)) {
     if (typeof value !== "string") return null;
@@ -180,12 +188,12 @@ function cookiePairsFromJson(text, nowSeconds) {
   return pairs;
 }
 
-function cookiePairsFromJsonArray(entries, nowSeconds) {
+function cookiePairsFromJsonArray(entries, nowSeconds, domains) {
   const pairs = [];
   for (const entry of entries) {
     if (!entry || typeof entry !== "object") continue;
     if (typeof entry.name !== "string" || typeof entry.value !== "string") continue;
-    if (typeof entry.domain === "string" && entry.domain && !isInstagramCookieDomain(entry.domain)) continue;
+    if (typeof entry.domain === "string" && entry.domain && !isAllowedCookieDomain(entry.domain, domains)) continue;
     if (entry.session !== true) {
       const expiry = typeof entry.expirationDate === "number"
         ? entry.expirationDate
@@ -200,7 +208,7 @@ function cookiePairsFromJsonArray(entries, nowSeconds) {
   return pairs;
 }
 
-function cookiePairsFromText(text, nowSeconds) {
+function cookiePairsFromText(text, nowSeconds, domains) {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (!lines.length) return null;
   const looksNetscape = lines.some((line) => /^#\s*(?:Netscape|HTTP Cookie File)/i.test(line) || line.includes("\t"));
@@ -212,7 +220,7 @@ function cookiePairsFromText(text, nowSeconds) {
       else if (line.startsWith("#")) continue;
       const columns = line.split("\t");
       if (columns.length < 7) continue;
-      if (!isInstagramCookieDomain(columns[0])) continue;
+      if (!isAllowedCookieDomain(columns[0], domains)) continue;
       const expiry = columns[4];
       const expirySeconds = Number(expiry);
       if (expiry && expiry !== "0" && Number.isFinite(expirySeconds) && expirySeconds > 0 && expirySeconds < nowSeconds) continue;
@@ -235,17 +243,19 @@ function cookiePairsFromText(text, nowSeconds) {
 }
 
 function validCookiePair(name, value) {
-  if (!INSTAGRAM_COOKIE_NAME.test(name)) return null;
-  if (!value || value.includes(";") || INSTAGRAM_COOKIE_CONTROL.test(value)) return null;
+  if (!SESSION_COOKIE_NAME.test(name)) return null;
+  if (!value || value.includes(";") || SESSION_COOKIE_CONTROL.test(value)) return null;
   if (value.length > 4096) return null;
   return [name, value];
 }
 
-function isInstagramCookieDomain(domain) {
+function isAllowedCookieDomain(domain, allowed) {
   const normalized = String(domain).trim().toLowerCase().replace(/^\.+/, "");
-  return normalized === "instagram.com" || normalized.endsWith(".instagram.com");
+  for (const base of allowed ?? []) {
+    if (normalized === base || normalized.endsWith(`.${base}`)) return true;
+  }
+  return false;
 }
-
 function requireFs() {
   // The runner is Node, not a Worker. Static imports are unnecessary here.
   return globalThis.process.getBuiltinModule("node:fs");

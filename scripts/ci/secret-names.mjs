@@ -6,3 +6,5 @@ for (const name of REQUIRED_SECRETS) console.log(name);
 // built-in prompt). Optional variable: AI_BLOCKED_USER_IDS.
 // Optional Instagram login-required fallback secret: INSTAGRAM_COOKIE (Cookie
 // header string, Cookie-Editor JSON or Netscape cookies.txt; operator-set).
+// Optional Threads login-required fallback secret: THREADS_COOKIE (same three
+// formats, for threads.com/threads.net cookies).

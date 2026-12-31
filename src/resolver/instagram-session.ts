@@ -1,16 +1,17 @@
 import type { JsonObject } from "../lib/html.ts";
 import { isObject } from "../lib/json.ts";
 import { MAX_MEDIA_PER_POST } from "../lib/limits.ts";
+import { shortcodeToMediaId } from "../lib/shortcode.ts";
 import { cleanCaptionText } from "../lib/text.ts";
 import { OperationError, contentTypeOf, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { validateInstagramMediaUrl } from "../sources/media-url.ts";
+import { sessionRequestHeaders } from "../sources/shared.ts";
 import { parseShortcodeMediaNode, shortcodeMediaFromHtml } from "./instagram-embed.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const WEB_HOST = "https://www.instagram.com";
 const APP_HOST = "https://i.instagram.com";
 const INSTAGRAM_APP_ID = "936619743392459";
-const DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const MAX_RESPONSE_BYTES = 4_000_000;
 const MAX_DETAIL_CHARS = 360;
 const GRAPHQL_DOC_ID = "8845758582119845";
@@ -19,19 +20,6 @@ const RATE_LIMITED = /please wait|rate.?limit|too many/i;
 const HTML_LOGIN = /accounts\/login|loginForm|name="username"|type="password"/i;
 const HTML_POST_DATA = /shortcode_media|"contextJSON"/;
 const LOGIN_WALL_PATH = /login|challenge|checkpoint|signin|accounts\/login/i;
-const SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-/** Instagram shortcode (base64url of the 64-bit media id) to the decimal media id. */
-export function shortcodeToMediaId(code: string): string | null {
-  if (!code || code.length > 20) return null;
-  let value = 0n;
-  for (const char of code) {
-    const digit = SHORTCODE_ALPHABET.indexOf(char);
-    if (digit < 0) return null;
-    value = value * 64n + BigInt(digit);
-  }
-  return value > 0n ? value.toString() : null;
-}
 
 interface SessionSuccess {
   ok: true;
@@ -153,29 +141,16 @@ export async function resolveInstagramSession(
 }
 
 async function runAttempt(attempt: SessionAttempt, cookieHeader: string, timeoutMs: number): Promise<SessionSuccess | SessionFailure> {
-  const csrf = csrfTokenFromCookie(cookieHeader);
   // Instagram honours the session only for requests that look like real browser
   // traffic: without the Sec-Fetch-* headers the media API answers with the
   // logged-out HTML shell and a 302 redirect even for a valid session.
-  const fetchHeaders: Record<string, string> = attempt.navigation
-    ? { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "upgrade-insecure-requests": "1" }
-    : { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
-  const headers: Record<string, string> = {
-    accept: attempt.accept,
-    "accept-language": "en-US,en;q=0.9",
-    "user-agent": DESKTOP_UA,
-    ...(attempt.navigation ? {} : {
-      "x-ig-app-id": INSTAGRAM_APP_ID,
-      "x-asbd-id": "129477",
-      "x-ig-www-claim": "0",
-      "x-requested-with": "XMLHttpRequest",
-    }),
+  const headers = sessionRequestHeaders({
     origin: WEB_HOST,
-    referer: `${WEB_HOST}/`,
     cookie: cookieHeader,
-    ...fetchHeaders,
-    ...(csrf ? { "x-csrftoken": csrf } : {}),
-  };
+    navigation: attempt.navigation === true,
+    accept: attempt.accept,
+    appId: INSTAGRAM_APP_ID,
+  });
   let response: Response;
   try {
     response = await fetchWithBudget(attempt.url, { headers, redirect: "manual" }, { timeoutMs, retries: 0 });
@@ -320,17 +295,6 @@ function safePath(location: string): string {
   } catch {
     return "";
   }
-}
-
-function csrfTokenFromCookie(header: string): string | undefined {
-  for (const part of header.split(";")) {
-    const piece = part.trim();
-    if (piece.startsWith("csrftoken=")) {
-      const value = piece.slice("csrftoken=".length).trim();
-      return value || undefined;
-    }
-  }
-  return undefined;
 }
 
 function sessionMedia(item: JsonObject): MediaCandidate[] {

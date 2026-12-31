@@ -9,8 +9,51 @@ import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 const MAX_HTML_BYTES = 4_000_000;
 const MAX_THREADS_MEDIA = 20;
 const MAX_JSON_NODES = 60_000;
+const PUBLIC_THREADS_ORIGIN = "https://www.threads.com";
 const THREADS_HOSTS = new Set(["threads.com", "www.threads.com", "threads.net", "www.threads.net"]);
 const JSON_SCRIPT = /<script[^>]*\btype\s*=\s*["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
+
+export interface ThreadsPostParse {
+  media: MediaCandidate[];
+  author?: string;
+  description?: string;
+}
+
+/**
+ * Post code from a Threads pathname: `/@user/post/<code>` or `/t/<code>`.
+ * `/share/<token>` is a redirect token, not a post code, and is rejected here
+ * (callers resolve it from the redirected final URL instead).
+ */
+export function threadsPostCodeFromPath(pathname: string): string | null {
+  return pathname.match(/\/@([A-Za-z0-9_.]+)\/post\/([A-Za-z0-9_-]+)\/?$/)?.[2]
+    ?? pathname.match(/^\/t\/([A-Za-z0-9_-]+)\/?$/)?.[1]
+    ?? null;
+}
+
+/**
+ * Parse one post's media/author/caption out of a Threads HTML page (public or
+ * logged-in). Returns null when the page does not contain the post payload.
+ */
+export function parseThreadsPostHtml(html: string, code: string): ThreadsPostParse | null {
+  const post = findThreadsPost(html, code);
+  if (!post) return null;
+  const metadata = parseOpenGraph(html);
+  const media: MediaCandidate[] = [];
+  collectMedia(post, media);
+  const author = stripSuffix(metadata.get("og:title")?.[0], " on Threads") ?? userLabel(post);
+  const caption = threadCaption(post);
+  const description = caption ?? stripTrailingStats(metadata.get("og:description")?.[0]);
+  return {
+    media,
+    ...(author ? { author } : {}),
+    ...(description ? { description } : {}),
+  };
+}
+
+/** Find the post object with `code` inside any decoded JSON payload (page or API). */
+export function findThreadsPostObject(root: unknown, code: string): JsonObject | null {
+  return findPostObject(root, code);
+}
 
 /**
  * Direct public Threads scraper. Threads renders the requested post inside
@@ -25,8 +68,13 @@ export async function resolveThreadsDirect(link: SourceLink, timeoutMs = 20_000)
     source.port = "";
   }
   source.hash = "";
-  const code = postCode(source.pathname);
-  if (!code) throw new OperationError("Unsupported Threads link", "no_media", false);
+  if (!threadsPostCodeFromPath(source.pathname)) {
+    // Share links (`/share/<token>`) and shortened links only redirect to the
+    // real post; the fetch below follows that redirect.
+    if (!/^\/share\/[A-Za-z0-9_-]+\/?$/.test(source.pathname)) {
+      throw new OperationError("Unsupported Threads link", "no_media", false);
+    }
+  }
 
   const page = await fetchHtmlPage(source, {
     userAgent: PUBLIC_BOT_UA,
@@ -44,35 +92,44 @@ export async function resolveThreadsDirect(link: SourceLink, timeoutMs = 20_000)
     );
   }
 
-  const html = page.html ?? "";
-  const metadata = parseOpenGraph(html);
-  const post = findThreadsPost(html, code);
-  if (!post) throw new OperationError("Threads public page did not expose this post's media data", "no_media", false);
-
-  const media: MediaCandidate[] = [];
-  collectMedia(post, media);
-  const author = stripSuffix(metadata.get("og:title")?.[0], " on Threads") ?? userLabel(post);
-  const caption = threadCaption(post);
-  const description = caption ?? stripTrailingStats(metadata.get("og:description")?.[0]);
+  // A share link resolves through its redirect: the post code comes from the
+  // final `/@user/post/<code>` URL, not from the share token.
+  const finalPath = page.finalUrl.pathname;
+  const code = threadsPostCodeFromPath(source.pathname) ?? threadsPostCodeFromPath(finalPath);
+  if (!code) throw new OperationError("Threads public page did not expose this post's media data", "no_media", false);
+  const parsed = parseThreadsPostHtml(page.html ?? "", code);
+  if (!parsed) throw new OperationError("Threads public page did not expose this post's media data", "no_media", false);
+  const media = parsed.media;
   if (!media.length) {
     // Text-only Threads post (text_post): publish the full text, not an error.
-    if (!description) throw new OperationError("Threads post did not expose public image/video candidates", "no_media", false);
-    return { link, media: [], completeness: "complete", author, description };
+    if (!parsed.description) throw new OperationError("Threads post did not expose public image/video candidates", "no_media", false);
+    return {
+      link: canonicalLink(link, finalPath, code),
+      media: [],
+      completeness: "complete",
+      ...(parsed.author ? { author: parsed.author } : {}),
+      description: parsed.description,
+    };
   }
   const limited = media.slice(0, MAX_THREADS_MEDIA);
   return {
-    link,
+    link: canonicalLink(link, finalPath, code),
     media: limited,
     completeness: media.length > MAX_THREADS_MEDIA ? "truncated" : "complete",
-    author,
-    description,
+    ...(parsed.author ? { author: parsed.author } : {}),
+    ...(parsed.description ? { description: parsed.description } : {}),
   };
 }
 
-function postCode(pathname: string): string | null {
-  const match = pathname.match(/\/@[^/]+\/post\/([A-Za-z0-9_-]+)/)
-    || pathname.match(/^\/(?:t|share)\/([A-Za-z0-9_-]+)/);
-  return match?.[1] ?? null;
+/** Use the resolved `/@user/post/<code>` URL (no tracking query) when the link was a share/short URL. */
+function canonicalLink(link: SourceLink, finalPath: string, code: string): SourceLink {
+  const clean = finalPath.match(/\/@[A-Za-z0-9_.]+\/post\/([A-Za-z0-9_-]+)\/?$/);
+  if (clean && clean[1] === code) {
+    return { ...link, canonicalUrl: `${PUBLIC_THREADS_ORIGIN}${clean[0].replace(/\/$/, "")}` };
+  }
+  const currentCode = threadsPostCodeFromPath(new URL(link.canonicalUrl).pathname);
+  if (currentCode === code) return link;
+  return { ...link, canonicalUrl: `${PUBLIC_THREADS_ORIGIN}/t/${code}` };
 }
 
 function findThreadsPost(html: string, code: string): JsonObject | null {

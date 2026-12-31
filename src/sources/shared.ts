@@ -3,6 +3,59 @@ import { normalizeHost } from "../lib/host.ts";
 
 export const TELEGRAM_BOT_UA = "TelegramBot (like TwitterBot)";
 export const PUBLIC_BOT_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
+export const DESKTOP_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+export interface SessionHeaderOptions {
+  origin: string;
+  cookie: string;
+  /** Top-level HTML navigation (page load) instead of an in-page API request. */
+  navigation?: boolean;
+  accept?: string;
+  referer?: string;
+  /** Value for `x-ig-app-id` on API requests (Instagram or Threads web app id). */
+  appId?: string;
+}
+
+export function csrfTokenFromCookie(header: string): string | undefined {
+  for (const part of header.split(";")) {
+    const piece = part.trim();
+    if (piece.startsWith("csrftoken=")) {
+      const value = piece.slice("csrftoken=".length).trim();
+      return value || undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Browser-like request headers for the logged-in session resolvers. Instagram
+ * (and Threads) only honour the session cookie when the request also carries
+ * the Sec-Fetch-* metadata a real browser sends; without them the logged-out
+ * shell is returned even for a valid cookie. The cookie value only ever goes
+ * into the `cookie` header.
+ */
+export function sessionRequestHeaders(options: SessionHeaderOptions): Record<string, string> {
+  const navigation = options.navigation === true;
+  const csrf = csrfTokenFromCookie(options.cookie);
+  return {
+    accept: options.accept ?? (navigation ? "text/html" : "*/*"),
+    "accept-language": "en-US,en;q=0.9",
+    "user-agent": DESKTOP_BROWSER_UA,
+    ...(navigation ? {} : {
+      ...(options.appId ? { "x-ig-app-id": options.appId } : {}),
+      "x-asbd-id": "129477",
+      "x-ig-www-claim": "0",
+      "x-requested-with": "XMLHttpRequest",
+    }),
+    origin: options.origin,
+    referer: options.referer ?? `${options.origin}/`,
+    cookie: options.cookie,
+    ...(navigation
+      ? { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "upgrade-insecure-requests": "1" }
+      : { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" }),
+    ...(csrf ? { "x-csrftoken": csrf } : {}),
+  };
+}
 
 /** Build a URL for the same path/query on a resolver origin. */
 export function urlOnOrigin(canonicalUrl: string, base: URL, options: { clearSearch?: boolean } = {}): URL {

@@ -3,10 +3,11 @@ import { parseOpenGraph } from "../lib/html.ts";
 import { cleanCaptionText, stripTrailingStats } from "../lib/text.ts";
 import { validateThreadsMediaUrl } from "../sources/media-url.ts";
 import { ogImageValues, ogVideoValues } from "../sources/metadata.ts";
-import { fetchHtmlPage, probeRangeEndpoint, urlOnOrigin } from "../sources/shared.ts";
+import { fetchHtmlPage, probeRangeEndpoint, PUBLIC_BOT_UA, urlOnOrigin } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export const FZTHREADS_ORIGIN = "https://fzthreads.com";
+const PUBLIC_THREADS_ORIGIN = "https://www.threads.com";
 const FZTHREADS_HOSTS = new Set(["fzthreads.com", "l.fzthreads.com"]);
 const MAX_THREADS_ITEMS = 20;
 const MEDIA_LINK = /\/m\/([A-Za-z0-9_-]+)\/(\d+)/g;
@@ -20,6 +21,10 @@ export async function resolveFzThreads(
   const target = urlOnOrigin(link.canonicalUrl, base, { clearSearch: true });
 
   const page = await fetchHtmlPage(target, {
+    // FzThreads serves the full Open Graph block (og:video included) only to
+    // browser-like user agents; the Telegram bot string gets a reduced card
+    // with just og:image (a video poster would be mistaken for the post).
+    userAgent: PUBLIC_BOT_UA,
     timeoutMs,
     retries: 1,
     maxBytes: 2_000_000,
@@ -39,13 +44,19 @@ export async function resolveFzThreads(
   const author = cleanCaptionText(metadata.get("og:title")?.[0]);
   const description = stripTrailingStats(metadata.get("og:description")?.[0]);
   const canonicalPath = new URL(link.canonicalUrl).pathname;
-  let postCode = canonicalPath.match(/\/post\/([A-Za-z0-9_-]+)/)?.[1]
-    || canonicalPath.match(/^\/(?:t|share)\/([A-Za-z0-9_-]+)/)?.[1];
   const found = [...html.matchAll(MEDIA_LINK)]
     .map((match) => ({ code: match[1]!, index: Number(match[2]) }))
     .filter((item) => item.code && Number.isSafeInteger(item.index));
   MEDIA_LINK.lastIndex = 0;
-  if (!postCode) postCode = found[0]?.code;
+
+  // `/share/<token>` links only hide the real post code: the page itself
+  // lists it as `/m/<code>/<n>` links, so prefer the code that actually has
+  // media entries on this page.
+  let postCode = canonicalPath.match(/\/post\/([A-Za-z0-9_-]+)/)?.[1]
+    ?? canonicalPath.match(/^\/t\/([A-Za-z0-9_-]+)/)?.[1]
+    ?? null;
+  if (postCode && found.length && !found.some((item) => item.code === postCode)) postCode = null;
+  if (!postCode) postCode = found[0]?.code ?? null;
 
   const indexes = postCode
     ? [...new Set(found.filter((item) => item.code === postCode).map((item) => item.index))]
@@ -73,7 +84,7 @@ export async function resolveFzThreads(
   }
 
   if (!media.length) {
-    // Some layouts may expose only direct Open Graph media.
+    // Some layouts may expose only direct Open Graph media (video first).
     const groups = [
       ["video", ogVideoValues(metadata)],
       ["image", ogImageValues(metadata)],
@@ -93,5 +104,20 @@ export async function resolveFzThreads(
   }
 
   if (!media.length) throw new OperationError("FzThreads did not expose public media for this URL", "no_media", false);
-  return { link, media, completeness: media.length >= MAX_THREADS_ITEMS ? "truncated" : "complete", author, description };
+  const resolvedLink = postCode && threadsPathCode(canonicalPath) !== postCode
+    ? { ...link, canonicalUrl: `${PUBLIC_THREADS_ORIGIN}/t/${postCode}` }
+    : link;
+  return {
+    link: resolvedLink,
+    media,
+    completeness: media.length >= MAX_THREADS_ITEMS ? "truncated" : "complete",
+    author,
+    description,
+  };
+}
+
+function threadsPathCode(pathname: string): string | null {
+  return pathname.match(/\/@[A-Za-z0-9_.]+\/post\/([A-Za-z0-9_-]+)\/?$/)?.[1]
+    ?? pathname.match(/^\/t\/([A-Za-z0-9_-]+)\/?$/)?.[1]
+    ?? null;
 }

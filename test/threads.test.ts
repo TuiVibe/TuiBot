@@ -212,3 +212,70 @@ describe("Threads resolvers", () => {
     await expect(resolveViewThreads(threadsLink("LOGIN"))).rejects.toMatchObject({ code: "no_media" });
   });
 });
+
+describe("Threads share links and FzThreads user agent", () => {
+  it("resolves a /share/<token> link through its redirect to the real post code", async () => {
+    const post = {
+      code: "THREAD", pk: "1", media_type: 2,
+      user: { username: "alice", full_name: "Alice" },
+      caption: { text: "Shared video" },
+      video_versions: [{ url: "https://scontent.cdninstagram.com/v/share.mp4", width: 720, height: 1280 }],
+    };
+    network.use(
+      http.get("https://www.threads.com/share/SynthShare01", () => HttpResponse.redirect("https://www.threads.com/@alice/post/THREAD?xmt=token", 302)),
+      http.get("https://www.threads.com/@alice/post/THREAD", () => HttpResponse.html(threadsPostHtml(post))),
+    );
+    const result = await resolveThreadsDirect(threadsLink("SynthShare01", "/share/SynthShare01"));
+    expect(result.media).toEqual([
+      { url: "https://scontent.cdninstagram.com/v/share.mp4", kind: "video", sourceField: "threads_video" },
+    ]);
+    expect(result.link.canonicalUrl).toBe("https://www.threads.com/@alice/post/THREAD");
+  });
+
+  it("resolves a /t/<code> short link directly", async () => {
+    const post = {
+      code: "SHORTCODE", pk: "2", media_type: 1,
+      user: { username: "alice", full_name: "Alice" },
+      caption: { text: "Short link photo" },
+      image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/v/short.jpg", width: 1080, height: 1350 }] },
+    };
+    network.use(http.get("https://www.threads.com/t/SHORTCODE", () => HttpResponse.html(threadsPostHtml(post))));
+    const result = await resolveThreadsDirect(threadsLink("SHORTCODE", "/t/SHORTCODE"));
+    expect(result.media).toEqual([
+      { url: "https://scontent.cdninstagram.com/v/short.jpg", kind: "image", sourceField: "threads_photo" },
+    ]);
+  });
+
+  it("uses the real post code from the page's /m/ links on a /share/<token> link and sends the browser-like user agent", async () => {
+    let seenAgent: string | null = null;
+    network.use(
+      http.get("https://fzthreads.com/share/SynthShare01", ({ request }) => {
+        seenAgent = request.headers.get("user-agent");
+        return HttpResponse.html('<meta property="og:title" content="Alice (@alice)"><meta property="og:image" content="https://scontent.cdninstagram.com/v/poster.jpg"><a href="/m/REALCODE/0">m0</a>');
+      }),
+      http.get("https://fzthreads.com/m/REALCODE/0", () => mediaResponse("video/mp4", "3217014")),
+    );
+    const post = await resolveFzThreads(threadsLink("SynthShare01", "/share/SynthShare01"));
+    expect(seenAgent).toBe("TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)");
+    expect(post.media).toEqual([
+      { url: "https://fzthreads.com/m/REALCODE/0", kind: "video", sourceField: "threads_video" },
+    ]);
+    expect(post.link.canonicalUrl).toBe("https://www.threads.com/t/REALCODE");
+  });
+
+  it("prefers og:video over og:image when the /m/ probe yields nothing", async () => {
+    network.use(
+      http.get("https://fzthreads.com/@alice/post/OGVIDEO", () => HttpResponse.html([
+        '<meta property="og:title" content="Alice (@alice)">',
+        '<meta property="og:video" content="https://scontent.cdninstagram.com/v/og.mp4">',
+        '<meta property="og:image" content="https://scontent.cdninstagram.com/v/poster.jpg">',
+        '<a href="/m/OGVIDEO/0">m0</a>',
+      ].join(""))),
+      http.get("https://fzthreads.com/m/OGVIDEO/0", () => new HttpResponse(null, { status: 404 })),
+    );
+    const post = await resolveFzThreads(threadsLink("OGVIDEO"));
+    expect(post.media).toEqual([
+      { url: "https://scontent.cdninstagram.com/v/og.mp4", kind: "video", sourceField: "threads_video" },
+    ]);
+  });
+});

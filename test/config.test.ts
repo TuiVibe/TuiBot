@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAdmin, normalizeInstagramCookie, parseChatIds, runtimeConfig } from "../src/config.ts";
+import { isAdmin, normalizeInstagramCookie, normalizeThreadsCookie, parseChatIds, runtimeConfig } from "../src/config.ts";
 import type { Env } from "../src/types.ts";
 
 const env: Env = {
@@ -106,5 +106,68 @@ describe("INSTAGRAM_COOKIE normalization", () => {
     expect(missing.instagramCookie).toBeNull();
     const invalid = runtimeConfig({ ...env, INSTAGRAM_COOKIE: "garbage" });
     expect(invalid.instagramCookie).toBeNull();
+  });
+});
+
+describe("THREADS_COOKIE normalization", () => {
+  const now = 1_800_000_000;
+
+  it("accepts a Cookie header string", () => {
+    expect(normalizeThreadsCookie("sessionid=t1; csrftoken=c1; ds_user_id=42", now)).toEqual({
+      header: "sessionid=t1; csrftoken=c1; ds_user_id=42",
+      count: 3,
+    });
+  });
+
+  it("accepts Cookie-Editor JSON for threads.com hosts and drops other domains and expired cookies", () => {
+    const json = JSON.stringify([
+      { name: "cb", value: "{\"version\":\"1\",\"date\":\"2029_07_03\",\"categories\":{}}", domain: "www.threads.com", hostOnly: true, session: true },
+      { name: "csrftoken", value: "c1", domain: ".threads.com", expirationDate: now + 3600, session: false },
+      { name: "sessionid", value: "t1", domain: ".threads.com", expirationDate: now + 3600, session: false },
+      { name: "old", value: "gone", domain: ".threads.com", expirationDate: now - 60, session: false },
+      { name: "ig", value: "nope", domain: ".instagram.com", expirationDate: now + 60, session: false },
+      { name: "fb", value: "nope", domain: ".facebook.com", expirationDate: now + 60, session: false },
+    ], null, 2);
+    expect(normalizeThreadsCookie(json, now)).toEqual({
+      header: "cb={\"version\":\"1\",\"date\":\"2029_07_03\",\"categories\":{}}; csrftoken=c1; sessionid=t1",
+      count: 3,
+    });
+  });
+
+  it("accepts { cookies: [...] } wrappers, flat objects and threads.net domains", () => {
+    expect(normalizeThreadsCookie(JSON.stringify({ cookies: [{ domain: ".threads.net", name: "sessionid", value: "t1" }] }), now))
+      .toEqual({ header: "sessionid=t1", count: 1 });
+    expect(normalizeThreadsCookie('{"sessionid":"t1","csrftoken":"c1"}', now))
+      .toEqual({ header: "sessionid=t1; csrftoken=c1", count: 2 });
+  });
+
+  it("accepts Netscape cookies.txt for .threads.com with #HttpOnly_ and comments", () => {
+    const netscape = [
+      "# Netscape HTTP Cookie File",
+      ".threads.com\tTRUE\t/\tTRUE\t0\tsessionid\tt1",
+      "#HttpOnly_.threads.com\tTRUE\t/\tTRUE\t1800000300\tcsrftoken\tc1",
+      ".threads.com\tTRUE\t/\tFALSE\t1799990000\texpired\tgone",
+      ".instagram.com\tTRUE\t/\tFALSE\t0\tig\tnope",
+      "",
+    ].join("\n");
+    expect(normalizeThreadsCookie(netscape, now)).toEqual({ header: "sessionid=t1; csrftoken=c1", count: 2 });
+  });
+
+  it("rejects cookies without sessionid, instagram-only cookies and malformed input", () => {
+    expect(normalizeThreadsCookie("csrftoken=c1; ds_user_id=42", now)).toBeNull();
+    expect(normalizeThreadsCookie(JSON.stringify([{ domain: ".instagram.com", name: "sessionid", value: "s1" }]), now)).toBeNull();
+    expect(normalizeThreadsCookie("", now)).toBeNull();
+    expect(normalizeThreadsCookie(undefined, now)).toBeNull();
+    expect(normalizeThreadsCookie('[{"name":"sessionid","value":"bad\u0007value"}]', now)).toBeNull();
+  });
+
+  it("keeps Instagram and Threads cookies independent in runtimeConfig", () => {
+    const config = runtimeConfig({ ...env, INSTAGRAM_COOKIE: "sessionid=s1", THREADS_COOKIE: "sessionid=t1; csrftoken=c1" });
+    expect(config.instagramCookie).toBe("sessionid=s1");
+    expect(config.threadsCookie).toBe("sessionid=t1; csrftoken=c1");
+    const missing = runtimeConfig({ ...env });
+    expect(missing.threadsCookie).toBeNull();
+    const invalid = runtimeConfig({ ...env, THREADS_COOKIE: "garbage" });
+    expect(invalid.threadsCookie).toBeNull();
   });
 });

@@ -379,3 +379,69 @@ test("deploy uploads INSTAGRAM_COOKIE only as a Worker secret from the operator'
   const wranglerConfig = readFileSync(join(root, "scripts/ci/wrangler-config.mjs"), "utf8");
   assert.doesNotMatch(wranglerConfig, /INSTAGRAM_COOKIE/);
 });
+
+test("THREADS_COOKIE accepts Cookie headers, Cookie-Editor JSON and Netscape exports without printing values", async () => {
+  const { normalizeThreadsCookie } = await import("../scripts/ci/lib.mjs");
+  const value = "ci-threads-secret-1";
+  assert.deepEqual(normalizeThreadsCookie("sessionid=ci-threads-secret-1; csrftoken=ci-csrf-1"), {
+    header: "sessionid=ci-threads-secret-1; csrftoken=ci-csrf-1",
+    count: 2,
+  });
+  assert.deepEqual(normalizeThreadsCookie(JSON.stringify([
+    { domain: ".threads.com", name: "sessionid", value, expirationDate: 1_900_000_000, session: false },
+    { domain: "www.threads.com", name: "cb", value: "{\"version\":\"1\"}", session: true },
+    { domain: ".instagram.com", name: "ig", value: "ignored", expirationDate: 1_900_000_000, session: false },
+    { domain: ".threads.com", name: "expired", value: "ignored", expirationDate: 1, session: false },
+  ], null, 2)), { header: `sessionid=${value}; cb={"version":"1"}`, count: 2 });
+  assert.deepEqual(normalizeThreadsCookie([
+    "# Netscape HTTP Cookie File",
+    ".threads.com\tTRUE\t/\tTRUE\t0\tsessionid\tci-threads-secret-1",
+    "#HttpOnly_.threads.com\tTRUE\t/\tTRUE\t0\tcsrftoken\tci-csrf-1",
+    "",
+  ].join("\n")), { header: "sessionid=ci-threads-secret-1; csrftoken=ci-csrf-1", count: 2 });
+  assert.equal(normalizeThreadsCookie("csrftoken=only; ds_user_id=42"), null);
+  assert.equal(normalizeThreadsCookie('[{"domain":".instagram.com","name":"sessionid","value":"s1"}]'), null);
+
+  const run = (cookie) => spawnSync(process.execPath, ["scripts/ci/validate-setup.mjs"], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      ...secretsForTest,
+      BROWSER_ENABLED: "false",
+      JOBS_QUEUE_ID: jobsId,
+      DLQ_QUEUE_ID: dlqId,
+      GITHUB_ENV: "",
+      GITHUB_OUTPUT: "",
+      ...(cookie === undefined ? {} : { THREADS_COOKIE: cookie }),
+    },
+  });
+
+  const unset = run(undefined);
+  assert.equal(unset.status, 0);
+  assert.match(unset.stdout, /THREADS_COOKIE is not set/);
+
+  for (const cookie of [
+    `sessionid=${value}; csrftoken=ci-csrf-1`,
+    JSON.stringify([{ domain: ".threads.com", name: "sessionid", value }]),
+    `.threads.com\tTRUE\t/\tTRUE\t0\tsessionid\t${value}\n`,
+  ]) {
+    const result = run(cookie);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /THREADS_COOKIE validated \(\d+ characters, \d+ cookies?\)/);
+    assert.equal((result.stdout + result.stderr).includes(value), false);
+  }
+
+  const invalid = run(`totally-not-a-cookie-${value}`);
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /THREADS_COOKIE must be/);
+  assert.equal((invalid.stdout + invalid.stderr).includes(value), false);
+});
+
+test("deploy uploads THREADS_COOKIE only as a Worker secret from the operator's GitHub secret", () => {
+  const deploy = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
+  assert.match(deploy, /^\s+THREADS_COOKIE: \$\{\{ secrets\.THREADS_COOKIE \}\}$/m);
+  assert.match(deploy, /\$\{\{ secrets\.THREADS_COOKIE != '' && 'THREADS_COOKIE' \|\| '' \}\}/);
+  const wranglerConfig = readFileSync(join(root, "scripts/ci/wrangler-config.mjs"), "utf8");
+  assert.doesNotMatch(wranglerConfig, /THREADS_COOKIE/);
+});

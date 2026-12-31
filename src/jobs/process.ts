@@ -47,7 +47,10 @@ export async function processJob(env: Env, job: LinkJob): Promise<void> {
 async function processLink(env: Env, config: RuntimeConfig, job: LinkJob, link: SourceLink, mediaLimit: number, canRetry: boolean): Promise<LinkResult> {
   const topic = { chatId: job.chatId, threadId: job.threadId };
   try {
-    const resolved = await resolvePost(link, config.facebedOrigin, undefined, { instagramCookie: config.instagramCookie });
+    const resolved = await resolvePost(link, config.facebedOrigin, undefined, {
+      instagramCookie: config.instagramCookie,
+      threadsCookie: config.threadsCookie,
+    });
     // Albums with too many photos (or only partly exposed by the source) are
     // capped before probing so no subrequest is spent on media that will not
     // be sent. A short notice explains the trimmed album; it is never an error.

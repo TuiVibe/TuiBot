@@ -45,6 +45,7 @@ In GitHub: **Settings → Secrets and variables → Actions → Secrets → New 
 | `AI_MODEL` *(optional AI chat)* | Model name requested from the AI API (for example `<your-model>`). Sent to the Worker only when AI is enabled. |
 | `AI_SYSTEM_PROMPT` *(optional AI chat)* | Overrides the built-in English system prompt when non-empty; leave unset to use the default (friendly TuiBot tone, reply in the user's language, Telegram Rich Markdown design — headings, bold/italic, blockquotes, tables, bullets, light emoji — no “TuiBot trả lời:” opener, never reveal model/architecture/private AI details). A custom prompt replaces the default completely, so keep equivalent language, formatting and non-disclosure rules in it. |
 | `INSTAGRAM_COOKIE` *(optional Instagram fallback)* | Session cookie of a **secondary** Instagram account so posts that require login (age-restricted / login-walled reels) can still be fetched as the **last** fallback. Accepts a `Cookie` header string (`sessionid=...; ds_user_id=...; csrftoken=...`), Cookie-Editor **JSON** export (array, `{ "cookies": [...] }` or flat object) or a **Netscape** `cookies.txt`. Only non-expired `instagram.com` cookies are kept and `sessionid` is required. Leave unset to keep the public-only behaviour; the deploy log then prints `INSTAGRAM_COOKIE is not set; login-required Instagram posts will report access denied.` |
+| `THREADS_COOKIE` *(optional Threads fallback)* | Session cookie of a **secondary** Threads account (threads.com cookies are different from instagram.com cookies) for login-required Threads posts, used as the **last** fallback after `threads_direct → fzthreads → viewthreads`. Same three formats (Cookie header / Cookie-Editor JSON / Netscape); only non-expired `threads.com`/`threads.net` cookies are kept and `sessionid` is required. Leave unset to keep the public-only behaviour (`THREADS_COOKIE is not set; login-required Threads posts will report access denied.`). |
 
 All of these are **Secrets** — never put them in workflow YAML, variables or commits.
 
@@ -88,6 +89,16 @@ Most Instagram posts are fetched without login. A post that requires a session (
 
 The cookie is stored only as a Worker secret — never in variables, the repository, logs or diagnostic traces. With `INSTAGRAM_COOKIE` unset the feature is off and login-required posts keep the usual `❌ Không tải được nội dung.` reply.
 
+### Threads login-required posts (optional)
+
+Most Threads posts resolve without login (share links `/share/<token>` are followed to the real post first). A post that only appears when signed in reaches the `threads_session` resolver only after every public resolver failed, using the `THREADS_COOKIE` secret:
+
+1. Log in to `https://www.threads.com` with a **secondary / throwaway** account (Continue with Instagram; Threads cookies are separate from instagram.com cookies).
+2. Export the `threads.com` cookies in any of these formats: Cookie-Editor → Export as Header String, Export as JSON, or Export as Netscape (`cookies.txt`).
+3. Add it as the repository secret `THREADS_COOKIE` and redeploy. The deploy log prints `THREADS_COOKIE validated (N characters, M cookies); Threads session fallback enabled.` — never the value.
+4. If the cookie expires (Threads shows the logged-out page again), export a fresh cookie and update the secret.
+
+The cookie travels only in the request header — never in variables, the repository, logs or diagnostic traces. With `THREADS_COOKIE` unset the feature is off and login-required posts keep the usual `❌ Không tải được nội dung.` reply.
 ## Deploy with GitHub Actions
 
 There is no local build/deploy step. Push the reviewed code to **`main`** and drive everything from GitHub Actions (or `gh` CLI). The single workflow `.github/workflows/deploy.yml` (**Build and deploy production**) contains both the `validate` job and the `production` job.

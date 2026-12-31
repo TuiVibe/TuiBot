@@ -10,6 +10,7 @@ import { resolveInstagramSession } from "./instagram-session.ts";
 import { resolveOgInstagram } from "./oginstagram.ts";
 import { resolveInstagramShareLink } from "./instagram-share.ts";
 import { resolveThreadsDirect } from "./threads-direct.ts";
+import { resolveThreadsSession } from "./threads-session.ts";
 import { resolveFzThreads } from "./fzthreads.ts";
 import { resolveViewThreads } from "./viewthreads.ts";
 import { resolveFxtiktok } from "./fxtiktok.ts";
@@ -34,6 +35,8 @@ export type ResolverTrace = ResolverTraceEntry[];
 export interface ResolvePostOptions {
   /** Normalized one-line Instagram `Cookie` header; enables the last-resort session resolver. */
   instagramCookie?: string | null;
+  /** Normalized one-line Threads `Cookie` header; enables the last-resort session resolver. */
+  threadsCookie?: string | null;
 }
 
 interface Resolver {
@@ -61,12 +64,17 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string, trace
     return resolveWithFallback(attempts, trace);
   }
   if (link.provider === "threads") {
-    return resolveWithFallback([
+    const cookie = options.threadsCookie?.trim() || "";
+    const attempts: Resolver[] = [
       { name: "threads_direct", run: () => resolveThreadsDirect(link) },
       { name: "fzthreads", run: () => resolveFzThreads(link, "https://fzthreads.com") },
       { name: "fzthreads_l", run: () => resolveFzThreads(link, "https://l.fzthreads.com") },
       { name: "viewthreads", run: () => resolveViewThreads(link) },
-    ], trace);
+    ];
+    // The logged-in session is the very last resort: public resolvers keep
+    // serving every public post without spending the operator's account quota.
+    if (cookie) attempts.push({ name: "threads_session", run: () => resolveThreadsSession(link, cookie) });
+    return resolveWithFallback(attempts, trace);
   }
   if (link.provider === "tiktok") {
     return resolveWithFallback([
