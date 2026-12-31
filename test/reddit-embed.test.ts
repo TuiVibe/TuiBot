@@ -68,6 +68,19 @@ describe("Reddit embed resolver", () => {
     expect(post.link.canonicalUrl).toBe("https://www.reddit.com/r/demo_sub/comments/demogal01/demo_gallery/");
   });
 
+  it("reads gallery preview URLs from variant markup (srcset/JSON, no src attribute)", async () => {
+    network.use(http.get("https://embed.reddit.com/r/demo_sub/comments/demovar01/", () => HttpResponse.html(embedHtml({
+      post: { id: "t3_DemoVar01", url: "https://www.reddit.com/gallery/DemoVar01", type: "gallery" },
+      title: "Variant markup",
+      author: "DemoPoster",
+      body: '<img srcset="https://preview.redd.it/demo-var-v0-ffff5555aaaa.jpeg?width=320&amp;s=v1 320w, https://preview.redd.it/demo-var-v0-ffff5555aaaa.jpeg?width=640&amp;s=v2 640w">',
+    }))));
+    const post = await resolveRedditEmbed(link("https://www.reddit.com/r/demo_sub/comments/demovar01/"));
+    expect(post.media).toEqual([
+      { url: "https://i.redd.it/ffff5555aaaa.jpeg", kind: "image", sourceField: "reddit_photo" },
+    ]);
+  });
+
   it("resolves a single image post to its direct i.redd.it URL", async () => {
     network.use(http.get("https://embed.reddit.com/r/demo_sub/comments/demoimg01/demo_image/", () => HttpResponse.html(embedHtml({
       post: { id: "t3_DemoImg01", url: "https://i.redd.it/eeee3333ffff.jpeg", type: "image" },

@@ -30,7 +30,7 @@ const MAX_VIDEO_CANDIDATES = 8;
 
 const TRACKING_CONTEXT = /data-faceplate-tracking-context="([^"]*)"/g;
 const PACKAGED_MEDIA_JSON = /packaged-media-json="([^"]*)"/g;
-const IMAGE_SRC = /\bsrc="(https:\/\/(?:i|preview)\.redd\.it\/[^"]+)"/g;
+const IMAGE_URL = /https:\/\/(?:i|preview)\.redd\.it\/[^"'\s<>\\]+/g;
 const TITLE_H1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i;
 const AUTHOR_LINK = /https:\/\/www\.reddit\.com\/user\/([A-Za-z0-9_-]{3,32})\//;
 
@@ -333,8 +333,11 @@ function imageCandidates(html: string, postUrl: string): { media: MediaCandidate
     slots.push(slot);
   };
   if (postUrl) add(postUrl);
-  IMAGE_SRC.lastIndex = 0;
-  for (const match of html.matchAll(IMAGE_SRC)) add(match[1]!);
+  // Scan the decoded page (not just src="..." attributes) so srcset/srcset
+  // image variants and JSON payloads expose the same preview URLs.
+  const decoded = decodeHtmlEntities(html);
+  IMAGE_URL.lastIndex = 0;
+  for (const match of decoded.matchAll(IMAGE_URL)) add(match[0]);
   const media: MediaCandidate[] = slots.slice(0, MAX_MEDIA_PER_POST).map((slot) => ({
     url: slot.direct ?? slot.fallback,
     kind: "image" as const,
