@@ -140,9 +140,30 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
     expect(wall.message).toContain("/accounts/login/");
 
     network.resetHandlers();
-    network.use(http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", () => HttpResponse.html("<!DOCTYPE html><html><body>Log in</body></html>")));
+    network.use(http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", () => HttpResponse.html(
+      '<html><body><form action="/accounts/login/ajax/"><input name="username"><input type="password"></form></body></html>',
+    )));
     await expect(resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE))
       .rejects.toMatchObject({ code: "access_denied", retryable: false });
+
+    network.resetHandlers();
+    network.use(http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", () => HttpResponse.html(
+      '<html><head><title>Checkpoint</title></head><body><div id="challenge"></div></body></html>',
+    )));
+    const challenged = await resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE).catch((caught) => caught);
+    expect(challenged).toMatchObject({ code: "access_denied", retryable: false });
+    expect(challenged.message).toContain("challenge/checkpoint page");
+
+    network.resetHandlers();
+    network.use(http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", () => HttpResponse.html(
+      '<html><body><script>window.__additionalDataLoaded("extra",{"shortcode_media":{"is_video":true,"video_url":"https://scontent.cdninstagram.com/session-page.mp4","owner":{"username":"pagecreator"},"edge_media_to_caption":{"edges":[{"node":{"text":"Page caption"}}]}}})</script></body></html>',
+    )));
+    const fromPage = await resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE);
+    expect(fromPage.media).toEqual([
+      { url: "https://scontent.cdninstagram.com/session-page.mp4", kind: "video", sourceField: "instagram_video" },
+    ]);
+    expect(fromPage.author).toBe("@pagecreator");
+    expect(fromPage.description).toBe("Page caption");
 
     network.resetHandlers();
     network.use(http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", () => info({

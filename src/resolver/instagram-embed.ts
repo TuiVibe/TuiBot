@@ -1,5 +1,5 @@
 import type { JsonObject } from "../lib/html.ts";
-import { isObject, jsonStringLiteral } from "../lib/json.ts";
+import { balancedObject, isObject, jsonStringLiteral } from "../lib/json.ts";
 import { cleanCaptionText } from "../lib/text.ts";
 import { OperationError } from "../lib/util.ts";
 import { validateInstagramMediaUrl } from "../sources/media-url.ts";
@@ -78,6 +78,11 @@ function shortcodeFromPath(pathname: string): string | null {
 function extractEmbedPost(html: string): EmbedPost | null {
   const shortcodeMedia = findShortcodeMedia(html);
   if (!shortcodeMedia) return null;
+  return parseShortcodeMediaNode(shortcodeMedia);
+}
+
+/** Shared parser for a GraphQL `shortcode_media` node (embed page or a session page). */
+export function parseShortcodeMediaNode(shortcodeMedia: JsonObject): EmbedPost {
   return {
     media: embedMedia(shortcodeMedia),
     author: embedAuthor(shortcodeMedia),
@@ -85,8 +90,19 @@ function extractEmbedPost(html: string): EmbedPost | null {
   };
 }
 
+/** Find the `contextJSON`-embedded GraphQL `shortcode_media` node in an HTML page. */
+export function shortcodeMediaFromHtml(html: string): JsonObject | null {
+  return findShortcodeMedia(html);
+}
+
 /** Decode the escaped `contextJSON` string literal that holds the GraphQL payload. */
 function findShortcodeMedia(html: string): JsonObject | null {
+  const fromContext = findContextJsonShortcodeMedia(html);
+  if (fromContext) return fromContext;
+  return findDirectShortcodeMedia(html);
+}
+
+function findContextJsonShortcodeMedia(html: string): JsonObject | null {
   const marker = "\"contextJSON\":";
   let cursor = 0;
   while (cursor < html.length) {
@@ -106,6 +122,29 @@ function findShortcodeMedia(html: string): JsonObject | null {
     }
     if (!isObject(parsed) || !isObject(parsed.gql_data) || !isObject(parsed.gql_data.shortcode_media)) continue;
     return parsed.gql_data.shortcode_media;
+  }
+  return null;
+}
+
+/** Find a raw `"shortcode_media": { ... }` JSON object embedded in a page. */
+function findDirectShortcodeMedia(html: string): JsonObject | null {
+  const marker = "\"shortcode_media\"";
+  let cursor = 0;
+  while (cursor < html.length) {
+    const index = html.indexOf(marker, cursor);
+    if (index < 0) return null;
+    cursor = index + marker.length;
+    const brace = html.indexOf("{", cursor);
+    if (brace < 0) return null;
+    if (!/^\s*:\s*$/.test(html.slice(cursor, brace))) continue;
+    const object = balancedObject(html, brace);
+    if (!object) continue;
+    try {
+      const parsed = JSON.parse(object) as unknown;
+      if (isObject(parsed)) return parsed;
+    } catch {
+      // Not a plain JSON object; keep scanning.
+    }
   }
   return null;
 }

@@ -4,6 +4,7 @@ import { MAX_MEDIA_PER_POST } from "../lib/limits.ts";
 import { cleanCaptionText } from "../lib/text.ts";
 import { OperationError, contentTypeOf, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { validateInstagramMediaUrl } from "../sources/media-url.ts";
+import { parseShortcodeMediaNode, shortcodeMediaFromHtml } from "./instagram-embed.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const SESSION_HOSTS = ["https://www.instagram.com", "https://i.instagram.com"];
@@ -12,7 +13,10 @@ const DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const MAX_RESPONSE_BYTES = 4_000_000;
 const MAX_DETAIL_CHARS = 320;
 const COOKIE_REJECTED = /checkpoint|challenge_required|login_required|require_login|not logged|need to log|log in|login/i;
-const RATE_LIMITED = /please wait|try again|rate.?limit|too many/i;
+const RATE_LIMITED = /please wait|rate.?limit|too many/i;
+const HTML_CHALLENGE = /challenge|checkpoint/i;
+const HTML_LOGIN = /accounts\/login|loginForm|name="username"|type="password"/i;
+const HTML_POST_DATA = /shortcode_media|"contextJSON"/;
 const LOGIN_WALL_PATH = /login|challenge|checkpoint|signin|accounts\/login/i;
 const SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -28,11 +32,15 @@ export function shortcodeToMediaId(code: string): string | null {
   return value > 0n ? value.toString() : null;
 }
 
-interface SessionOutcome {
-  post: ResolvedPost;
+interface SessionSuccess {
+  ok: true;
+  media: MediaCandidate[];
+  author?: string;
+  description?: string;
 }
 
 interface SessionFailure {
+  ok?: false;
   host: string;
   detail: string;
   cookieRejected: boolean;
@@ -77,28 +85,19 @@ export async function resolveInstagramSession(
   const failures: SessionFailure[] = [];
   for (const host of SESSION_HOSTS) {
     const attempt = await attemptSession(host, mediaId, code ?? "", cookieHeader, timeoutMs);
-    if ("post" in attempt) {
-      const item = attempt.post;
-      const media = sessionMedia(item);
-      if (!media.length) {
+    if (attempt.ok) {
+      if (!attempt.media.length) {
         failures.push({ host, detail: "no media in response", cookieRejected: false, retryable: false });
         continue;
       }
-      const truncated = media.length > MAX_MEDIA_PER_POST;
-      const user = isObject(item.user) ? item.user : null;
-      const username = user && typeof user.username === "string" && user.username ? `@${user.username}` : undefined;
-      const captionNode = isObject(item.caption) ? item.caption : null;
-      const description = cleanCaptionText(captionNode && typeof captionNode.text === "string" ? captionNode.text : undefined);
-      const outcome: SessionOutcome = {
-        post: {
-          link,
-          media: media.slice(0, MAX_MEDIA_PER_POST),
-          completeness: truncated ? "truncated" : "complete",
-          ...(username ? { author: username } : {}),
-          ...(description ? { description } : {}),
-        },
+      const truncated = attempt.media.length > MAX_MEDIA_PER_POST;
+      return {
+        link,
+        media: attempt.media.slice(0, MAX_MEDIA_PER_POST),
+        completeness: truncated ? "truncated" : "complete",
+        ...(attempt.author ? { author: attempt.author } : {}),
+        ...(attempt.description ? { description: attempt.description } : {}),
       };
-      return outcome.post;
     }
     failures.push(attempt);
   }
@@ -129,7 +128,7 @@ async function attemptSession(
   code: string,
   cookieHeader: string,
   timeoutMs: number,
-): Promise<{ post: JsonObject } | SessionFailure> {
+): Promise<SessionSuccess | SessionFailure> {
   const csrf = csrfTokenFromCookie(cookieHeader);
   const headers: Record<string, string> = {
     accept: "*/*",
@@ -189,9 +188,32 @@ async function attemptSession(
   const contentType = contentTypeOf(response);
   const raw = await readTextBounded(response, MAX_RESPONSE_BYTES);
   if (!/json/i.test(contentType) && raw.trimStart().startsWith("<")) {
-    // An HTML login/challenge page served with HTTP 200: Instagram did not
-    // accept the session for this request.
-    return { host, detail: "HTML page instead of JSON (login wall)", cookieRejected: true, retryable: false };
+    // An HTML page served with HTTP 200: Instagram did not hand back JSON.
+    // Classify what the page is (checkpoint / login / a page that still embeds
+    // the post data) without ever logging the page text itself.
+    const challenge = HTML_CHALLENGE.test(raw.slice(0, 40_000));
+    const login = HTML_LOGIN.test(raw.slice(0, 40_000));
+    if (HTML_POST_DATA.test(raw)) {
+      const node = shortcodeMediaFromHtml(raw);
+      if (node) {
+        const parsed = parseShortcodeMediaNode(node);
+        if (parsed.media.length) {
+          return {
+            ok: true,
+            media: parsed.media,
+            ...(parsed.author ? { author: parsed.author } : {}),
+            ...(parsed.description ? { description: parsed.description } : {}),
+          };
+        }
+      }
+    }
+    if (challenge) {
+      return { host, detail: "HTML challenge/checkpoint page", cookieRejected: true, retryable: false };
+    }
+    if (login) {
+      return { host, detail: "HTML login page", cookieRejected: true, retryable: false };
+    }
+    return { host, detail: `HTML page instead of JSON (${raw.length} bytes)`, cookieRejected: false, retryable: false };
   }
   let payload: unknown;
   try {
@@ -215,10 +237,36 @@ async function attemptSession(
       retryable: false,
     };
   }
-  const items = isObject(payload) && Array.isArray(payload.items) ? payload.items : [];
-  const item = items.find(isObject);
+  const items = isObject(payload) ? payload.items : null;
+  // `?__a=1` style responses wrap the node as `items[].media_or_ad`.
+  const item = Array.isArray(items) ? findSessionItem(items) : null;
   if (!item) return { host, detail: "no item in response", cookieRejected: false, retryable: false };
-  return { post: item };
+  return {
+    ok: true,
+    media: sessionMedia(item),
+    ...(sessionAuthor(item) ? { author: sessionAuthor(item) } : {}),
+    ...(sessionDescription(item) ? { description: sessionDescription(item) } : {}),
+  };
+}
+
+function findSessionItem(items: unknown[]): JsonObject | null {
+  for (const entry of items) {
+    if (!isObject(entry)) continue;
+    if (isObject(entry.media_or_ad)) return entry.media_or_ad;
+    return entry;
+  }
+  return null;
+}
+
+function sessionAuthor(item: JsonObject): string | undefined {
+  const user = isObject(item.user) ? item.user : null;
+  const username = user && typeof user.username === "string" && user.username ? user.username : undefined;
+  return username ? `@${username}` : undefined;
+}
+
+function sessionDescription(item: JsonObject): string | undefined {
+  const captionNode = isObject(item.caption) ? item.caption : null;
+  return cleanCaptionText(captionNode && typeof captionNode.text === "string" ? captionNode.text : undefined);
 }
 
 function hostLabel(host: string): string {
