@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       facebook_link:
-        description: Optional public Facebook link to diagnose Telegram media delivery (test media is sent briefly to the admin chat and deleted)
+        description: Optional public link (Facebook/Instagram/Threads/TikTok/X) to diagnose Telegram media delivery (test media is sent briefly to the allowlisted group and deleted)
+        required: false
+        default: ""
+      probe_urls:
+        description: Optional comma-separated allowlisted URLs the Worker fetches itself to report egress status
         required: false
         default: ""
 
@@ -34,6 +38,7 @@ jobs:
         run: node scripts/ci/diagnose-worker.mjs
         env:
           DIAGNOSE_LINK: ${{ inputs.facebook_link }}
+          DIAGNOSE_PROBE: ${{ inputs.probe_urls }}
           TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}

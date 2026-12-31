@@ -241,6 +241,35 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     expect(payload.probe).toMatchObject({ status: 200, contentType: "image/jpeg" });
   });
 
+  it("reports allowlisted egress probe results on the diagnostic route", async () => {
+    network.use(
+      http.get("https://www.facebook.com/share/p/1DemoGrpDd/", () => HttpResponse.html(
+        '<meta property="og:title" content="Diagnostic Author | Facebook"><meta property="og:image" content="https://scontent.xx.fbcdn.net/diag.jpg?sig=1">',
+      )),
+      http.all("https://scontent.xx.fbcdn.net/diag.jpg?sig=1", () => new HttpResponse(null, {
+        status: 200,
+        headers: { "content-type": "image/jpeg", "content-length": "1234" },
+      })),
+      http.get("https://www.instagram.com/p/SynthPost001/embed/", () => HttpResponse.html("<html>embed</html>")),
+    );
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/facebook", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+      body: JSON.stringify({
+        link: "https://www.facebook.com/share/p/1DemoGrpDd/",
+        probe: ["https://www.instagram.com/p/SynthPost001/embed/", "public:https://example.com/probe"],
+      }),
+    }), testEnv, ctx);
+    expect(response.status).toBe(200);
+    const payload = await response.json() as { egress: { url: string; ua?: string; status?: number; error?: string }[] };
+    await waitOnExecutionContext(ctx);
+    expect(payload.egress).toEqual([
+      { url: "https://www.instagram.com/p/SynthPost001/embed/", ua: "bot", status: 200, location: null, contentType: "text/html" },
+      { url: "https://example.com/probe", error: "host_not_allowed" },
+    ]);
+  });
+
   it("rejects unrecognized links on the diagnostic route", async () => {
     const ctx = createExecutionContext();
     const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/facebook", {

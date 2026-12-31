@@ -7,12 +7,15 @@ if (!rawLink) {
 }
 const origin = (process.env.DIAGNOSE_WORKER_ORIGIN || "https://tui-bot.example.workers.dev").replace(/\/+$/, "");
 const secret = required("TELEGRAM_WEBHOOK_SECRET");
+// Optional comma-separated allowlisted URLs the Worker fetches itself to show
+// what this Cloudflare egress actually receives (prefix `public:` switches to PUBLIC_BOT_UA).
+const probeList = (process.env.DIAGNOSE_PROBE || "").split(",").map((value) => value.trim()).filter(Boolean);
 
-// 1. Ask the deployed Worker what it actually gets from Facebook.
+// 1. Ask the deployed Worker what it actually gets from the link's provider.
 const response = await fetch(`${origin}/diag/facebook`, {
   method: "POST",
   headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
-  body: JSON.stringify({ link: rawLink, send: true }),
+  body: JSON.stringify({ link: rawLink, send: true, ...(probeList.length ? { probe: probeList } : {}) }),
   signal: AbortSignal.timeout(180_000),
 });
 const payload = await response.json().catch(() => null);
@@ -40,6 +43,7 @@ console.log(JSON.stringify({
   probe: payload.probe ?? null,
   probed: payload.probed ?? null,
   workerSend: payload.workerSend ?? null,
+  egress: payload.egress ?? null,
 }, null, 2));
 
 // The Worker-side publish check exercises the exact production publisher from

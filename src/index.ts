@@ -1,5 +1,7 @@
 import { isAdmin, runtimeConfig } from "./config.ts";
+import { normalizeHost } from "./lib/host.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
+import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./sources/shared.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure } from "./jobs/process.ts";
 import { DOWNLOAD_FAILED_TEXT, telegramJson } from "./telegram/client.ts";
@@ -65,9 +67,9 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
     return new Response("Not found", { status: 404 });
   }
   const raw = await readTextBounded(request, 8_000);
-  let body: { link?: unknown; send?: unknown };
+  let body: { link?: unknown; send?: unknown; probe?: unknown };
   try {
-    body = JSON.parse(raw) as { link?: unknown; send?: unknown };
+    body = JSON.parse(raw) as { link?: unknown; send?: unknown; probe?: unknown };
   } catch {
     return new Response("Bad request", { status: 400 });
   }
@@ -185,7 +187,54 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
       }
     }
   }
-  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe, probed, workerSend });
+  const egress = await probeEgress(body.probe);
+  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe, probed, workerSend, egress });
+}
+
+// Only public resolver hosts may be probed by the secret-protected diagnostic
+// route; this keeps the endpoint from becoming an arbitrary egress proxy.
+const EGRESS_PROBE_HOSTS = new Set([
+  "instagram.com", "www.instagram.com", "m.instagram.com",
+  "oginstagram.com", "www.oginstagram.com",
+  "instagramfix.com", "www.instagramfix.com",
+  "ddinstagram.com", "www.ddinstagram.com", "kkinstagram.com",
+  "facebook.com", "www.facebook.com", "facebed.com",
+  "threads.com", "www.threads.com", "fzthreads.com", "viewthreads.com",
+  "tiktok.com", "www.tiktok.com", "tnktok.com", "tiktokez.com", "embedez.com",
+]);
+
+async function probeEgress(input: unknown): Promise<Record<string, unknown>[]> {
+  if (!Array.isArray(input)) return [];
+  const entries = input.filter((value): value is string => typeof value === "string" && value.length <= 1_000).slice(0, 10);
+  return Promise.all(entries.map(async (entry) => {
+    const [mode, rawUrl] = entry.startsWith("public:") ? ["public", entry.slice(7)] : ["bot", entry];
+    let target: URL;
+    try {
+      target = new URL(rawUrl);
+    } catch {
+      return { url: rawUrl, error: "invalid_url" };
+    }
+    if (target.protocol !== "https:" || !EGRESS_PROBE_HOSTS.has(normalizeHost(target.hostname))) {
+      return { url: rawUrl, error: "host_not_allowed" };
+    }
+    try {
+      const response = await fetch(target, {
+        headers: { "user-agent": mode === "public" ? PUBLIC_BOT_UA : TELEGRAM_BOT_UA, accept: "text/html" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(12_000),
+      });
+      await response.body?.cancel().catch(() => {});
+      return {
+        url: rawUrl,
+        ua: mode,
+        status: response.status,
+        location: response.headers.get("location"),
+        contentType: (response.headers.get("content-type") || "").split(";")[0],
+      };
+    } catch (error) {
+      return { url: rawUrl, ua: mode, error: error instanceof Error ? error.name : "fetch_error" };
+    }
+  }));
 }
 
 async function handleTelegram(request: Request, env: Env): Promise<Response> {
