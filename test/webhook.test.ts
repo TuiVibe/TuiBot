@@ -5,6 +5,7 @@ import worker from "../src/index.ts";
 import { network } from "./network.ts";
 import { testEnv, queuedMessages, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
+import { GOLD_API_URL, GOLD_COMMAND_ERROR_TEXT } from "../src/commands/giavang.ts";
 
 beforeEach(() => {
   resetQueueMock();
@@ -279,5 +280,140 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     }), testEnv, ctx);
     expect(response.status).toBe(400);
     await waitOnExecutionContext(ctx);
+  });
+});
+
+describe("Gold price command /giavang", () => {
+  function goldPayload() {
+    return {
+      success: true,
+      time: "12:30",
+      date: "2026-12-31",
+      prices: {
+        XAUUSD: { buy: 3565.59, sell: 3566.22, currency: "USD" },
+        SJL1L10: { buy: 129100000, sell: 133100000, currency: "VND" },
+        SJ9999: { buy: 128900000, sell: 132900000, currency: "VND" },
+        DOHCML: { buy: 129200000, sell: 133200000, currency: "VND" },
+        DOHNL: { buy: 129200000, sell: 133200000, currency: "VND" },
+        DOJINHTV: { buy: 128500000, sell: 133000000, currency: "VND" },
+        BT9999NTT: { buy: 129600000, sell: 133600000, currency: "VND" },
+        PQHNVM: { buy: 129100000, sell: 133100000, currency: "VND" },
+        PQHN24NTT: { buy: 129100000, sell: 132600000, currency: "VND" },
+        VNGSJC: { buy: 128500000, sell: 132500000, currency: "VND" },
+      },
+    };
+  }
+
+  const sendMessageUrl = "https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage";
+
+  it("replies to /giavang in the same group topic and to the command message for any member", async () => {
+    const update = groupUpdate(503_000, 89);
+    update.message.text = "/giavang";
+    let payload: Record<string, any> = {};
+    network.use(
+      http.get(GOLD_API_URL, () => HttpResponse.json(goldPayload())),
+      http.post(sendMessageUrl, async ({ request }) => {
+        payload = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 900 } });
+      }),
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(payload).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 89,
+      reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(String(payload.text)).toContain("🥇✨ GIÁ VÀNG HÔM NAY ✨🥇");
+    expect(String(payload.text)).toContain("🌍 Giá vàng thế giới");
+    expect(String(payload.text)).toContain("3.565,59 USD/oz");
+    expect(String(payload.text)).toContain("🥇 SJC 9999");
+    expect(String(payload.text)).toContain("129.100.000 đ");
+    expect(String(payload.text)).toContain("✨ PNJ 24K");
+    expect(String(payload.text)).not.toContain("VN Gold");
+  });
+
+  it("accepts the bot-mentioned command with leading spaces and ignores unrelated chats", async () => {
+    const update = groupUpdate(503_001, 90);
+    update.message.text = "  /giavang@tuibot_lite_bot  ";
+    let payload: Record<string, any> = {};
+    network.use(
+      http.get(GOLD_API_URL, () => HttpResponse.json(goldPayload())),
+      http.post(sendMessageUrl, async ({ request }) => {
+        payload = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 901 } });
+      }),
+    );
+    await callWebhook(update);
+    expect(payload.reply_parameters).toMatchObject({ message_id: update.message.message_id });
+    expect(payload.message_thread_id).toBe(90);
+  });
+
+  it("ignores /giavang in chats outside the allowlist without calling the API", async () => {
+    const update = groupUpdate(503_002, 91);
+    update.message.chat.id = -1009999999999;
+    update.message.text = "/giavang";
+    let apiCalled = false;
+    let sent = false;
+    network.use(
+      http.get(GOLD_API_URL, () => { apiCalled = true; return HttpResponse.json(goldPayload()); }),
+      http.post(sendMessageUrl, () => { sent = true; return HttpResponse.json({ ok: true, result: { message_id: 1 } }); }),
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(apiCalled).toBe(false);
+    expect(sent).toBe(false);
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("replies with the friendly failure text when the gold API fails", async () => {
+    const update = groupUpdate(503_003, 92);
+    update.message.text = "/giavang";
+    let payload: Record<string, any> = {};
+    network.use(
+      http.get(GOLD_API_URL, () => new HttpResponse(null, { status: 500 })),
+      http.post(sendMessageUrl, async ({ request }) => {
+        payload = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 902 } });
+      }),
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(payload.text).toBe(GOLD_COMMAND_ERROR_TEXT);
+    expect(payload.reply_parameters).toEqual({
+      message_id: update.message.message_id,
+      allow_sending_without_reply: true,
+    });
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("answers /giavang from any private user by replying to their message", async () => {
+    const update = privateAdminUpdate(987_654_321, "/giavang", 503_004);
+    let payload: Record<string, any> = {};
+    network.use(
+      http.get(GOLD_API_URL, () => HttpResponse.json(goldPayload())),
+      http.post(sendMessageUrl, async ({ request }) => {
+        payload = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 903 } });
+      }),
+    );
+    await callWebhook(update);
+    expect(payload.chat_id).toBe("987654321");
+    expect(payload.reply_parameters).toMatchObject({ message_id: update.message.message_id });
+    expect(String(payload.text)).toContain("Giá vàng thế giới");
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("does not trigger gold prices for ordinary group messages or other commands", async () => {
+    const update = groupUpdate(503_005, 93);
+    update.message.text = "xem gia vang hom nay /giavang khong";
+    let apiCalled = false;
+    let sent = false;
+    network.use(
+      http.get(GOLD_API_URL, () => { apiCalled = true; return HttpResponse.json(goldPayload()); }),
+      http.post(sendMessageUrl, () => { sent = true; return HttpResponse.json({ ok: true, result: { message_id: 1 } }); }),
+    );
+    await callWebhook(update);
+    expect(apiCalled).toBe(false);
+    expect(sent).toBe(false);
+    expect(queuedMessages()).toHaveLength(0);
   });
 });

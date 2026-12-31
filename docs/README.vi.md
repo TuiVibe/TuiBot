@@ -14,6 +14,7 @@ Mỗi khi user nhắn link công khai được hỗ trợ trong group forum Tele
 - Nếu lỗi, bot hiện `❌ Không tải được nội dung.` kèm lý do ngắn.
 - Chỉ nội dung công khai (không đăng nhập/cookie); video chỉ gửi bằng URL tới 20 MiB. Không có database, không chống trùng: đăng lại link hoặc Telegram/Queue retry có thể gửi media lần nữa. Lệnh admin chỉ `/start`, `/help` trong chat riêng.
 - Runtime là **TypeScript + Cloudflare Workers Free + Queues**. Test, tạo tài nguyên, deploy và set webhook đều chạy trên **GitHub Actions**; không cần build local.
+- **Lệnh giá vàng:** mọi user có thể nhắn `/giavang` trong group được allowlist (hoặc chat riêng), bot sẽ reply đúng tin nhắn đó với bảng giá trang trí emoji lấy từ [vang.today](https://www.vang.today/vi/api): vàng thế giới (XAU/USD), SJC 9999, SJC Vàng nhẫn, DOJI HCM, DOJI Hà Nội, DOJI Nữ Trang, Bảo Tín 9999, PNJ Hà Nội và PNJ 24K (giá mua vào/bán ra, gọi API mới mỗi lần và xử lý nền để webhook luôn nhanh).
 
 ## Cấu hình một lần
 

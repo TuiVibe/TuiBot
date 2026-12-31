@@ -14,6 +14,7 @@ Whenever a user sends a supported public link in an allowed Telegram forum group
 - On failure it shows `❌ Không tải được nội dung.` with a short reason.
 - Public content only (no login/cookies); video is sent by URL only up to 20 MiB. No database, no dedupe: reposting a link or a Telegram/Queue retry can publish the media again. Admin commands are private `/start` and `/help` only.
 - Runtime is **TypeScript + Cloudflare Workers Free + Queues**. Tests, provisioning, deploy and webhook setup all run in **GitHub Actions**; no local build is needed.
+- **Gold price command:** any user can type `/giavang` in an allowlisted group (or private chat) and the bot replies to that message with a decorated price board from [vang.today](https://www.vang.today/vi/api): world gold (XAU/USD), SJC 9999, SJC Vàng nhẫn, DOJI HCM, DOJI Hà Nội, DOJI Nữ Trang, Bảo Tín 9999, PNJ Hà Nội and PNJ 24K (buy/sell prices, refreshed from the API on each request and processed in the background so the webhook stays fast).
 
 ## One-time setup
 

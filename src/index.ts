@@ -2,6 +2,8 @@ import { isAdmin, runtimeConfig } from "./config.ts";
 import { normalizeHost } from "./lib/host.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
 import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./sources/shared.ts";
+import { parseTelegramCommand } from "./commands/command.ts";
+import { fetchGoldPriceMessage, GOLD_COMMAND_ERROR_TEXT, GOLD_COMMAND_NAME } from "./commands/giavang.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure } from "./jobs/process.ts";
 import { DOWNLOAD_FAILED_TEXT, telegramJson } from "./telegram/client.ts";
@@ -16,7 +18,7 @@ import { resolveMedia } from "./media/probe.ts";
 const MAX_QUEUE_ATTEMPTS = 4; // initial delivery + max_retries (3) from wrangler.template.jsonc
 
 const worker: ExportedHandler<Env, LinkJob> = {
-  fetch: async (request: Request<unknown, IncomingRequestCfProperties<unknown>>, env: Env): Promise<Response> => {
+  fetch: async (request: Request<unknown, IncomingRequestCfProperties<unknown>>, env: Env, ctx?: ExecutionContext): Promise<Response> => {
     try {
       const url = new URL(request.url);
       if (url.pathname === "/healthz") {
@@ -26,7 +28,7 @@ const worker: ExportedHandler<Env, LinkJob> = {
         return request.method === "POST" ? await handleDiagFacebook(request, env) : new Response("Method not allowed", { status: 405 });
       }
       if (url.pathname !== "/telegram/webhook") return new Response("Not found", { status: 404 });
-      return await handleTelegram(request, env);
+      return await handleTelegram(request, env, ctx);
     } catch (error) {
       console.error("Worker request failed", safePublicError(error));
       return new Response("Internal error", { status: 500 });
@@ -237,7 +239,7 @@ async function probeEgress(input: unknown): Promise<Record<string, unknown>[]> {
   }));
 }
 
-async function handleTelegram(request: Request, env: Env): Promise<Response> {
+async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const config = runtimeConfig(env);
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
   if (!(await verifySecret(request.headers.get("x-telegram-bot-api-secret-token"), env.TELEGRAM_WEBHOOK_SECRET))) {
@@ -255,11 +257,22 @@ async function handleTelegram(request: Request, env: Env): Promise<Response> {
   const message = update.message;
   if (!message || !Number.isSafeInteger(message.message_id) || !Number.isSafeInteger(message.chat?.id)) return new Response("OK");
   if (message.chat.type === "private") {
-    const command = commandFromMessage(message);
-    if (command) await adminCommand(env, message, command, config.adminUserId);
+    const command = parseTelegramCommand(message.text);
+    if (command?.name === GOLD_COMMAND_NAME) {
+      scheduleGoldReply(env, message, ctx);
+      return new Response("OK");
+    }
+    if (command && (command.name === "start" || command.name === "help")) {
+      await adminCommand(env, message, command.name, config.adminUserId);
+    }
     return new Response("OK");
   }
   if (message.chat.type !== "group" && message.chat.type !== "supergroup" || !config.allowedChats.has(String(message.chat.id))) return new Response("OK");
+  const command = parseTelegramCommand(message.text ?? message.caption);
+  if (command?.name === GOLD_COMMAND_NAME) {
+    scheduleGoldReply(env, message, ctx);
+    return new Response("OK");
+  }
   const links = extractSocialLinks(message);
   const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
   if (!links.length) {
@@ -283,24 +296,36 @@ async function handleTelegram(request: Request, env: Env): Promise<Response> {
   return new Response("OK");
 }
 
-function commandFromMessage(message: TelegramMessage): string | null {
-  const text = message.text?.trim();
-  if (!text) return null;
-  const match = text.match(/^\/(?:start|help)(?:@[A-Za-z0-9_]+)?(?:\s|$)/i);
-  if (!match) return null;
-  const command = match[0].trim().split("@")[0]!.toLowerCase();
-  return `${command} ${text.slice(match[0].length).trim()}`.trim();
+/** Run the gold-price reply in the background so the webhook returns immediately. */
+function scheduleGoldReply(env: Env, message: TelegramMessage, ctx?: ExecutionContext): void {
+  const task = replyGoldPrices(env, message).catch((error) => {
+    console.error("Gold price reply failed", safePublicError(error));
+  });
+  if (ctx) ctx.waitUntil(task);
+  else void task;
 }
 
-async function adminCommand(env: Env, message: TelegramMessage, text: string, adminId: number): Promise<void> {
+/** Reply to the command message (same topic) with decorated gold prices; any user may invoke it. */
+async function replyGoldPrices(env: Env, message: TelegramMessage): Promise<void> {
+  let text: string;
+  try {
+    text = await fetchGoldPriceMessage();
+  } catch (error) {
+    console.error("Gold price command failed", error instanceof OperationError ? error.code : safePublicError(error));
+    text = GOLD_COMMAND_ERROR_TEXT;
+  }
+  const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+  await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, text).catch(() => undefined);
+}
+
+async function adminCommand(env: Env, message: TelegramMessage, command: string, adminId: number): Promise<void> {
   if (!isAdmin(message, adminId)) return;
-  const [command] = text.split(/\s+/, 2);
-  if (command === "/start" || command === "/help") {
+  if (command === "start" || command === "help") {
     const topic = { chatId: String(message.chat.id), threadId: null };
     await sendTopicMessage(
       env.TELEGRAM_BOT_TOKEN,
       topic,
-      "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel.",
+      "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nGõ /giavang để xem giá vàng.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel.",
     );
   }
 }

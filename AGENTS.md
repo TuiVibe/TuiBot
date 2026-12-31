@@ -132,6 +132,7 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 - `src/resolver/` — provider resolvers and `index.ts` fallback chains.
 - `src/media/probe.ts` — media type/size validation, bounded-concurrency photo probes and HD→SD video selection.
 - `src/telegram/` — `client.ts`, `presentation.ts` (caption/reply fields), `publisher.ts` (placeholder, replies, albums/videos, edit/delete).
+- `src/commands/` — `command.ts` parses Telegram `/command[@bot]` text; `giavang.ts` fetches vang.today gold prices, validates/parses both API shapes, and formats the emoji price board for `/giavang` (group allowlisted or any private chat, dispatched via `ctx.waitUntil`).
 - `scripts/ci/`, `.github/workflows/` — GitHub-only validation, resource discovery, deploy, webhook verification and diagnostics.
 - `test/`, `test-ci/` — Workers Vitest and deployment rehearsal tests with mocked network/Queues.
 - `docs/performance.md` — performance bottlenecks, module grouping and regression rules; `docs/acceptance.md` — live checks.
