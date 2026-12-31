@@ -4,6 +4,7 @@ import { resolveFxtiktok } from "../src/resolver/fxtiktok.ts";
 import { resolveEmbedEz } from "../src/resolver/embedez.ts";
 import { resolvePost } from "../src/resolver/index.ts";
 import { resolveTikTokShortLink } from "../src/resolver/tiktok-short.ts";
+import { resolveTikwm } from "../src/resolver/tikwm.ts";
 import { limitationMessage } from "../src/telegram/client.ts";
 import type { ResolverTrace } from "../src/resolver/index.ts";
 import { resolveMedia } from "../src/media/probe.ts";
@@ -107,6 +108,7 @@ describe("TikTok resolvers", () => {
       http.get("https://tiktokez.com/@nasa/video/7499999999999999998", () => HttpResponse.html(
         '<meta property="og:title" content="Post unavailable | EmbedEZ"><meta property="og:description" content="This post is private or was deleted.">',
       )),
+      http.all(/tikwm\.com/, () => HttpResponse.json({ code: -1, msg: "Url parsing is failed!" })),
     );
     await expect(resolvePost(link, "https://facebed.com")).rejects.toMatchObject({ code: "access_denied" });
   });
@@ -140,7 +142,7 @@ describe("TikTok resolvers", () => {
     let called = false;
     network.use(
       http.get("https://www.tiktok.com/t/SoundCode01", () => HttpResponse.redirect("https://www.tiktok.com/music/demo-sound-7722081190169791250?_d=sec", 301)),
-      http.all(/tnktok\.com|tiktokez\.com|embedez\.com/, () => { called = true; return HttpResponse.html(""); }),
+      http.all(/tnktok\.com|tiktokez\.com|embedez\.com|tikwm\.com/, () => { called = true; return HttpResponse.html(""); }),
     );
     await expect(resolvePost(link, "https://facebed.com")).rejects.toMatchObject({
       code: "sound_page",
@@ -194,5 +196,103 @@ describe("TikTok resolvers", () => {
     expect(post.media).toEqual([
       { url: "https://embedez.com/api/v2/redirect/key?path=content.media.0.source", kind: "image", sourceField: "tiktok_photo" },
     ]);
+  });
+
+  it("resolves a TikTok video through the tikwm fallback (HD rendition first)", async () => {
+    const link = tiktokLink("/@demo_clip/video/7000000000000000001");
+    let seenUrl = "";
+    network.use(http.get("https://www.tikwm.com/api/", ({ request }) => {
+      seenUrl = new URL(request.url).searchParams.get("url") || "";
+      return HttpResponse.json({
+        code: 0,
+        msg: "success",
+        data: {
+          title: "Demo TikTok caption #fyp",
+          author: { unique_id: "demo_clip", nickname: "DemoClip" },
+          hdplay: "https://v16m.tiktokcdn-us.com/hd/demo.mp4",
+          play: "https://v16m.tiktokcdn-us.com/sd/demo.mp4",
+          wmplay: "https://v16m.tiktokcdn-us.com/wm/demo.mp4",
+          width: 576, height: 1024,
+        },
+      });
+    }));
+    const post = await resolveTikwm(link);
+    expect(seenUrl).toBe("https://www.tiktok.com/@demo_clip/video/7000000000000000001");
+    expect(post.author).toBe("DemoClip (@demo_clip)");
+    expect(post.description).toBe("Demo TikTok caption #fyp");
+    expect(post.completeness).toBe("complete");
+    expect(post.media).toEqual([
+      { url: "https://v16m.tiktokcdn-us.com/hd/demo.mp4", kind: "video", sourceField: "tiktok_video", width: 576, height: 1024 },
+      { url: "https://v16m.tiktokcdn-us.com/sd/demo.mp4", kind: "video", sourceField: "tiktok_video", width: 576, height: 1024 },
+    ]);
+  });
+
+  it("resolves a TikTok photo slideshow through tikwm images and drops unknown hosts", async () => {
+    const link = tiktokLink("/@demo_user/photo/7000000000000000009", "photo_post");
+    network.use(http.get("https://www.tikwm.com/api/", () => HttpResponse.json({
+      code: 0,
+      msg: "success",
+      data: {
+        title: "Demo slideshow",
+        author: { unique_id: "demo_user" },
+        images: [
+          "https://v16m.tiktokcdn-us.com/img/one.jpg",
+          "https://evil.example/img/two.jpg",
+          "https://v16m.tiktokcdn-us.com/img/one.jpg",
+          "https://v16m.tiktokcdn-us.com/img/three.jpg",
+        ],
+      },
+    })));
+    const post = await resolveTikwm(link);
+    expect(post.author).toBe("@demo_user");
+    expect(post.media).toEqual([
+      { url: "https://v16m.tiktokcdn-us.com/img/one.jpg", kind: "image", sourceField: "tiktok_photo" },
+      { url: "https://v16m.tiktokcdn-us.com/img/three.jpg", kind: "image", sourceField: "tiktok_photo" },
+    ]);
+  });
+
+  it("reports no_media when tikwm returns a non-zero code or an invalid body", async () => {
+    const link = tiktokLink("/@demo_clip/video/7000000000000000001");
+    network.use(http.get("https://www.tikwm.com/api/", () => HttpResponse.json({ code: -1, msg: "Url parsing is failed!" })));
+    await expect(resolveTikwm(link)).rejects.toMatchObject({ code: "no_media", retryable: false });
+
+    network.resetHandlers();
+    network.use(http.get("https://www.tikwm.com/api/", () => HttpResponse.html("<html>nope</html>")));
+    await expect(resolveTikwm(link)).rejects.toMatchObject({ code: "no_media", retryable: false });
+
+    network.resetHandlers();
+    network.use(http.get("https://www.tikwm.com/api/", () => HttpResponse.json({ code: 0, data: { title: "no media" } })));
+    await expect(resolveTikwm(link)).rejects.toMatchObject({ code: "no_media", retryable: false });
+
+    network.resetHandlers();
+    network.use(http.get("https://www.tikwm.com/api/", () => new HttpResponse(null, { status: 403 })));
+    await expect(resolveTikwm(link)).rejects.toMatchObject({ code: "access_denied", retryable: false });
+  });
+
+  it("falls back to tikwm when FxTikTok says unavailable and EmbedEZ only shows its landing page", async () => {
+    const link = tiktokLink("/@demo_clip/video/7000000000000000001");
+    network.use(
+      http.get("https://tnktok.com/@demo_clip/video/7000000000000000001", () => new HttpResponse(null, { status: 404 })),
+      http.get("https://tiktokez.com/@demo_clip/video/7000000000000000001", () => HttpResponse.html(
+        '<meta property="og:title" content="Download TikTok, Twitter &amp; Reddit Videos Online | EmbedEZ">' +
+        '<meta property="og:description" content="Paste a TikTok link to download the video.">' +
+        '<meta property="og:image" content="https://embedez.com/pic/share/og-default-1200x630.png">',
+      )),
+      http.get("https://www.tikwm.com/api/", () => HttpResponse.json({
+        code: 0,
+        msg: "success",
+        data: {
+          title: "Demo fallback caption",
+          author: { unique_id: "demo_clip", nickname: "DemoClip" },
+          hdplay: "https://v16m.tiktokcdn-us.com/hd/fallback.mp4",
+          play: "https://v16m.tiktokcdn-us.com/sd/fallback.mp4",
+        },
+      })),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(link, "https://facebed.com", trace);
+    expect(post.media[0]).toMatchObject({ url: "https://v16m.tiktokcdn-us.com/hd/fallback.mp4", kind: "video" });
+    expect(post.author).toBe("DemoClip (@demo_clip)");
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual(["fxtiktok:false", "embedez:false", "tikwm:true"]);
   });
 });

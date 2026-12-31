@@ -127,7 +127,7 @@ describe("Queue job placeholder replacement", () => {
     const shortUrl = "https://www.tiktok.com/t/SoundCode99";
     network.use(
       http.get(shortUrl, () => HttpResponse.redirect("https://www.tiktok.com/music/demo-sound-7722081190169791250?_d=sec", 301)),
-      http.all(/tnktok\.com|tiktokez\.com|embedez\.com/, () => {
+      http.all(/tnktok\.com|tiktokez\.com|embedez\.com|tikwm\.com/, () => {
         throw new Error("Service resolvers must not be called for a TikTok sound page");
       }),
       http.post(`https://api.telegram.org/bot${TOKEN}/editMessageText`, async ({ request }) => {

@@ -49,7 +49,7 @@ src/
     index.ts            chọn chuỗi resolver/fallback theo provider
     facebed.ts, facebook-direct.ts, oginstagram.ts, instagramfix.ts, toinstagram.ts, instagram-session.ts,
     instagram-direct.ts, threads-direct.ts, fzthreads.ts, viewthreads.ts, threads-session.ts,
-    tiktok-short.ts, fxtiktok.ts, embedez.ts, fxembed.ts, vxtwitter.ts, twitter-direct.ts, reddit-embed.ts
+    tiktok-short.ts, fxtiktok.ts, embedez.ts, tikwm.ts, fxembed.ts, vxtwitter.ts, twitter-direct.ts, reddit-embed.ts
   i18n/
     index.ts            notice()/parseNoticeLanguage()/noticePrefixes() + catalogs locales/*.json (en mặc định, vi)
 ```
@@ -190,6 +190,11 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 - Mặc định tiếng Anh khi `BOT_LANGUAGE` trống hoặc không hỗ trợ (`parseNoticeLanguage` không bao giờ ném lỗi nên webhook/job không hỏng vì cấu hình ngôn ngữ). `validate-setup.mjs` chặn giá trị sai trước khi upload; log chỉ in trạng thái, không in giá trị secret.
 - Ngôn ngữ được truyền tường minh (`RuntimeConfig.noticeLanguage` → tham số `language` của các hàm tạo thông báo) thay vì biến toàn cục, an toàn khi nhiều request/job chạy xen kẽ trong cùng isolate.
 - `noticePrefixes()` sinh danh sách tiền tố nhận diện thông báo từ mọi catalog (cộng danh sách legacy tiếng Việt trong `ai/chat.ts` để tin nhắn cũ trước khi đổi ngôn ngữ vẫn bị coi là thông báo, không kích hoạt AI khi reply). Thêm ngôn ngữ không cần sửa logic nhận diện.
+
+### 2.18 TikTok bằng tikwm khi FxTikTok/EmbedEZ chịu thua
+
+- Một số bài TikTok (ví dụ bài có tiếng gốc) bị FxTikTok trả “Video unavailable” (404) và EmbedEZ chỉ trả trang giới thiệu → hết đường công khai. Trang TikTok chính thức có dữ liệu (`__UNIVERSAL_DATA_FOR_REHYDRATION__` → `webapp.video-detail.itemInfo.itemStruct`) nhưng URL phát video trên `v16/v19-webapp-prime.tiktok.com` và `*.tiktokcdn*.com` (newkey) trả 403 nếu thiếu header `Referer: https://www.tiktok.com/` — Telegram không gửi Referer khi tải URL, nên không thể đăng trực tiếp URL đó. (Đo thực tế: không Referer → 403 với mọi UA; có Referer → 206/200 MP4 hợp lệ.)
+- `src/resolver/tikwm.ts` (fallback cuối sau `fxtiktok` → `embedez`) gọi 1 request JSON `https://www.tikwm.com/api/?url=<bài>&hd=1`, nhận `hdplay`/`play` trên `v16m.tiktokcdn-us.com` — tải được bằng UA Telegram không cần Referer (206 `video/mp4`), hoặc `images[]` cho bài ảnh. 1 request cho mỗi bài chỉ khi hai resolver trước thất bại; allowlist media thêm `tikwm.com`, egress host thêm `www.tikwm.com`.
 
 ## 3. Giới hạn mạng và Queue cần nhớ
 

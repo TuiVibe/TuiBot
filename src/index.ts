@@ -442,7 +442,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "ddinstagram.com", "www.ddinstagram.com", "kkinstagram.com",
   "facebook.com", "www.facebook.com", "facebed.com",
   "threads.com", "www.threads.com", "threads.net", "www.threads.net", "fzthreads.com", "viewthreads.com",
-  "tiktok.com", "www.tiktok.com", "tnktok.com", "tiktokez.com", "embedez.com",
+  "tiktok.com", "www.tiktok.com", "tnktok.com", "tiktokez.com", "embedez.com", "www.tikwm.com", "tikwm.com",
   "x.com", "www.x.com", "api.x.com", "cdn.syndication.twimg.com", "abs.twimg.com",
   "api.fxtwitter.com", "api.vxtwitter.com", "api.fixvx.com", "pbs.twimg.com", "video.twimg.com",
   "reddit.com", "www.reddit.com", "embed.reddit.com", "redd.it", "i.redd.it", "preview.redd.it", "packaged-media.redd.it", "v.redd.it",

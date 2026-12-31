@@ -23,7 +23,7 @@ function hostAllowed(hostname: string, domains: readonly string[]): boolean {
 const FACEBOOK_CDN = ["fbcdn.net"];
 const INSTAGRAM_SOURCES = ["instagramfix.com", "toinstagram.com", "oginstagram.com", "cdninstagram.com", "fbcdn.net"];
 const THREADS_SOURCES = ["fzthreads.com", "viewthreads.com", "cdninstagram.com", "fbcdn.net"];
-const TIKTOK_SOURCES = ["tnktok.com", "tiktokez.com", "embedez.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokv.com"];
+const TIKTOK_SOURCES = ["tnktok.com", "tiktokez.com", "embedez.com", "tikwm.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokv.com"];
 const TWITTER_SOURCES = ["twimg.com"];
 // Reddit media CDNs: exact hosts only (do not widen to redd.it, which would
 // also admit v.redd.it HLS manifests and tracker hosts).

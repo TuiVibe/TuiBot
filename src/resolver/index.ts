@@ -14,6 +14,7 @@ import { resolveThreadsSession } from "./threads-session.ts";
 import { resolveFzThreads } from "./fzthreads.ts";
 import { resolveViewThreads } from "./viewthreads.ts";
 import { resolveFxtiktok } from "./fxtiktok.ts";
+import { resolveTikwm } from "./tikwm.ts";
 import { isTikTokShortLink, resolveTikTokShortLink } from "./tiktok-short.ts";
 import { resolveEmbedEz } from "./embedez.ts";
 import { resolveFxEmbed } from "./fxembed.ts";
@@ -90,6 +91,7 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string, trace
     return resolveWithFallback([
       { name: "fxtiktok", run: () => resolveFxtiktok(tiktok) },
       { name: "embedez", run: () => resolveEmbedEz(tiktok) },
+      { name: "tikwm", run: () => resolveTikwm(tiktok) },
     ], trace);
   }
   if (link.provider === "twitter") return resolveTwitterWithFallback(link, trace);
