@@ -490,6 +490,44 @@ describe("AI chat webhook triggers", () => {
     });
   });
 
+  it("continues the conversation when a member replies to the bot's rich AI answer or quotes it", async () => {
+    const richAnswer = {
+      message_id: 602,
+      date: 1_767_000_000,
+      chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+      from: { id: 999, is_bot: true },
+      rich_message: {
+        blocks: [
+          { type: "heading", size: 2, text: "Thời tiết" },
+          { type: "paragraph", text: ["Hôm nay ", { type: "bold", text: "nắng" }, ", 30°C."] },
+          { type: "table", cells: [[{ text: "Khu vực" }, { text: "Thời tiết" }], [{ text: "Hà Nội" }, { text: "Mưa" }]] },
+        ],
+      },
+    };
+    captureSendMessage();
+
+    const reply = groupUpdate(504_010, 101);
+    reply.message.text = "Thế còn Hà Nội?";
+    Object.assign(reply.message, { reply_to_message: richAnswer });
+    expect((await callWebhook(reply)).status).toBe(200);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedAiJobs()[0]).toMatchObject({ prompt: "Thế còn Hà Nội?" });
+    expect(queuedAiJobs()[0]!.replyContext).toContain("## Thời tiết");
+    expect(queuedAiJobs()[0]!.replyContext).toContain("Hôm nay **nắng**, 30°C.");
+    expect(queuedAiJobs()[0]!.replyContext).toContain("| Hà Nội | Mưa |");
+
+    // Manual quote of part of a rich answer: Telegram may send only the quoted rich texts.
+    const quoted = groupUpdate(504_011, 101);
+    quoted.message.text = "Ý này nghĩa là gì?";
+    Object.assign(quoted.message, {
+      reply_to_message: { ...richAnswer, rich_message: undefined },
+      quote: { text: "", rich_texts: ["Hôm nay ", { type: "bold", text: "nắng" }] },
+    });
+    await callWebhook(quoted);
+    expect(queuedAiJobs()).toHaveLength(2);
+    expect(queuedAiJobs()[1]).toMatchObject({ prompt: "Ý này nghĩa là gì?", replyContext: "Hôm nay **nắng**" });
+  });
+
   it("never triggers AI for replies to bot media, placeholders, errors, the gold board or help text", async () => {
     const sent = captureSendMessage();
     const replies: Record<string, unknown>[] = [
@@ -612,7 +650,10 @@ describe("AI chat webhook triggers", () => {
       headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
       body: "{}",
     }), disabledEnv, ctxDisabled);
-    expect(await disabled.json()).toEqual({ ok: false, code: "ai_disabled" });
+    const disabledPayload = await disabled.json() as Record<string, unknown>;
+    expect(disabledPayload).toMatchObject({ ok: false, code: "ai_disabled" });
+    expect(disabledPayload.botUsername).toBe("tuibot_test_bot");
+    expect(disabledPayload.botIdConfigured).toBe(false);
     await waitOnExecutionContext(ctxDisabled);
 
     network.use(http.post(aiApiUrl, () => HttpResponse.json({ choices: [{ message: { content: "pong!" } }] })));
@@ -627,6 +668,8 @@ describe("AI chat webhook triggers", () => {
     expect(payload.ok).toBe(true);
     expect(payload.status).toBe(200);
     expect(payload.contentLength).toBe(5);
+    expect(payload.botUsername).toBe("tuibot_test_bot");
+    expect(payload.botIdConfigured).toBe(false);
     expect(typeof payload.ms).toBe("number");
     const serialized = JSON.stringify(payload);
     expect(serialized).not.toContain("test-model");

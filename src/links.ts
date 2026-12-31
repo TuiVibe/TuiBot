@@ -286,6 +286,52 @@ export interface TelegramChat {
   type: "private" | "group" | "supergroup" | "channel" | string;
 }
 
+/** Telegram RichText: plain string, list of rich text, or a typed rich text object. */
+export type RichTextValue = string | RichTextValue[] | RichTextObject;
+
+export interface RichTextObject {
+  type?: string;
+  text?: RichTextValue;
+  expression?: string;
+  url?: string;
+  user?: TelegramUser;
+}
+
+/** One Telegram RichBlock (paragraph, heading, list, table, blockquote...). Only the fields read here are typed. */
+export interface RichBlock {
+  type?: string;
+  text?: RichTextValue;
+  size?: number;
+  language?: string;
+  blocks?: RichBlock[];
+  summary?: RichTextValue;
+  credit?: RichTextValue;
+  items?: {
+    label?: string;
+    blocks?: RichBlock[];
+    has_checkbox?: boolean;
+    is_checked?: boolean;
+    value?: number;
+  }[];
+  cells?: { text?: RichTextValue }[][];
+  buttons?: { text?: RichTextValue }[];
+  expression?: string;
+}
+
+/** Content of a message sent as a Telegram rich message (Bot API 10.2+). */
+export interface RichMessage {
+  blocks?: RichBlock[];
+  is_rtl?: boolean;
+}
+
+/** Quoted part of the replied-to message (a manual quote or an automatic quote of the last message). */
+export interface TextQuote {
+  text?: string;
+  rich_texts?: RichTextValue[];
+  position?: number;
+  is_manual?: boolean;
+}
+
 export interface TelegramMessage {
   message_id: number;
   date: number;
@@ -303,6 +349,8 @@ export interface TelegramMessage {
   voice?: unknown;
   sticker?: unknown;
   reply_to_message?: TelegramMessage;
+  quote?: TextQuote;
+  rich_message?: RichMessage;
   chat: TelegramChat;
   from?: TelegramUser;
   sender_chat?: { id: number; type: string };

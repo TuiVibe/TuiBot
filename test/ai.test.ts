@@ -20,7 +20,7 @@ import {
   stripBotMention,
 } from "../src/ai/chat.ts";
 import { AI_MAX_RESPONSE_CHARS, chatCompletion } from "../src/ai/ai-client.ts";
-import { AI_RICH_MARKDOWN_MAX_CHARS, sanitizeRichMarkdown, stripBotOpening } from "../src/ai/rich.ts";
+import { AI_RICH_MARKDOWN_MAX_CHARS, messageBodyText, quoteText, richMessageMarkdown, richTextToText, sanitizeRichMarkdown, stripBotOpening } from "../src/ai/rich.ts";
 import { OperationError } from "../src/lib/util.ts";
 import type { TelegramMessage } from "../src/links.ts";
 import type { AiJob, Env } from "../src/types.ts";
@@ -273,6 +273,88 @@ describe("AI trigger detection", () => {
     for (const override of rejected) {
       expect(isAiAnswerMessage(botAnswer({ ...override, caption: override.caption ?? undefined }), "999"), JSON.stringify(override)).toBe(false);
     }
+  });
+
+  it("recognizes rich-formatted bot answers (no text field) and serializes their blocks into context", () => {
+    const richBot = botAnswer({
+      text: undefined,
+      rich_message: {
+        blocks: [
+          { type: "heading", size: 2, text: "Hôm nay" },
+          { type: "paragraph", text: ["Trời ", { type: "bold", text: "nắng" }, " ở ", { type: "italic", text: "Đà Nẵng" }] },
+          { type: "table", cells: [[{ text: "Khu vực" }, { text: "Thời tiết" }], [{ text: "Hà Nội" }, { text: "Mưa" }]] },
+          { type: "list", items: [{ blocks: [{ type: "paragraph", text: "Mát mẻ" }] }, { has_checkbox: true, is_checked: true, blocks: [{ type: "paragraph", text: "Mang ô" }] }] },
+          { type: "blockquote", blocks: [{ type: "paragraph", text: "Nên đi buổi sáng" }], credit: "TuiBot" },
+          { type: "heading", size: 3, text: "Liên kết" },
+          { type: "paragraph", text: [{ type: "url", url: "https://weather.example.test", text: "Dự báo chi tiết" }] },
+          { type: "details", summary: "Chi tiết", blocks: [{ type: "paragraph", text: "Mưa nhỏ buổi chiều" }] },
+          { type: "footer", text: "Chúc bạn ngày vui" },
+        ],
+      },
+    });
+    expect(isAiAnswerMessage(richBot, "999")).toBe(true);
+    expect(isAiAnswerMessage(richBot, null)).toBe(true);
+    expect(isAiAnswerMessage({ ...richBot, from: { id: 987654321, is_bot: false } }, "999")).toBe(false);
+    expect(richMessageMarkdown(richBot.rich_message)).toBe([
+      "## Hôm nay",
+      "Trời **nắng** ở *Đà Nẵng*",
+      "| Khu vực | Thời tiết |\n| Hà Nội | Mưa |",
+      "- Mát mẻ\n- [x] Mang ô",
+      "> Nên đi buổi sáng\n> — TuiBot",
+      "### Liên kết",
+      "[Dự báo chi tiết](https://weather.example.test)",
+      "Chi tiết\nMưa nhỏ buổi chiều",
+      "Chúc bạn ngày vui",
+    ].join("\n\n"));
+
+    const context = extractReplyContext(message({ reply_to_message: richBot }), "999");
+    expect(context).toBe(richMessageMarkdown(richBot.rich_message));
+    expect(context).toContain("## Hôm nay");
+    expect(context).toContain("| Hà Nội | Mưa |");
+    expect(context).toContain("> Nên đi buổi sáng");
+    // A reply/quote to a rich bot answer addresses the bot even without @mention.
+    expect(isBotAddressed(message({ text: "Còn Huế thì sao?", reply_to_message: richBot }), { botId: "999", botUsername: null })).toBe(true);
+    // Rich bot media or notices are still rejected.
+    expect(isAiAnswerMessage({ ...richBot, photo: [{ file_id: "p" }], caption: "ảnh" }, "999")).toBe(false);
+    expect(isAiAnswerMessage({ ...richBot, rich_message: { blocks: [{ type: "photo" }] } }, "999")).toBe(false);
+  });
+
+  it("uses a quote of a bot rich answer when Telegram omits the rich body and reads rich quote texts", () => {
+    const quoteTextParts = ["phần ", { type: "italic", text: "trích" }, " của câu trả lời"];
+    expect(quoteText({ text: "", rich_texts: quoteTextParts })).toBe("phần *trích* của câu trả lời");
+    expect(quoteText({ text: "đoạn trích" })).toBe("đoạn trích");
+    expect(quoteText(undefined)).toBe("");
+
+    const bareBotMessage = botAnswer({ text: undefined });
+    expect(isAiAnswerMessage(bareBotMessage, "999")).toBe(false);
+    expect(isAiAnswerMessage(bareBotMessage, "999", { text: "đoạn trích" })).toBe(true);
+    expect(extractReplyContext(message({ text: "giải thích thêm", reply_to_message: bareBotMessage, quote: { text: "đoạn trích" } }), "999"))
+      .toBe("đoạn trích");
+
+    const userMessage = message({ text: "Còn phần này?", reply_to_message: bareBotMessage, quote: { text: "", rich_texts: quoteTextParts } });
+    expect(isBotAddressed(userMessage, { botId: "999", botUsername: null })).toBe(true);
+    expect(extractReplyContext(userMessage, "999")).toBe("phần *trích* của câu trả lời");
+
+    // The full rich body wins over the quote when present.
+    const richBot = botAnswer({ text: undefined, rich_message: { blocks: [{ type: "paragraph", text: "Toàn bộ câu trả lời" }] } });
+    expect(messageBodyText(richBot, { text: "đoạn trích" })).toBe("Toàn bộ câu trả lời");
+    expect(extractReplyContext(message({ text: "tiếp", reply_to_message: richBot, quote: { text: "đoạn trích" } }), "999"))
+      .toBe("Toàn bộ câu trả lời");
+
+    // A quote of a bot notice (placeholder/error) still never triggers AI.
+    expect(extractReplyContext(message({ text: "tiếp", reply_to_message: botAnswer({ text: undefined }), quote: { text: "⏳ Đang tải nội dung..." } }), "999"))
+      .toBeUndefined();
+    expect(extractReplyContext(message({ text: "tiếp", reply_to_message: botAnswer({ text: undefined }), quote: { text: "❌ Không tải được nội dung." } }), "999"))
+      .toBeUndefined();
+  });
+
+  it("serializes rich text primitives defensively", () => {
+    expect(richTextToText("thường")).toBe("thường");
+    expect(richTextToText(["a", { type: "bold", text: "b" }, { type: "code", text: "c" }, { type: "url", text: "d", url: "https://x.test" }]))
+      .toBe("a**b**`c`[d](https://x.test)");
+    expect(richTextToText({ type: "mathematical_expression", expression: "x^2" })).toBe("$x^2$");
+    expect(richTextToText({ type: "text_mention", user: { id: 1, first_name: "An", last_name: "Nguyễn" } })).toBe("An Nguyễn");
+    expect(richTextToText(null)).toBe("");
   });
 
   it("extracts reply context only from bot AI answers and caps it", () => {

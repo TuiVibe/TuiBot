@@ -126,7 +126,7 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
   const config = runtimeConfig(env);
   const ai = config.ai;
   if (!ai.enabled || !ai.apiKey || !ai.baseUrl || !ai.model) {
-    return Response.json({ ok: false, code: "ai_disabled" });
+    return Response.json({ ok: false, code: "ai_disabled", botUsername: ai.botUsername, botIdConfigured: ai.botId !== null });
   }
   const started = Date.now();
   let result: Awaited<ReturnType<typeof chatCompletion>>;
@@ -137,10 +137,17 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
   } catch (error) {
     const code = error instanceof OperationError ? error.code : safePublicError(error);
     console.error("AI diagnostic failed", code, Date.now() - started);
-    return Response.json({ ok: false, code, ms: Date.now() - started });
+    return Response.json({ ok: false, code, ms: Date.now() - started, botUsername: ai.botUsername, botIdConfigured: ai.botId !== null });
   }
   console.log("AI diagnostic ok", result.elapsedMs);
-  const payload: Record<string, unknown> = { ok: true, status: result.status, ms: result.elapsedMs, contentLength: result.content.length };
+  const payload: Record<string, unknown> = {
+    ok: true,
+    status: result.status,
+    ms: result.elapsedMs,
+    contentLength: result.content.length,
+    botUsername: ai.botUsername,
+    botIdConfigured: ai.botId !== null,
+  };
   if (send) {
     // Optional Telegram check: send a silent placeholder, edit it into the rich
     // markdown answer, then delete it. Reports only a safe ok/code pair.

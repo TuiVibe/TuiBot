@@ -1,9 +1,9 @@
-import type { TelegramEntity, TelegramMessage } from "../links.ts";
+import type { TelegramEntity, TelegramMessage, TextQuote } from "../links.ts";
 import type { AiJob, Env, Topic } from "../types.ts";
 import { OperationError } from "../lib/util.ts";
 import { deleteTopicMessage, editTopicMessage, editTopicRichMessage, sendLoadingReply, sendSourceReply, sendSourceRichReply } from "../telegram/publisher.ts";
 import { chatCompletion, type AiChatMessage } from "./ai-client.ts";
-import { sanitizeRichMarkdown } from "./rich.ts";
+import { messageBodyText, sanitizeRichMarkdown } from "./rich.ts";
 
 /** AI settings resolved once per webhook/job from the Worker environment. */
 export interface AiRuntimeConfig {
@@ -85,35 +85,40 @@ function hasMedia(message: TelegramMessage): boolean {
   );
 }
 
-/** True when a message is a plain-text answer previously posted by the bot (never media/notices). */
-export function isAiAnswerMessage(message: TelegramMessage, botId: string | null): boolean {
+/**
+ * True when a message is a plain-text or rich-formatted answer previously posted
+ * by the bot (never media/notices). `quote` is the quote supplied on the
+ * replying message: when Telegram omits the rich body, the quoted part still
+ * proves the replied-to message was an AI answer.
+ */
+export function isAiAnswerMessage(message: TelegramMessage, botId: string | null, quote?: TextQuote): boolean {
   const from = message.from;
   if (!from) return false;
   const fromBot = botId ? String(from.id) === botId : from.is_bot === true;
   if (!fromBot) return false;
   if (hasMedia(message) || message.caption) return false;
-  const text = message.text?.trim();
+  const text = messageBodyText(message, quote);
   if (!text) return false;
   const upper = text.toUpperCase();
   return !BOT_NOTICE_PREFIXES.some((prefix) => upper.startsWith(prefix.toUpperCase()));
 }
 
-/** The bot AI answer the user is replying to, used as single-turn context; `undefined` otherwise. */
+/** The bot AI answer the user is replying to (plain text, rich message or quote), used as single-turn context. */
 export function extractReplyContext(message: TelegramMessage, botId: string | null): string | undefined {
   const reply = message.reply_to_message;
-  if (!reply || !isAiAnswerMessage(reply, botId)) return undefined;
-  const context = reply.text?.trim();
+  if (!reply || !isAiAnswerMessage(reply, botId, message.quote)) return undefined;
+  const context = messageBodyText(reply, message.quote);
   return context ? clip(context, AI_CONTEXT_MAX_CHARS) : undefined;
 }
 
-/** True when the message addresses the bot: @mention (entity/text) or a reply to a bot AI answer. */
+/** True when the message addresses the bot: @mention (entity/text) or a reply/quote to a bot AI answer. */
 export function isBotAddressed(message: TelegramMessage, ai: Pick<AiRuntimeConfig, "botId" | "botUsername">): boolean {
   const entities: TelegramEntity[] = [...(message.entities ?? []), ...(message.caption_entities ?? [])];
   if (ai.botId && entities.some((entity) => entity.type === "text_mention" && entity.user && String(entity.user.id) === ai.botId)) return true;
   const text = message.text ?? message.caption ?? "";
   if (ai.botUsername && mentionPattern(ai.botUsername).test(text)) return true;
   const reply = message.reply_to_message;
-  return Boolean(reply && isAiAnswerMessage(reply, ai.botId));
+  return Boolean(reply && isAiAnswerMessage(reply, ai.botId, message.quote));
 }
 
 export function stripBotMention(text: string, username: string | null): string {

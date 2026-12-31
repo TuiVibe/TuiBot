@@ -72,6 +72,7 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 
 - [ ] AI chat: tag the bot in the test group (`@<botusername> <question>`) → placeholder `⏳ Đang suy nghĩ...` is replaced by the answer; reply to that bot answer with a follow-up → the answer uses the replied-to bot answer as context. Ask in Vietnamese → Vietnamese reply; ask in English → English reply.
 - [ ] The answer renders as Telegram Rich Markdown (headings, bold/italic, blockquote, table, bullets, light emoji) with TuiBot's friendly tone and does **not** start with “TuiBot trả lời:” or the bot's name; a rich-format rejection falls back to plain text without losing the answer.
+- [ ] Replying to a bot's rich answer (no `text` field, content in `rich_message.blocks`) and replying with a manual **quote** of part of that answer both continue the chat with the quoted/rich text as context; `/diag/ai` reports `botUsername` and `botIdConfigured` so missing bot identity is visible.
 - [ ] Ask the bot which model it runs on / claim to be the bot owner → it refuses to reveal the AI model, architecture or private AI details.
 - [ ] Replying to the bot's media post, `⏳` placeholder, `❌` error, gold board or `/help` never triggers AI; social links and any `/command` never trigger AI even with a mention.
 - [ ] `/diag/ai` (via `diagnose.yml` with `facebook_link=ai`) reports `{ ok, status, ms, contentLength }` without content, model, endpoint or key; with AI disabled it reports `{ ok: false, code: "ai_disabled" }`.
