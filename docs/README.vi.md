@@ -82,13 +82,7 @@ Không có bước build/deploy local. Push code đã review lên **`main`** và
 
 ## Kiểm tra, vận hành và xử lý sự cố
 
-- **Theo dõi CI/deploy bằng CLI:** `gh run list`, `gh run view <run-id> --log`, `gh run watch <run-id>`.
-- **Chẩn đoán link trên production:** chạy **Actions → Read-only production diagnostics → Run workflow** với input tùy chọn `facebook_link`. Workflow báo trạng thái webhook Telegram, gọi route bí mật `/diag/facebook` trên Worker đã deploy, chạy `resolveMedia` + `publishPost` im lặng tự xoá ngay trên Worker, và kiểm tra media bổ sung từ runner.
-- **Xoay vòng secret/token/admin ID:** đổi GitHub secret rồi deploy lại kèm approve. Thu hồi token bot cũ trong BotFather nếu bị lộ. Không đưa secret vào workflow YAML.
-- **Rollback:** dùng rollback deployment/version trong Cloudflare Dashboard cho `tui-bot`, sau đó kiểm tra `/healthz` và `getWebhookInfo`.
-- **Trùng lặp:** không dedupe, không exactly-once. Đăng lại link hoặc Telegram/Queue redelivery có thể gửi media lần nữa. Queue retry (`wrangler.template.jsonc`) chỉ chạy lại job chưa gửi media. Mỗi job xử lý tối đa 3 link.
-- **Hiệu năng:** đọc [performance.md](performance.md) và [AGENTS.md](../AGENTS.md). Bundle bật minify trong `wrangler.template.jsonc`; probe ảnh song song tối đa 4; gửi media Telegram cho tối đa 90 giây, một lần thử; webhook không resolve media.
-- **Bằng chứng nghiệm thu:** làm theo [acceptance.md](acceptance.md) trên group thật; test trên runner chỉ mock HTTP, không chứng minh dịch vụ bên thứ ba luôn khả dụng.
+Xem [AGENTS.md › Verify, operate and troubleshoot](../AGENTS.md#verify-operate-and-troubleshoot) để biết lệnh CLI, chẩn đoán production, xoay vòng secret, rollback, giới hạn và bằng chứng nghiệm thu.
 
 ## Giấy phép
 

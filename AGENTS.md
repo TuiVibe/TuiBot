@@ -112,7 +112,17 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 - After resolver/link fixes, verify real links through `diagnose.yml` when possible (test media is auto-deleted), and update `docs/acceptance.md`/README when behavior or configuration changes.
 - Do not delete real Cloudflare/GitHub resources on your own, do not bypass the required reviewer on the `production` environment, and never commit or log secrets.
 
-## 4. Implementation map
+## 4. Verify, operate and troubleshoot
+
+- **Check CI/deploy with CLI:** `gh run list`, `gh run view <run-id> --log`, or `gh run watch <run-id>`.
+- **Diagnose a link in production:** run **Actions → Read-only production diagnostics → Run workflow** with the optional `facebook_link` input (and optional `probe_urls` for allowlisted Worker egress checks). It reports Telegram webhook status, calls the secret-protected `/diag/facebook` route on the deployed Worker, runs the Worker's `resolveMedia` + silent self-cleaning `publishPost` check (`workerSend`), and performs supplementary runner-side media checks.
+- **Rotate a secret/token/admin ID:** change the GitHub secret and redeploy with approval. Revoke a compromised bot token in BotFather. Secrets never belong in workflow YAML.
+- **Rollback:** use Cloudflare Dashboard deployment/version rollback for `tui-bot`, then verify `/healthz` and `getWebhookInfo`.
+- **Limits/duplicates:** no dedupe and no exactly-once. Re-posting a link or a Telegram/Queue redelivery can send the same media again. Queue retries (`wrangler.template.jsonc`) only re-run jobs that have not sent media yet. Each job can process up to three links.
+- **Performance rules:** read `docs/performance.md` and section 2 above. Minification is enabled in `wrangler.template.jsonc`; image probes use bounded concurrency 4; Telegram remote-media sends allow 90 s with a single attempt; the webhook never resolves media.
+- **Acceptance evidence:** follow `docs/acceptance.md` for real-group checks; unit tests on a GitHub runner simulate HTTP and do not prove live third-party availability.
+
+## 5. Implementation map
 
 - `src/index.ts` — health, secret-protected `/diag/facebook`, authenticated Telegram webhook, Queue consumer.
 - `src/config.ts`, `src/links.ts`, `src/types.ts` — env/allowlist parsing, social URL recognition/canonicalization, shared types.
@@ -126,7 +136,7 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 - `test/`, `test-ci/` — Workers Vitest and deployment rehearsal tests with mocked network/Queues.
 - `docs/performance.md` — performance bottlenecks, module grouping and regression rules; `docs/acceptance.md` — live checks.
 
-## 5. Quick pre-commit checklist
+## 6. Quick pre-commit checklist
 
 - [ ] New logic sits in the right layer (`lib`/`sources`/`resolver`/`telegram`/`jobs`) and reuses the canonical helpers without duplication.
 - [ ] No import cycles; pure `lib` code performs no network calls.

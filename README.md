@@ -82,13 +82,7 @@ There is no local build/deploy step. Push the reviewed code to **`main`** and dr
 
 ## Verify, operate and troubleshoot
 
-- **Check CI/deploy with CLI:** `gh run list`, `gh run view <run-id> --log`, or `gh run watch <run-id>`.
-- **Diagnose a link in production:** run **Actions → Read-only production diagnostics → Run workflow** with the optional `facebook_link` input. It reports Telegram webhook status, calls the secret-protected `/diag/facebook` route on the deployed Worker, runs the Worker's `resolveMedia` + silent self-cleaning `publishPost` check, and performs supplementary runner-side media checks.
-- **Rotate a secret/token/admin ID:** change the GitHub secret and redeploy with approval. Revoke a compromised bot token in BotFather. Secrets never belong in workflow YAML.
-- **Rollback:** use Cloudflare Dashboard deployment/version rollback for `tui-bot`, then verify `/healthz` and `getWebhookInfo`.
-- **Limits/duplicates:** no dedupe and no exactly-once. Re-posting a link or a Telegram/Queue redelivery can send the same media again. Queue retries (`wrangler.template.jsonc`) only re-run jobs that have not sent media yet. Each job can process up to three links.
-- **Performance rules:** read [docs/performance.md](docs/performance.md) and [AGENTS.md](AGENTS.md). Minification is enabled in `wrangler.template.jsonc`; image probes use bounded concurrency 4; Telegram remote-media sends allow 90 s with a single attempt; the webhook never resolves media.
-- **Acceptance evidence:** follow [docs/acceptance.md](docs/acceptance.md) for real-group checks; unit tests on a GitHub runner simulate HTTP and do not prove live third-party availability.
+See [AGENTS.md › Verify, operate and troubleshoot](AGENTS.md#verify-operate-and-troubleshoot) for CLI checks, production diagnostics, secret rotation, rollback, duplicate limits and acceptance evidence.
 
 ## License
 
