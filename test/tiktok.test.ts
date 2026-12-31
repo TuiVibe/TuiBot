@@ -366,7 +366,10 @@ describe("TikTok resolvers", () => {
     await expect(resolveTikTokPage(link)).rejects.toMatchObject({ code: "upstream_http_error", retryable: true });
 
     network.resetHandlers();
-    network.use(http.get(canonical, () => HttpResponse.redirect("https://evil.example/@demo_clip/video/1", 302)));
+    network.use(
+      http.get(canonical, () => HttpResponse.redirect("https://evil.example/@demo_clip/video/1", 302)),
+      http.get("https://evil.example/@demo_clip/video/1", () => HttpResponse.html("<html>other site</html>")),
+    );
     await expect(resolveTikTokPage(link)).rejects.toMatchObject({ code: "access_denied", retryable: false });
 
     network.resetHandlers();
