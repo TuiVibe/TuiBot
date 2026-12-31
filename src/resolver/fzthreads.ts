@@ -84,11 +84,12 @@ export async function resolveFzThreads(
   }
 
   if (!media.length) {
-    // Some layouts may expose only direct Open Graph media (video first).
-    const groups = [
-      ["video", ogVideoValues(metadata)],
-      ["image", ogImageValues(metadata)],
-    ] as const;
+    // Some layouts may expose only direct Open Graph media; a video preview
+    // wins over its poster image (the poster must never replace the video).
+    const videos = ogVideoValues(metadata);
+    const groups: ["video" | "image", string[]][] = videos.length
+      ? [["video", videos]]
+      : [["image", ogImageValues(metadata)]];
     for (const [kind, values] of groups) {
       for (const value of values) {
         try {

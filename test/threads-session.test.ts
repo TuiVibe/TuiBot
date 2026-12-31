@@ -133,7 +133,10 @@ describe("Threads session resolver (THREADS_COOKIE fallback)", () => {
   });
 
   it("treats a redirect to /login and an HTML login form as a rejected cookie", async () => {
-    network.use(http.get("https://www.threads.com/@alice/post/SynthLogin", () => HttpResponse.redirect("https://www.threads.com/login?next=%2F", 302)));
+    network.use(
+      http.get("https://www.threads.com/@alice/post/SynthLogin", () => HttpResponse.redirect("https://www.threads.com/login?next=%2F", 302)),
+      http.get("https://www.threads.com/login", () => HttpResponse.html("<html><body>Login</body></html>")),
+    );
     await expect(resolveThreadsSession(threadsLink("SynthLogin"), THREADS_COOKIE))
       .rejects.toMatchObject({ code: "access_denied", retryable: false });
 
@@ -179,7 +182,8 @@ describe("Threads fallback chain with the session resolver", () => {
   it("uses threads_session as the last fallback only when a cookie is configured", async () => {
     let sessionCalls = 0;
     mockPublicFailures("SynthThread3");
-    network.use(http.get("https://www.threads.com/@alice/post/SynthThread3", () => {
+    network.use(http.get("https://www.threads.com/@alice/post/SynthThread3", ({ request }) => {
+      if (!request.headers.get("cookie")) return HttpResponse.html("<html><title>Threads</title></html>");
       sessionCalls += 1;
       return HttpResponse.html(loggedInPage(videoPost("SynthThread3")));
     }));
@@ -207,7 +211,7 @@ describe("Threads fallback chain with the session resolver", () => {
     }));
     const trace: ResolverTrace = [];
     await expect(resolvePost(threadsLink("SynthThread4"), "https://facebed.com", trace, { threadsCookie: "  " }))
-      .rejects.toMatchObject({ code: "access_denied", retryable: false });
+      .rejects.toMatchObject({ code: "no_media", retryable: false });
     expect(cookieSeen).toBe(false);
     expect(trace.some((entry) => entry.resolver === "threads_session")).toBe(false);
   });

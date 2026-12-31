@@ -61,10 +61,11 @@ export async function resolveThreadsSession(
     response = await fetchWithBudget(url, { headers, redirect: "follow" }, { timeoutMs, retries: 0 });
   } catch (error) {
     const retryable = !(error instanceof OperationError) || error.retryable;
+    const code = error instanceof OperationError ? error.code : "upstream_timeout";
     const detail = error instanceof OperationError ? error.code : "network error";
     throw new OperationError(
       `Threads session page is temporarily unavailable (${detail})`,
-      retryable ? "upstream_timeout" : "no_media",
+      retryable ? code : "no_media",
       retryable,
     );
   }
