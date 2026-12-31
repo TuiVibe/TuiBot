@@ -44,7 +44,7 @@ describe("FxEmbed resolver", () => {
     expect(media[0]?.size).toBe(120_000);
   });
 
-  it("selects the highest-bitrate compatible H.264 MP4 video", async () => {
+  it("keeps every compatible H.264 MP4 rendition highest-bitrate first", async () => {
     network.use(http.get("https://api.fxtwitter.com/2/status/1800000000000000011", () => HttpResponse.json({
       code: 200,
       status: {
@@ -67,12 +67,12 @@ describe("FxEmbed resolver", () => {
       },
     })));
     const post = await resolveFxEmbed(link("demo_tweet", "1800000000000000011"));
-    expect(post.media).toHaveLength(1);
-    expect(post.media[0]).toMatchObject({
-      url: "https://video.twimg.com/video-720.mp4?tag=12",
-      kind: "video",
-      sourceField: "twitter_video",
-    });
+    expect(post.media.map((item) => item.url)).toEqual([
+      "https://video.twimg.com/video-720.mp4?tag=12",
+      "https://video.twimg.com/video-360.mp4?tag=12",
+      "https://video.twimg.com/video-1080-hevc.mp4?tag=12",
+    ]);
+    expect(post.media.every((item) => item.kind === "video" && item.sourceField === "twitter_video")).toBe(true);
     const fakeFetch: typeof fetch = async () => new Response(null, {
       status: 200,
       headers: { "content-type": "video/mp4", "content-length": "4587947" },
@@ -80,6 +80,75 @@ describe("FxEmbed resolver", () => {
     const media = await resolveMedia(post, fakeFetch);
     expect(media[0]?.kind).toBe("video");
     expect(media[0]?.size).toBe(4_587_947);
+  });
+
+  it("falls back to a smaller rendition when the best video exceeds Telegram's direct-URL limit", async () => {
+    network.use(http.get("https://api.fxtwitter.com/2/status/1800000000000000012", () => HttpResponse.json({
+      code: 200,
+      status: {
+        type: "status",
+        text: "Huge clip",
+        author: { name: "Creator" },
+        media: {
+          videos: [{
+            width: 1920,
+            height: 1080,
+            url: "https://video.twimg.com/huge-1080.mp4?tag=12",
+            formats: [
+              { url: "https://video.twimg.com/huge-1080.mp4?tag=12", container: "mp4", codec: "h264", bitrate: 10368000 },
+              { url: "https://video.twimg.com/huge-720.mp4?tag=12", container: "mp4", codec: "h264", bitrate: 2176000 },
+            ],
+          }],
+        },
+      },
+    })));
+    const post = await resolveFxEmbed(link("Creator", "1800000000000000012"));
+    expect(post.media.map((item) => item.url)).toEqual([
+      "https://video.twimg.com/huge-1080.mp4?tag=12",
+      "https://video.twimg.com/huge-720.mp4?tag=12",
+    ]);
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      return new Response(null, {
+        status: 200,
+        headers: { "content-type": "video/mp4", "content-length": url.includes("huge-1080") ? "41943040" : "8388608" },
+      });
+    };
+    const media = await resolveMedia(post, fakeFetch);
+    expect(media).toHaveLength(1);
+    expect(media[0]?.sourceUrl).toBe("https://video.twimg.com/huge-720.mp4?tag=12");
+    expect(media[0]?.size).toBe(8_388_608);
+  });
+
+  it("reads media from media.all when videos/photos are absent", async () => {
+    network.use(http.get("https://api.fxtwitter.com/2/status/1800000000000000013", () => HttpResponse.json({
+      code: 200,
+      status: {
+        type: "status",
+        text: "All-only payload",
+        author: { name: "Creator" },
+        media: {
+          all: [
+            { type: "video", width: 1280, height: 720, url: "https://video.twimg.com/a.mp4?tag=1", formats: [{ url: "https://video.twimg.com/a.mp4?tag=1", container: "mp4", codec: "h264", bitrate: 1000 }] },
+            { type: "photo", url: "https://pbs.twimg.com/media/all.jpg?name=orig", width: 1200, height: 800 },
+          ],
+        },
+      },
+    })));
+    const post = await resolveFxEmbed(link("Creator", "1800000000000000013"));
+    expect(post.media.map((item) => `${item.kind}:${item.url}`)).toEqual([
+      "video:https://video.twimg.com/a.mp4?tag=1",
+      "image:https://pbs.twimg.com/media/all.jpg?name=orig",
+    ]);
+  });
+
+  it("marks a non-JSON FxEmbed response as retryable and 401 as access denied", async () => {
+    network.use(http.get("https://api.fxtwitter.com/2/status/1800000000000000014", () => HttpResponse.html("<html>challenge</html>")));
+    await expect(resolveFxEmbed(link("Creator", "1800000000000000014")))
+      .rejects.toMatchObject({ code: "invalid_resolver_response", retryable: true });
+    network.use(http.get("https://api.fxtwitter.com/2/status/1800000000000000015", () => new HttpResponse(null, { status: 401 })));
+    await expect(resolveFxEmbed(link("Creator", "1800000000000000015")))
+      .rejects.toMatchObject({ code: "access_denied", retryable: false });
   });
 
   it("throws a no-media error for unavailable or media-less posts", async () => {

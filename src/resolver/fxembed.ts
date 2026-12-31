@@ -20,6 +20,10 @@ interface TwitterVideo {
   formats?: TwitterFormat[];
 }
 
+interface TwitterMediaItem extends TwitterVideo {
+  type?: string;
+}
+
 interface TwitterPhoto {
   url?: string;
   width?: number;
@@ -37,6 +41,7 @@ interface FxEmbedPayload {
     media?: {
       photos?: TwitterPhoto[];
       videos?: TwitterVideo[];
+      all?: TwitterMediaItem[];
       mosaic?: { url?: string; formats?: { jpeg?: string; webp?: string } };
     };
   };
@@ -54,16 +59,23 @@ export async function resolveFxEmbed(
     headers: { accept: "application/json", "user-agent": "TuiBot/1.0" },
     redirect: "follow",
   }, { timeoutMs, retries: 1 });
-  if (response.status === 401 || response.status === 403) {
+  if (response.status === 401) {
     await response.body?.cancel().catch(() => {});
     throw new OperationError("X/Twitter content requires access", "access_denied", false);
+  }
+  if (response.status === 403) {
+    // FxEmbed behind a bot-protection layer can reject Cloudflare egress
+    // intermittently; retry before treating it as permanent.
+    await response.body?.cancel().catch(() => {});
+    throw new OperationError("FxEmbed refused the request temporarily", "upstream_http_error", true);
   }
   const raw = await readTextBounded(response, 1_500_000);
   let payload: FxEmbedPayload;
   try {
     payload = JSON.parse(raw) as FxEmbedPayload;
   } catch {
-    throw new OperationError("FxEmbed returned invalid JSON", "invalid_resolver_response", false);
+    // An HTML challenge/maintenance page instead of JSON is usually transient.
+    throw new OperationError("FxEmbed returned invalid JSON", "invalid_resolver_response", true);
   }
   if (!response.ok || payload.code !== 200 || !payload.status || payload.status.type !== "status") {
     throw new OperationError(
@@ -98,11 +110,24 @@ export async function resolveFxEmbed(
   };
 
   for (const video of Array.isArray(mediaBlock.videos) ? mediaBlock.videos : []) {
-    add(bestTwitterVideoUrl(video), "video", video.width, video.height);
+    // Add every compatible MP4 rendition from highest to lowest bitrate so a
+    // video above Telegram's 20 MiB direct-URL limit can fall back to a
+    // smaller rendition instead of failing with too_large.
+    for (const url of twitterVideoUrls(video)) add(url, "video", video.width, video.height);
   }
   if (!media.length) {
     for (const photo of Array.isArray(mediaBlock.photos) ? mediaBlock.photos : []) {
       add(photo.url, "image", photo.width, photo.height);
+    }
+  }
+  if (!media.length) {
+    // Some v2 payloads only populate media.all; use it as a generic fallback.
+    for (const item of Array.isArray(mediaBlock.all) ? mediaBlock.all : []) {
+      if (item.type === "video") {
+        for (const url of twitterVideoUrls(item)) add(url, "video", item.width, item.height);
+      } else if (typeof item.url === "string") {
+        add(item.url, "image", item.width, item.height);
+      }
     }
   }
   if (!media.length && mediaBlock.mosaic) {
@@ -113,16 +138,17 @@ export async function resolveFxEmbed(
   return { link, media, completeness: "complete", author, description };
 }
 
-function bestTwitterVideoUrl(video: TwitterVideo): string | undefined {
+function twitterVideoUrls(video: TwitterVideo): string[] {
   const formats = Array.isArray(video.formats) ? video.formats : [];
   const mp4 = formats
-    .filter((format) => format.url && format.container === "mp4" && /^https:\/\//i.test(format.url))
+    .filter((format) => typeof format.url === "string" && format.url && format.container === "mp4" && /^https:\/\//i.test(format.url))
     .sort((a, b) => {
       const h264 = (format: TwitterFormat) => format.codec === "h264" ? 1 : 0;
       return h264(b) - h264(a)
         || (b.bitrate ?? 0) - (a.bitrate ?? 0)
         || (b.size ?? 0) - (a.size ?? 0);
-    })[0];
-  const candidate = mp4?.url || video.url;
-  return candidate && /\.mp4(?:\?|$)/i.test(candidate) ? candidate : undefined;
+    })
+    .map((format) => format.url!);
+  const fallback = video.url && /\.mp4(?:\?|$)/i.test(video.url) ? [video.url] : [];
+  return [...mp4, ...fallback];
 }
