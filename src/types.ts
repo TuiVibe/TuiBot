@@ -17,7 +17,7 @@ export interface Env {
 }
 
 export type SourceKind = "photo_post" | "reel" | "story";
-export type SourceProvider = "facebook" | "instagram" | "threads" | "tiktok" | "twitter";
+export type SourceProvider = "facebook" | "instagram" | "threads" | "tiktok" | "twitter" | "reddit";
 
 export interface SourceLink {
   originalUrl: string;
@@ -76,7 +76,9 @@ export interface MediaCandidate {
     | "threads_photo"
     | "threads_video"
     | "tiktok_photo"
-    | "tiktok_video";
+    | "tiktok_video"
+    | "reddit_photo"
+    | "reddit_video";
   width?: number;
   height?: number;
 }

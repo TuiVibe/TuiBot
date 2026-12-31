@@ -1,6 +1,6 @@
 # TuiBot
 
-TuiBot downloads photos and videos from public **Facebook, Instagram, Threads and TikTok** links posted in allowed Telegram forum groups and publishes them into the **same topic**, replying to the link message. Existing X/Twitter support through FxEmbed remains available as an extra.
+TuiBot downloads photos and videos from public **Facebook, Instagram, Threads, TikTok and Reddit** links posted in allowed Telegram forum groups and publishes them into the **same topic**, replying to the link message. Existing X/Twitter support through FxEmbed remains available as an extra.
 
 - **Tiếng Việt:** [docs/README.vi.md](docs/README.vi.md)
 - **Performance and module rules:** [docs/performance.md](docs/performance.md), [AGENTS.md](AGENTS.md)
@@ -86,6 +86,12 @@ Most Threads posts resolve without login (share links `/share/<token>` are follo
 4. If the cookie expires (Threads shows the logged-out page again), export a fresh cookie and update the secret.
 
 The cookie travels only in the request header — never in variables, the repository, logs or diagnostic traces. With `THREADS_COOKIE` unset the feature is off and login-required posts keep the usual `❌ Không tải được nội dung.` reply.
+### Reddit links
+
+Reddit posts are resolved through the official embed page `embed.reddit.com` (the regular `www.reddit.com` JSON/HTML and `old.reddit.com` are blocked for anonymous clients with HTTP 403 / a login wall, and the embed page is public). One embed request per post exposes the title, the author (`u/<name>`), image previews that map back to the original `i.redd.it/<id>.<ext>` files, and the progressive MP4 video renditions with audio (`packaged-media.redd.it`); HLS-only videos and poster images are never published.
+
+Supported links: `/r/<sub>/comments/<id>/<slug>/` (tracking query `utm_*`, `mweb_loid`, `target_user`, `share_id` is dropped), app share links `/r/<sub>/s/<token>` (their 301 is followed first), `/comments/<id>`, `redd.it/<id>` and `/gallery/<id>`; `old.`/`new.`/`m.`/`embed.` hosts are normalized to `www.reddit.com`. Up to 20 images are published per post (a trimmed gallery gets the short notice), videos pick the highest MP4 rendition at or under Telegram's 20 MB direct-URL limit, and text-only or external-link Reddit posts get the usual failure reply. No cookie or secret is required.
+
 ## Deploy with GitHub Actions
 
 There is no local build/deploy step. Push the reviewed code to **`main`** and drive everything from GitHub Actions (or `gh` CLI). The single workflow `.github/workflows/deploy.yml` (**Build and deploy production**) contains both the `validate` job and the `production` job.

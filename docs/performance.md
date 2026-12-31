@@ -49,7 +49,7 @@ src/
     index.ts            chọn chuỗi resolver/fallback theo provider
     facebed.ts, facebook-direct.ts, oginstagram.ts, instagramfix.ts, toinstagram.ts, instagram-session.ts,
     instagram-direct.ts, threads-direct.ts, fzthreads.ts, viewthreads.ts, threads-session.ts,
-    fxtiktok.ts, embedez.ts, fxembed.ts, vxtwitter.ts, twitter-direct.ts
+    fxtiktok.ts, embedez.ts, fxembed.ts, vxtwitter.ts, twitter-direct.ts, reddit-embed.ts
 ```
 
 Các file trùng chức năng trước đây (`resolver/policy.ts`, `resolver/text.ts`, `resolver/media-url.ts`) đã được gộp vào `lib/` và `sources/` để chỉ còn một bản cài đặt cho mỗi hành vi.
@@ -167,6 +167,14 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 - **Telegram reply**: `sendLoadingReply` gọi lại `sendSourceReply` (bỏ bản sao payload/tham số).
 - **User-Agent một chỗ duy nhất** (`src/lib/user-agent.ts`): `TELEGRAM_BOT_UA`, `PUBLIC_BOT_UA`, `SHORT_BOT_UA`, `DESKTOP_BROWSER_UA` — trước đây `facebook-direct` tự đặt `FACEBOOK_PUBLIC_UA`, `fxembed`/`vxtwitter` viết thẳng `"TuiBot/1.0"`, `index.ts` viết thẳng `"TelegramBot (like TwitterBot)"`, `diagnose-media.mjs` lặp 4 lần. Nay mọi resolver/helper/CI import từ một file (mirror `scripts/ci/lib.mjs`); `test-ci` chặn cứng việc hardcode UA ở file Worker khác.
 - **Tách theo chức năng, không lặp ở CI**: phần chuẩn hoá cookie trong `scripts/ci/lib.mjs` vẫn là bản mirror có chủ đích của `src/config.ts` vì CI chạy Node thuần, không import TS từ Worker; hai bên được test đối chiếu cùng hành vi.
+
+### 2.15 Reddit qua trang embed chính thức
+
+- `www.reddit.com` chặn client ẩn danh: `.json` trả 403 với mọi User-Agent, HTML thường là vỏ JS ~8 KB, `old.reddit.com` chuyển sang trang login, RSS 404/429, oEmbed chỉ có tiêu đề/tác giả; các dịch vụ fixer (rxddit/vxreddit) redirect về reddit.com. Trang **`embed.reddit.com/r/<sub>/comments/<id>[/<slug>]/`** trả HTML ~350 KB có đủ dữ liệu bài.
+- Mỗi bài Reddit = **1 request embed** (link share `/r/<sub>/s/<token>` thêm 1 request 301 `redirect: "manual"`, chỉ đọc header `Location`, không tải body); không gọi thêm trang `www.reddit.com` nào.
+- Gallery dùng `MAX_MEDIA_PER_POST` (20) trước khi probe như mọi album khác; ảnh trỏ thẳng `i.redd.it/<id>.<ext>` (suy từ preview, không giữ query chữ ký) nên URL gọn và không hết hạn.
+- Video: các permutation `playbackMp4s` đã sort cao→thấp trong resolver (tối đa 8 bản); `selectVideo` probe tuần tự và dừng ở bản đầu ≤ 20 MiB (Telegram direct URL). Allowlist `validateRedditMediaUrl` chỉ đúng `i.redd.it`, `preview.redd.it`, `packaged-media.redd.it` nên HLS/CMAF và poster `external-preview.redd.it` bị loại.
+- URL `packaged-media.redd.it` có `e=` hết hạn vài giờ → không cache; mỗi job resolve mới (Queue retry tự resolve lại).
 
 ## 3. Giới hạn mạng và Queue cần nhớ
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseOpenGraph } from "../src/lib/html.ts";
 import { facebookAuthorFromTitle } from "../src/sources/metadata.ts";
 import { pickHighestVideoCandidate } from "../src/sources/video-policy.ts";
-import { validateFacebookMediaUrl, validateMediaUrl } from "../src/sources/media-url.ts";
+import { validateFacebookMediaUrl, validateMediaUrl, validateRedditMediaUrl } from "../src/sources/media-url.ts";
 import { stripLeadingStats, stripTrailingStats } from "../src/lib/text.ts";
 import type { MediaCandidate } from "../src/types.ts";
 
@@ -57,6 +57,23 @@ describe("Resolver and source quality policy", () => {
     const meta = parseOpenGraph('<meta property="og:description" content="Demo caption"><meta property="og:title" content="Tom &amp; Jerry &quot;Show&quot; &#39;now&#39;">');
     expect(meta.get("og:description")?.[0]).toBe("Demo caption");
     expect(meta.get("og:title")?.[0]).toBe("Tom & Jerry \"Show\" 'now'");
+  });
+
+  it("accepts only Reddit media CDN hosts for the reddit provider", () => {
+    expect(validateRedditMediaUrl("https://i.redd.it/aaaa1111bbbb.jpeg").hostname).toBe("i.redd.it");
+    expect(validateRedditMediaUrl("https://preview.redd.it/demo-v0-aaaa1111bbbb.jpeg?width=640&s=x").hostname).toBe("preview.redd.it");
+    expect(validateRedditMediaUrl("https://packaged-media.redd.it/demovideo01/pb/m2-res_720p.mp4?m=DASHPlaylist.mpd").hostname).toBe("packaged-media.redd.it");
+    expect(validateMediaUrl("reddit", "https://i.redd.it/aaaa1111bbbb.png").hostname).toBe("i.redd.it");
+    for (const rejected of [
+      "https://v.redd.it/demovideo01/HLSPlaylist.m3u8",
+      "https://styles.redditmedia.com/t5_demo/icon.png",
+      "https://external-preview.redd.it/poster.png",
+      "https://id.rlcdn.com/472486.gif",
+      "https://i.redd.it.evil.example/aaaa1111bbbb.jpeg",
+      "http://i.redd.it/aaaa1111bbbb.jpeg",
+    ]) {
+      expect(() => validateRedditMediaUrl(rejected)).toThrow();
+    }
   });
 
   it("parses Facebook authors without platform suffixes like on Reels or on Watch", () => {

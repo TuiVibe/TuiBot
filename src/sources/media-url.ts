@@ -1,5 +1,5 @@
 import { OperationError } from "../lib/util.ts";
-import { hostIs } from "../lib/host.ts";
+import { hostIs, normalizeHost } from "../lib/host.ts";
 import type { SourceProvider } from "../types.ts";
 
 function parseHttpsUrl(value: string): URL {
@@ -25,6 +25,11 @@ const INSTAGRAM_SOURCES = ["instagramfix.com", "toinstagram.com", "oginstagram.c
 const THREADS_SOURCES = ["fzthreads.com", "viewthreads.com", "cdninstagram.com", "fbcdn.net"];
 const TIKTOK_SOURCES = ["tnktok.com", "tiktokez.com", "embedez.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokv.com"];
 const TWITTER_SOURCES = ["twimg.com"];
+// Reddit media CDNs: exact hosts only (do not widen to redd.it, which would
+// also admit v.redd.it HLS manifests and tracker hosts).
+const REDDIT_MEDIA_HOSTS: ReadonlySet<string> = new Set([
+  "i.redd.it", "preview.redd.it", "packaged-media.redd.it",
+]);
 
 function validateWith(value: string, domains: readonly string[], label: string): URL {
   const url = parseHttpsUrl(value);
@@ -66,10 +71,19 @@ export function validateTwitterMediaUrl(value: string): URL {
   return validateWith(value, TWITTER_SOURCES, "the Twitter CDN");
 }
 
+export function validateRedditMediaUrl(value: string): URL {
+  const url = parseHttpsUrl(value);
+  if (!REDDIT_MEDIA_HOSTS.has(normalizeHost(url.hostname))) {
+    throw new OperationError("Media did not come from a Reddit media host", "invalid_media", false);
+  }
+  return url;
+}
+
 export function validateMediaUrl(provider: SourceProvider, value: string): URL {
   if (provider === "instagram") return validateInstagramMediaUrl(value);
   if (provider === "threads") return validateThreadsMediaUrl(value);
   if (provider === "tiktok") return validateTikTokMediaUrl(value);
   if (provider === "twitter") return validateTwitterMediaUrl(value);
+  if (provider === "reddit") return validateRedditMediaUrl(value);
   return validateFacebookMediaUrl(value);
 }

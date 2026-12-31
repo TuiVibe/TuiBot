@@ -18,6 +18,7 @@ import { resolveEmbedEz } from "./embedez.ts";
 import { resolveFxEmbed } from "./fxembed.ts";
 import { resolveTwitterDirect } from "./twitter-direct.ts";
 import { VXTWITTER_MIRROR_ORIGIN, resolveVxTwitter } from "./vxtwitter.ts";
+import { resolveRedditEmbed } from "./reddit-embed.ts";
 
 export interface ResolverTraceEntry {
   resolver: string;
@@ -83,6 +84,7 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string, trace
     ], trace);
   }
   if (link.provider === "twitter") return resolveTwitterWithFallback(link, trace);
+  if (link.provider === "reddit") return resolveWithFallback([{ name: "reddit_embed", run: () => resolveRedditEmbed(link) }], trace);
   if (link.provider === "facebook") return resolveFacebookWithFallback(link, facebedOrigin, trace);
   return resolveFacebed(link, facebedOrigin);
 }

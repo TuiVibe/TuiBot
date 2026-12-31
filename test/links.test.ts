@@ -165,6 +165,33 @@ describe("Facebook URL extraction", () => {
     expect(canonicalSocialUrl("https://www.threads.com/@creator/")).toBeNull();
   });
 
+  it("recognizes Reddit posts, share links, short links and drops tracking query parameters", () => {
+    expect(canonicalSocialUrl("https://www.reddit.com/r/demo_sub/comments/DemoPost01/demo_post_slug/?utm_source=app_first_navigation&mweb_loid=t2_demo&target_user=demo_user")).toEqual({
+      url: "https://www.reddit.com/r/demo_sub/comments/demopost01/demo_post_slug/",
+      kind: "photo_post",
+      provider: "reddit",
+    });
+    expect(canonicalSocialUrl("https://www.reddit.com/r/demo_sub/comments/demopost01/")?.url).toBe("https://www.reddit.com/r/demo_sub/comments/demopost01/");
+    expect(canonicalSocialUrl("https://old.reddit.com/r/demo_sub/comments/demopost01/demo_slug/")).toEqual({
+      url: "https://www.reddit.com/r/demo_sub/comments/demopost01/demo_slug/",
+      kind: "photo_post",
+      provider: "reddit",
+    });
+    expect(canonicalSocialUrl("https://www.reddit.com/r/demo_sub/s/DemoShare01")?.url).toBe("https://www.reddit.com/r/demo_sub/s/DemoShare01");
+    expect(canonicalSocialUrl("https://redd.it/DemoPost01")?.url).toBe("https://www.reddit.com/comments/demopost01/");
+    expect(canonicalSocialUrl("https://www.reddit.com/comments/demopost01/demo_slug/")?.url).toBe("https://www.reddit.com/comments/demopost01/demo_slug/");
+    expect(canonicalSocialUrl("https://www.reddit.com/gallery/demopost01")?.url).toBe("https://www.reddit.com/comments/demopost01/");
+    expect(canonicalSocialUrl("https://embed.reddit.com/r/demo_sub/comments/demopost01/")?.url).toBe("https://www.reddit.com/r/demo_sub/comments/demopost01/");
+    expect(canonicalSocialUrl("https://www.reddit.com/r/demo_sub/")).toBeNull();
+    expect(canonicalSocialUrl("https://www.reddit.com/user/DemoPoster/")).toBeNull();
+    expect(canonicalSocialUrl("https://reddit.com.evil.example/r/demo_sub/comments/demopost01/")).toBeNull();
+    expect(hasSocialUrl({ text: "https://www.reddit.com/r/demo_sub/" })).toBe(true);
+    expect(extractSocialLinks({ text: "See https://www.reddit.com/r/demo_sub/comments/demopost01/ and https://redd.it/demopost01" }).map((item) => item.canonicalUrl)).toEqual([
+      "https://www.reddit.com/r/demo_sub/comments/demopost01/",
+      "https://www.reddit.com/comments/demopost01/",
+    ]);
+  });
+
   it("extracts mixed social links and detects unsupported social URLs", () => {
     const links = extractSocialLinks({ text: "IG https://www.instagram.com/p/SynthPost002/ and X https://x.com/jack/status/20 and FB https://www.facebook.com/share/p/1DemoFbPost/ and TH https://www.threads.com/@demo_threads/post/SynthThread1 and TT https://www.tiktok.com/@i/photo/7000000000000000002" });
     expect(links.map((link) => [link.provider, link.position])).toEqual([

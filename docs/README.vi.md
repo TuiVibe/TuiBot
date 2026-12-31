@@ -1,6 +1,6 @@
 # TuiBot (Tiếng Việt)
 
-TuiBot tải ảnh và video từ link công khai của **Facebook, Instagram, Threads và TikTok** được gửi trong group/forum Telegram đã cho phép, rồi đăng lại media vào **đúng topic** và trả lời đúng tin nhắn chứa link. Hỗ trợ X/Twitter cũ qua FxEmbed vẫn còn như tính năng phụ.
+TuiBot tải ảnh và video từ link công khai của **Facebook, Instagram, Threads và TikTok và Reddit** được gửi trong group/forum Telegram đã cho phép, rồi đăng lại media vào **đúng topic** và trả lời đúng tin nhắn chứa link. Hỗ trợ X/Twitter cũ qua FxEmbed vẫn còn như tính năng phụ.
 
 - **English:** [README.md](../README.md)
 - **Hiệu năng & quy tắc module:** [performance.md](performance.md), [AGENTS.md](../AGENTS.md)
@@ -86,6 +86,12 @@ Hầu hết bài Threads tải được không cần đăng nhập (link `/share
 4. Nếu cookie hết hạn (Threads lại hiện trang logged-out), xuất cookie mới và cập nhật secret.
 
 Cookie chỉ nằm trong header request — không vào Variables, repo, log hay trace chẩn đoán. Khi `THREADS_COOKIE` trống, tính năng tắt và bài cần đăng nhập vẫn báo `❌ Không tải được nội dung.` như cũ.
+### Link Reddit
+
+Bài Reddit được tải qua trang embed chính thức `embed.reddit.com` (`www.reddit.com` dạng JSON/HTML thường và `old.reddit.com` bị chặn với client không đăng nhập — HTTP 403 / login wall — còn trang embed thì công khai). Mỗi bài chỉ cần một request embed: có tiêu đề, tác giả (`u/<tên>`), preview ảnh suy ra file gốc `i.redd.it/<id>.<ext>`, và các bản video MP4 có tiếng (`packaged-media.redd.it`); video chỉ có HLS và ảnh poster không bao giờ được đăng.
+
+Link hỗ trợ: `/r/<sub>/comments/<id>/<slug>/` (bỏ query theo dõi `utm_*`, `mweb_loid`, `target_user`, `share_id`), link share `/r/<sub>/s/<token>` (đi theo 301 trước), `/comments/<id>`, `redd.it/<id>` và `/gallery/<id>`; host `old.`/`new.`/`m.`/`embed.` được chuẩn hoá về `www.reddit.com`. Tối đa 20 ảnh mỗi bài (gallery bị cắt có thông báo ngắn), video chọn bản MP4 cao nhất ≤ 20 MB (giới hạn URL trực tiếp của Telegram), bài chỉ chữ hoặc link ngoài nhận câu báo lỗi như cũ. Không cần cookie hay secret.
+
 ## Deploy bằng GitHub Actions
 
 Không có bước build/deploy local. Push code đã review lên **`main`** và thao tác hoàn toàn trên GitHub Actions (hoặc `gh` CLI). Workflow duy nhất `.github/workflows/deploy.yml` (**Build and deploy production**) chứa cả job `validate` và job `production`.

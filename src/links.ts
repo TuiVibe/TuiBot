@@ -4,6 +4,7 @@ import { INSTAGRAM_ALL_HOSTS as INSTAGRAM_HOSTS, normalizeHost, THREADS_HOSTS } 
 const FACEBOOK_HOSTS = new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com"]);
 const TIKTOK_HOSTS = new Set(["tiktok.com", "www.tiktok.com", "m.tiktok.com", "vt.tiktok.com", "vm.tiktok.com"]);
 const TWITTER_HOSTS = new Set(["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "m.twitter.com"]);
+const REDDIT_HOSTS = new Set(["reddit.com", "www.reddit.com", "old.reddit.com", "new.reddit.com", "m.reddit.com", "embed.reddit.com", "redd.it", "www.redd.it"]);
 
 interface ParsedLink {
   url: string;
@@ -12,7 +13,7 @@ interface ParsedLink {
 }
 
 function isSocialHost(hostname: string): boolean {
-  return FACEBOOK_HOSTS.has(hostname) || INSTAGRAM_HOSTS.has(hostname) || THREADS_HOSTS.has(hostname) || TIKTOK_HOSTS.has(hostname) || TWITTER_HOSTS.has(hostname);
+  return FACEBOOK_HOSTS.has(hostname) || INSTAGRAM_HOSTS.has(hostname) || THREADS_HOSTS.has(hostname) || TIKTOK_HOSTS.has(hostname) || TWITTER_HOSTS.has(hostname) || REDDIT_HOSTS.has(hostname);
 }
 
 function basicUrl(value: string): URL | null {
@@ -181,13 +182,48 @@ function parseTwitterUrl(value: string): ParsedLink | null {
   return { url: `https://x.com/${handle}/status/${id}`, kind: "photo_post", provider: "twitter" };
 }
 
+/**
+ * Reddit links are resolved through the official embed page
+ * (embed.reddit.com), so the canonical URL keeps the subreddit, post id and
+ * slug when present and drops every tracking query (utm_*, mweb_loid,
+ * target_user, share_id...). App share links /r/<sub>/s/<token> stay share
+ * URLs; the resolver follows their 301 to the canonical post. redd.it/<id>
+ * short links become /comments/<id>/ (the resolver fills in the subreddit
+ * from the embed page).
+ */
+function parseRedditUrl(value: string): ParsedLink | null {
+  const url = basicUrl(value);
+  if (!url) return null;
+  const host = normalizeHost(url.hostname);
+  if (!REDDIT_HOSTS.has(host)) return null;
+  const path = url.pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+  const post = (subreddit: string | null, id: string, slug: string | null): ParsedLink => {
+    const cleanId = id.toLowerCase();
+    const base = subreddit ? `/r/${subreddit}/comments/${cleanId}` : `/comments/${cleanId}`;
+    return { url: `https://www.reddit.com${base}/${slug ? `${slug}/` : ""}`, kind: "photo_post", provider: "reddit" };
+  };
+  if (host === "redd.it" || host === "www.redd.it") {
+    const match = path.match(/^\/([A-Za-z0-9]{4,12})$/);
+    return match ? post(null, match[1]!, null) : null;
+  }
+  const share = path.match(/^\/r\/([A-Za-z0-9_]{1,32})\/s\/([A-Za-z0-9_-]{4,32})$/);
+  if (share) return { url: `https://www.reddit.com/r/${share[1]!}/s/${share[2]!}`, kind: "photo_post", provider: "reddit" };
+  const withSub = path.match(/^\/r\/([A-Za-z0-9_]{1,32})\/comments\/([A-Za-z0-9]{4,12})(?:\/([A-Za-z0-9_%-]{1,200}))?/i);
+  if (withSub) return post(withSub[1]!, withSub[2]!, withSub[3] ?? null);
+  const bare = path.match(/^\/comments\/([A-Za-z0-9]{4,12})(?:\/([A-Za-z0-9_%-]{1,200}))?/i);
+  if (bare) return post(null, bare[1]!, bare[2] ?? null);
+  const gallery = path.match(/^\/gallery\/([A-Za-z0-9]{4,12})$/i);
+  if (gallery) return post(null, gallery[1]!, null);
+  return null;
+}
+
 export function canonicalFacebookUrl(value: string): { url: string; kind: SourceKind } | null {
   const parsed = parseFacebookUrl(value);
   return parsed ? { url: parsed.url, kind: parsed.kind } : null;
 }
 
 export function canonicalSocialUrl(value: string): ParsedLink | null {
-  return parseFacebookUrl(value) ?? parseInstagramUrl(value) ?? parseThreadsUrl(value) ?? parseTikTokUrl(value) ?? parseTwitterUrl(value);
+  return parseFacebookUrl(value) ?? parseInstagramUrl(value) ?? parseThreadsUrl(value) ?? parseTikTokUrl(value) ?? parseTwitterUrl(value) ?? parseRedditUrl(value);
 }
 
 type MessageLinks = Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities">;
