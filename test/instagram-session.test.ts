@@ -153,19 +153,37 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
       '<html><head><title>Checkpoint</title></head><body><div id="challenge"></div></body></html>',
     ));
     const challenged = await resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE).catch((caught) => caught);
-    expect(challenged).toMatchObject({ code: "access_denied", retryable: false });
-    expect(challenged.message).toContain("challenge/checkpoint page");
+    expect(challenged).toMatchObject({ code: "no_media", retryable: false });
+    expect(challenged.message).toContain("HTML page without post data");
 
     network.resetHandlers();
-    onBoth(() => HttpResponse.html(
-      '<html><body><script>window.__additionalDataLoaded("extra",{"shortcode_media":{"is_video":true,"video_url":"https://scontent.cdninstagram.com/session-page.mp4","owner":{"username":"pagecreator"},"edge_media_to_caption":{"edges":[{"node":{"text":"Page caption"}}]}}})</script></body></html>',
-    ));
+    network.use(http.get("https://www.instagram.com/p/DemoPhoto01/", () => HttpResponse.html(
+      '<html><body><script>window.__additionalDataLoaded("extra",{"shortcode_media":{"is_video":true,"video_url":"https://scontent.cdninstagram.com/page-first.mp4","owner":{"username":"pagecreator"},"edge_media_to_caption":{"edges":[{"node":{"text":"Page caption"}}]}}})</script></body></html>',
+    )));
     const fromPage = await resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE);
     expect(fromPage.media).toEqual([
-      { url: "https://scontent.cdninstagram.com/session-page.mp4", kind: "video", sourceField: "instagram_video" },
+      { url: "https://scontent.cdninstagram.com/page-first.mp4", kind: "video", sourceField: "instagram_video" },
     ]);
     expect(fromPage.author).toBe("@pagecreator");
     expect(fromPage.description).toBe("Page caption");
+
+    network.resetHandlers();
+    network.use(http.get("https://www.instagram.com/graphql/query/", () => info({
+      data: {
+        xdt_shortcode_media: {
+          is_video: true,
+          video_url: "https://scontent.cdninstagram.com/graphql.mp4",
+          owner: { username: "graphqlcreator" },
+          edge_media_to_caption: { edges: [{ node: { text: "GraphQL caption" } }] },
+        },
+      },
+    })));
+    const fromGraphql = await resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE);
+    expect(fromGraphql.media).toEqual([
+      { url: "https://scontent.cdninstagram.com/graphql.mp4", kind: "video", sourceField: "instagram_video" },
+    ]);
+    expect(fromGraphql.author).toBe("@graphqlcreator");
+    expect(fromGraphql.description).toBe("GraphQL caption");
 
     network.resetHandlers();
     onBoth(() => info({
