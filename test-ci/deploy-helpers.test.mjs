@@ -302,6 +302,7 @@ test("diagnose resolves the Worker origin from the workflow instead of defaultin
   const workerUrl = readFileSync(join(root, "scripts/ci/worker-url.mjs"), "utf8");
   assert.match(diagnose, /node scripts\/ci\/worker-url\.mjs/);
   assert.match(workerUrl, /WORKER_ORIGIN=/);
+  assert.match(workerUrl, /::add-mask::/);
   assert.match(diagnoseWorker, /DIAGNOSE_WORKER_ORIGIN/);
   // The resolved origin is never interpolated into a logged command or env block.
   assert.doesNotMatch(diagnose + deploy, /\$\{\{\s*steps\.origin\.outputs\.worker-origin\s*\}\}/);
