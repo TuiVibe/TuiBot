@@ -845,6 +845,32 @@ describe("AI chat webhook triggers", () => {
     expect(JSON.stringify(payload)).not.toMatch(/[\u200B\u200C\u200D\u2060]/);
   });
 
+  it("probes model vision with a generated inline PNG on the AI diagnostic route when visionCheck is true", async () => {
+    let captured: Record<string, any> = {};
+    network.use(http.post(aiApiUrl, async ({ request }) => {
+      captured = await request.json() as Record<string, any>;
+      return HttpResponse.json({ choices: [{ message: { content: "Red" } }] });
+    }));
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/ai", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+      body: JSON.stringify({ visionCheck: true }),
+    }), testEnv, ctx);
+    const payload = await response.json() as Record<string, any>;
+    await waitOnExecutionContext(ctx);
+    expect(payload.visionCheck).toMatchObject({ ok: true });
+    const last = (captured.messages as { role: string; content: unknown }[]).at(-1)!;
+    expect(Array.isArray(last.content)).toBe(true);
+    const parts = last.content as { type: string; text?: string; image_url?: { url: string } }[];
+    expect(parts[0]!.type).toBe("text");
+    expect(parts[1]!.type).toBe("image_url");
+    expect(String(parts[1]!.image_url!.url).startsWith("data:image/png;base64,")).toBe(true);
+    // The diagnostic response reports only whether the colour was recognised.
+    expect(JSON.stringify(payload)).not.toContain("data:image/png");
+    expect(JSON.stringify(payload)).not.toContain("Red");
+  });
+
   it("carries the hidden chain from a replied-to rich bot answer into the AI job", async () => {
     const carrier = await encodeCarrier([
       ["Hôm nay thế nào?", "Hôm nay nắng 30 độ."],
@@ -900,5 +926,96 @@ describe("AI chat webhook triggers", () => {
     expect(queuedAiJobs()).toHaveLength(2);
     expect(queuedAiJobs()[1]!.historyCarrier).toBeUndefined();
     expect(sent.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("queues the attached photo file id when a member @mentions the bot with a photo caption", async () => {
+    const update = groupUpdate(504_700, 109);
+    Object.assign(update.message, {
+      text: undefined,
+      photo: [
+        { file_id: "small-photo-id-0001", width: 90, height: 90, file_size: 2_000 },
+        { file_id: "large-photo-id-0003", width: 1280, height: 960, file_size: 300_000 },
+      ],
+      caption: "@tuibot_test_bot Mô tả ảnh này",
+    });
+    const sent = captureSendMessage();
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(queuedAiJobs()[0]).toMatchObject({
+      prompt: "Mô tả ảnh này",
+      imageFileIds: ["large-photo-id-0003"],
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toBe(AI_THINKING_TEXT);
+  });
+
+  it("reads images from the message a member replies to (another user or another bot) when addressing the bot", async () => {
+    const photoReply = groupUpdate(504_701, 109);
+    photoReply.message.text = "@tuibot_test_bot Trong ảnh có chữ gì?";
+    const repliedPhoto = {
+      message_id: 650,
+      date: 1_767_000_000,
+      chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+      from: { id: 555, is_bot: false, first_name: "Bình" },
+      photo: [
+        { file_id: "reply-small-id-0001", width: 90, height: 90, file_size: 2_000 },
+        { file_id: "reply-large-id-0003", width: 1280, height: 960, file_size: 250_000 },
+      ],
+    };
+    Object.assign(photoReply.message, { reply_to_message: repliedPhoto });
+    captureSendMessage();
+    await callWebhook(photoReply);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedAiJobs()[0]).toMatchObject({
+      prompt: "Trong ảnh có chữ gì?",
+      imageFileIds: ["reply-large-id-0003"],
+    });
+    expect(queuedAiJobs()[0]!.replyContext).toBeUndefined();
+
+    const otherBotReply = groupUpdate(504_702, 109);
+    otherBotReply.message.text = "@tuibot_test_bot Dịch ảnh này";
+    Object.assign(otherBotReply.message, {
+      reply_to_message: {
+        message_id: 651,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 4242, is_bot: true },
+        document: { file_id: "reply-doc-image-0001", mime_type: "image/png", file_size: 30_000 },
+      },
+    });
+    await callWebhook(otherBotReply);
+    expect(queuedAiJobs()).toHaveLength(2);
+    expect(queuedAiJobs()[1]!.imageFileIds).toEqual(["reply-doc-image-0001"]);
+
+    // Replying to another member's photo without addressing the bot stays silent.
+    const silentReply = groupUpdate(504_703, 109);
+    silentReply.message.text = "ảnh đẹp đấy";
+    Object.assign(silentReply.message, { reply_to_message: repliedPhoto });
+    await callWebhook(silentReply);
+    expect(queuedAiJobs()).toHaveLength(2);
+  });
+
+  it("queues both the new photo and the replied-to photo when a member replies with a photo and a bot request", async () => {
+    const update = groupUpdate(504_704, 110);
+    Object.assign(update.message, {
+      text: undefined,
+      caption: "@tuibot_test_bot So sánh hai ảnh này",
+      photo: [{ file_id: "new-photo-id-00001", width: 1024, height: 768, file_size: 120_000 }],
+      reply_to_message: {
+        message_id: 652,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 555, is_bot: false },
+        photo: [{ file_id: "old-photo-id-00002", width: 800, height: 600, file_size: 90_000 }],
+      },
+    });
+    captureSendMessage();
+    await callWebhook(update);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedAiJobs()[0]).toMatchObject({
+      prompt: "So sánh hai ảnh này",
+      imageFileIds: ["new-photo-id-00001", "old-photo-id-00002"],
+    });
   });
 });

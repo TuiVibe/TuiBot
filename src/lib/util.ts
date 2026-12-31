@@ -82,6 +82,37 @@ export function contentTypeOf(response: Response): string {
   return (response.headers.get("content-type") || "").split(";")[0]!.toLowerCase();
 }
 
+/** Read a binary response body up to `limit` bytes; throws a non-retryable error when it is larger. */
+export async function readBytesBounded(response: Response, limit: number): Promise<Uint8Array> {
+  const declared = Number(response.headers.get("content-length") || "");
+  if (Number.isFinite(declared) && declared > limit) {
+    await response.body?.cancel().catch(() => {});
+    throw new OperationError("Response body is too large", "invalid_media", false);
+  }
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new OperationError("Response body is too large", "invalid_media", false);
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const merged = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
 let webhookKey: Promise<CryptoKey> | undefined;
 
 function webhookSigningKey(): Promise<CryptoKey> {

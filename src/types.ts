@@ -52,6 +52,8 @@ export interface AiJob {
   replyQuote?: string;
   /** Raw zero-width conversation-chain carrier read from the replied-to bot answer. */
   historyCarrier?: string;
+  /** Telegram file_id values of images attached to the message or to the replied-to message. */
+  imageFileIds?: string[];
 }
 
 export type QueueJob = LinkJob | AiJob;

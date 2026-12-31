@@ -4,9 +4,22 @@ import { PUBLIC_BOT_UA } from "../sources/shared.ts";
 
 export type AiChatRole = "system" | "user" | "assistant";
 
+export interface AiTextPart {
+  type: "text";
+  text: string;
+}
+
+/** Inline image part (`data:<mime>;base64,...`); never a URL that contains a secret token. */
+export interface AiImagePart {
+  type: "image_url";
+  image_url: { url: string };
+}
+
+export type AiContentPart = AiTextPart | AiImagePart;
+
 export interface AiChatMessage {
   role: AiChatRole;
-  content: string;
+  content: string | AiContentPart[];
 }
 
 /** Endpoint settings read from the protected Worker environment (never hardcoded). */
@@ -101,4 +114,15 @@ function extractAnswer(payload: unknown): string {
 export function truncateAnswer(text: string): string {
   const chars = Array.from(text);
   return chars.length <= AI_MAX_RESPONSE_CHARS ? text : `${chars.slice(0, AI_MAX_RESPONSE_CHARS).join("")}...`;
+}
+
+/** Base64 of raw bytes, encoded in chunks so large images never overflow argument limits. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  const size = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += size) {
+    const slice = bytes.subarray(offset, Math.min(offset + size, bytes.length));
+    chunks.push(String.fromCharCode.apply(null, slice as unknown as number[]));
+  }
+  return btoa(chunks.join(""));
 }

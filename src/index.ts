@@ -24,6 +24,7 @@ import { editTopicMessage, editTopicRichMessage, deleteTopicMessage, publishPost
 import { captionForPost } from "./telegram/presentation.ts";
 import { sanitizeRichMarkdown, richMessageMarkdown } from "./ai/rich.ts";
 import { decodeCarrier, encodeCarrier, extractCarrier } from "./ai/chain.ts";
+import { solidColorPngDataUrl } from "./ai/vision.ts";
 import { inspectFacebookDirect } from "./resolver/facebook-direct.ts";
 import { resolvePost, type ResolverTrace } from "./resolver/index.ts";
 import { resolveMedia } from "./media/probe.ts";
@@ -122,15 +123,18 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
   let send = false;
   let contextCheck = false;
   let carrierCheck = false;
+  let visionCheck = false;
   try {
-    const body = raw ? JSON.parse(raw) as { send?: unknown; contextCheck?: unknown; carrierCheck?: unknown } : {};
+    const body = raw ? JSON.parse(raw) as { send?: unknown; contextCheck?: unknown; carrierCheck?: unknown; visionCheck?: unknown } : {};
     send = body?.send === true;
     contextCheck = body?.contextCheck === true;
     carrierCheck = body?.carrierCheck === true;
+    visionCheck = body?.visionCheck === true;
   } catch {
     send = false;
     contextCheck = false;
     carrierCheck = false;
+    visionCheck = false;
   }
   const config = runtimeConfig(env);
   const ai = config.ai;
@@ -218,6 +222,26 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
       } finally {
         if (probeId !== undefined) await deleteTopicMessage(env.TELEGRAM_BOT_TOKEN, carrierChat, probeId).catch(() => undefined);
       }
+    }
+  }
+  if (visionCheck) {
+    // Synthetic vision probe: a generated solid-red PNG goes to the model as an
+    // inline data URL; only whether the colour was named is reported.
+    const endpoint = { apiKey: ai.apiKey, baseUrl: ai.baseUrl, model: ai.model };
+    try {
+      const dataUrl = await solidColorPngDataUrl(96, 96, [220, 40, 40]);
+      const reply = await chatCompletion(endpoint, [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "The attached image is a single solid colour. Reply with that colour's English name only." },
+            { type: "image_url", image_url: { url: dataUrl } },
+          ],
+        },
+      ]);
+      payload.visionCheck = { ok: /\bred\b/i.test(reply.content), ms: reply.elapsedMs };
+    } catch (error) {
+      payload.visionCheck = { ok: false, code: error instanceof OperationError ? error.code : safePublicError(error) };
     }
   }
   if (send) {

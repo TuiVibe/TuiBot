@@ -17,6 +17,7 @@ src/
     chain.ts            chuỗi hội thoại ẩn zero-width (deflate-raw + base64url), giới hạn 20 cặp / 24k ký tự / carrier 28k
     rich.ts             làm sạch Rich Markdown, đọc lại rich_message/quote
     chat.ts             nhận diện mention/reply, prompt, placeholder, xử lý job AI
+    vision.ts           chọn/tải ảnh Telegram qua getFile, base64 data URL cho model (giới hạn 4 ảnh / 1 MB mỗi ảnh / 1,5 MB tổng)
   commands/
     command.ts          parse /command[@bot]
     giavang.ts          bảng giá vàng /giavang
@@ -140,6 +141,7 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 - Không log prompt/câu trả lời/key/model/endpoint; chỉ log mã lỗi an toàn và thời gian. Không hardcode endpoint/model AI trong code/template/test/docs — chỉ lấy từ secret khi `AI_ENABLED=true`.
 - **Nhớ hội thoại bằng chuỗi ẩn theo tin nhắn (không KV/D1):** `src/ai/chain.ts` nén JSON các cặp hỏi–đáp bằng `deflate-raw` (đo thực nghiệm với văn bản tiếng Việt có dấu: còn ~31–36% số byte UTF-8) rồi rải thành ký tự vô hình, 4 ký tự cho mỗi byte (~5,3 ký tự ẩn/byte nén). 20 cặp trả lời ~600 ký tự tốn ~25.000 ký tự ẩn; trả lời ~1.000 ký tự tốn ~46.000 nên có giới hạn cứng: 20 cặp, payload ≤ 24.000 ký tự, carrier ≤ 28.000 ký tự ẩn, hiển thị ≤ 3.800 + 2 + 28.000 = 31.802 < 32.768 ký tự rich message; quá thì bỏ cặp cũ nhất, rồi rút gọn cặp cuối. Giải nén bị chặn ≤ 75.000 byte. Webhook chỉ quét ký tự vô hình trong `reply_to_message` (không nén/giải nén, không gọi mạng); consumer giải nén, dựng lịch sử, gọi AI và mã hoá lại — không thêm subrequest, CPU nén/giải nén không đáng kể. Đường text thường (khi Telegram từ chối rich) có ngân sách 4.096 ký tự: giữ carrier nếu visible còn ≥ 800 ký tự, không thì bỏ carrier.
 - Câu trả lời AI được gửi dạng Telegram Rich Markdown: thử `editMessageText` với `rich_message.markdown` trước, nếu bị từ chối thì `sendRichMessage` rồi xoá placeholder (một request Telegram thêm), cuối cùng mới lùi về văn bản thường. `sanitizeRichMarkdown` bỏ lời chào “TuiBot trả lời:”, HTML/media nhúng và giới hạn độ dài trước khi gửi.
+- **Ảnh (vision):** webhook chỉ copy `file_id` vào `AiJob.imageFileIds` (không subrequest, không tải ảnh). Consumer tải ảnh song song có giới hạn (`mapLimit(…, 4)` = 2 subrequest/ảnh: `getFile` + file URL), rồi gửi cho model dạng part `image_url` với `data:<mime>;base64,...` — **không bao giờ** gửi URL file có token Telegram tới endpoint AI. Ngân sách: tối đa 4 ảnh, 1.000.000 byte/ảnh, 1.500.000 byte tổng (đo base64 ~8,6 ms cho 1 MB trên Node nên giữ tổng nhỏ để không đốt CPU limit); chọn size ảnh Telegram lớn nhất còn trong ngân sách; tải lỗi thì bỏ ảnh, trả lời bằng chữ thường; ảnh không lưu vào chuỗi ẩn. Diagnostic `/diag/ai` với `visionCheck` sinh một PNG đặc màu nhỏ (không tải ảnh ngoài) và chỉ trả `{ ok, ms }`.
 
 **Không làm:** gọi API AI trong webhook, lưu lịch sử hội thoại, tăng giới hạn retry AI, hay nhúng endpoint/model vào repo.
 

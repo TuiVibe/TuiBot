@@ -15,7 +15,7 @@ if (rawLink.toLowerCase() === "ai") {
   const response = await fetch(`${origin}/diag/ai`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
-    body: JSON.stringify({ send: true, contextCheck: true, carrierCheck: true }),
+    body: JSON.stringify({ send: true, contextCheck: true, carrierCheck: true, visionCheck: true }),
     signal: AbortSignal.timeout(180_000),
   });
   const payload = await response.json().catch(() => null);

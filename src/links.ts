@@ -332,6 +332,24 @@ export interface TextQuote {
   is_manual?: boolean;
 }
 
+/** One size of a Telegram photo (the `photo` array holds several resolutions of the same image). */
+export interface TelegramPhotoSize {
+  file_id?: string;
+  file_unique_id?: string;
+  width?: number;
+  height?: number;
+  file_size?: number;
+}
+
+/** A Telegram document; image documents (sent "as file") can be read by the AI vision path. */
+export interface TelegramDocument {
+  file_id?: string;
+  file_unique_id?: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
+}
+
 export interface TelegramMessage {
   message_id: number;
   date: number;
@@ -342,8 +360,8 @@ export interface TelegramMessage {
   message_thread_id?: number;
   media_group_id?: string;
   video?: { file_id?: string };
-  photo?: unknown[];
-  document?: unknown;
+  photo?: TelegramPhotoSize[];
+  document?: TelegramDocument;
   animation?: unknown;
   audio?: unknown;
   voice?: unknown;
