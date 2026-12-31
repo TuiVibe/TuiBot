@@ -354,7 +354,7 @@ test("BOT_LANGUAGE mirrors the locales catalogs and validate-setup accepts en/vi
       assert.deepEqual(placeholders(catalog[key]), placeholders(en[key]), `${language}:${key} placeholders must match en.json`);
     }
     assert.match(i18nSource, new RegExp(`import ${language} from "\\.\\./\\.\\./locales/${language}\\.json"`), `src/i18n/index.ts must import locales/${language}.json`);
-    assert.match(i18nSource, new RegExp(`${language}:`));
+    assert.match(i18nSource, new RegExp(`[{,]\\s*${language}\\s*[,}]`), `src/i18n/index.ts must register ${language} in CATALOGS`);
   }
   assert.deepEqual(normalizeNoticeLanguage(""), { language: "en", configured: false });
   assert.deepEqual(normalizeNoticeLanguage("vi"), { language: "vi", configured: true });
