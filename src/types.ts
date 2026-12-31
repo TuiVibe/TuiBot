@@ -49,6 +49,7 @@ export interface AiJob {
   prompt: string;
   senderName?: string;
   replyContext?: string;
+  replyQuote?: string;
 }
 
 export type QueueJob = LinkJob | AiJob;

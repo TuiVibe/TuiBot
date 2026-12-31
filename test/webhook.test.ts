@@ -526,6 +526,49 @@ describe("AI chat webhook triggers", () => {
     await callWebhook(quoted);
     expect(queuedAiJobs()).toHaveLength(2);
     expect(queuedAiJobs()[1]).toMatchObject({ prompt: "Ý này nghĩa là gì?", replyContext: "Hôm nay **nắng**" });
+
+    // Manual quote while the full rich answer is still present: the job keeps the
+    // whole answer as context and the highlighted fragment separately.
+    const highlighted = groupUpdate(504_012, 101);
+    highlighted.message.text = "Ý này nghĩa là gì?";
+    Object.assign(highlighted.message, {
+      reply_to_message: richAnswer,
+      quote: { text: "", rich_texts: [{ type: "bold", text: "nắng" }] },
+    });
+    await callWebhook(highlighted);
+    expect(queuedAiJobs()).toHaveLength(3);
+    expect(queuedAiJobs()[2]!.replyContext).toContain("## Thời tiết");
+    expect(queuedAiJobs()[2]).toMatchObject({ replyQuote: "**nắng**" });
+  });
+
+  it("lets the configured admin inspect quote metadata with /aiquote inside an allowlisted group, silently for others", async () => {
+    const admin = groupUpdate(504_020, 102);
+    Object.assign(admin.message, { from: { id: 123456789, is_bot: false } });
+    admin.message.text = "/aiquote";
+    Object.assign(admin.message, {
+      reply_to_message: {
+        message_id: 610,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 999, is_bot: true },
+        rich_message: { blocks: [{ type: "paragraph", text: "Câu trả lời trước." }] },
+      },
+    });
+    const sent = captureSendMessage();
+    await callWebhook(admin);
+    expect(queuedAiJobs()).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ chat_id: PRIVATE_CHAT_ID, message_thread_id: 102 });
+    const summary = JSON.parse(String(sent[0]!.text)) as Record<string, any>;
+    expect(summary.recognizedAsAiAnswer).toBe(true);
+    expect(summary.contextLen).toBe("Câu trả lời trước.".length);
+    expect(String(sent[0]!.text)).not.toContain("Câu trả lời trước");
+
+    const member = groupUpdate(504_021, 102);
+    member.message.text = "/aiquote";
+    await callWebhook(member);
+    expect(sent).toHaveLength(1);
+    expect(queuedAiJobs()).toHaveLength(0);
   });
 
   it("never triggers AI for replies to bot media, placeholders, errors, the gold board or help text", async () => {

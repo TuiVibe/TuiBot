@@ -3,7 +3,7 @@ import type { AiJob, Env, Topic } from "../types.ts";
 import { OperationError } from "../lib/util.ts";
 import { deleteTopicMessage, editTopicMessage, editTopicRichMessage, sendLoadingReply, sendSourceReply, sendSourceRichReply } from "../telegram/publisher.ts";
 import { chatCompletion, type AiChatMessage } from "./ai-client.ts";
-import { messageBodyText, sanitizeRichMarkdown } from "./rich.ts";
+import { messageBodyText, quoteText, sanitizeRichMarkdown } from "./rich.ts";
 
 /** AI settings resolved once per webhook/job from the Worker environment. */
 export interface AiRuntimeConfig {
@@ -149,6 +149,7 @@ function senderNameFor(message: TelegramMessage): string | undefined {
 }
 
 export const AI_INLINE_CONTEXT_HEADER = "The user is replying to your previous answer. The previous answer (quoted context) is:";
+export const AI_INLINE_HIGHLIGHT_HEADER = "The user highlighted this part of your previous answer (the text they quoted):";
 export const AI_INLINE_PROMPT_HEADER = "New message from the user:";
 
 /**
@@ -156,22 +157,34 @@ export const AI_INLINE_PROMPT_HEADER = "New message from the user:";
  * the user turn as a clearly labelled context block instead of a leading
  * `assistant` message: some OpenAI-compatible endpoints ignore or reject an
  * assistant message that is not preceded by a user turn. There is no stored
- * history, so this one quoted answer is the whole context.
+ * history, so this one quoted answer (plus any highlighted fragment) is the
+ * whole context.
  */
 export function buildMessages(
   systemPrompt: string,
   prompt: string,
   senderName: string | undefined,
   replyContext: string | undefined,
+  replyQuote?: string,
 ): AiChatMessage[] {
   const current = senderName ? `${senderName}: ${prompt}` : prompt;
-  const content = replyContext
-    ? `${AI_INLINE_CONTEXT_HEADER}\n"""\n${replyContext}\n"""\n\n${AI_INLINE_PROMPT_HEADER}\n${current}`
-    : current;
+  let content = current;
+  if (replyContext) {
+    const highlight = replyQuote && replyQuote !== replyContext
+      ? `\n\n${AI_INLINE_HIGHLIGHT_HEADER}\n"${replyQuote}"`
+      : "";
+    content = `${AI_INLINE_CONTEXT_HEADER}\n"""\n${replyContext}\n"""${highlight}\n\n${AI_INLINE_PROMPT_HEADER}\n${current}`;
+  }
   return [
     { role: "system", content: systemPrompt },
     { role: "user", content },
   ];
+}
+
+/** The fragment the user manually highlighted in the quoted bot answer, if any. */
+export function extractReplyQuote(message: TelegramMessage): string | undefined {
+  const quote = quoteText(message.quote);
+  return quote ? clip(quote, 1_000) : undefined;
 }
 
 /**
@@ -185,6 +198,7 @@ export async function startAiReply(env: Env, ai: AiRuntimeConfig, message: Teleg
   const loadingMessageId = await sendLoadingReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, AI_THINKING_TEXT);
   const senderName = senderNameFor(message);
   const replyContext = extractReplyContext(message, ai.botId);
+  const replyQuote = extractReplyQuote(message);
   const job: AiJob = {
     kind: "ai",
     id: crypto.randomUUID(),
@@ -196,6 +210,7 @@ export async function startAiReply(env: Env, ai: AiRuntimeConfig, message: Teleg
     prompt,
     ...(senderName ? { senderName } : {}),
     ...(replyContext ? { replyContext } : {}),
+    ...(replyQuote ? { replyQuote } : {}),
   };
   try {
     await env.JOBS.send(job);
@@ -213,7 +228,7 @@ export async function handleAiJob(env: Env, ai: AiRuntimeConfig, job: AiJob): Pr
   if (!ai.enabled || !ai.apiKey || !ai.baseUrl || !ai.model) {
     throw new OperationError("AI feature is not configured", "ai_disabled", false);
   }
-  const messages = buildMessages(ai.systemPrompt, job.prompt, job.senderName, job.replyContext);
+  const messages = buildMessages(ai.systemPrompt, job.prompt, job.senderName, job.replyContext, job.replyQuote);
   const result = await chatCompletion({ apiKey: ai.apiKey, baseUrl: ai.baseUrl, model: ai.model }, messages);
   await deliverAiText(env, job, result.content);
 }

@@ -428,6 +428,13 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
   }
   if (message.chat.type !== "group" && message.chat.type !== "supergroup" || !config.allowedChats.has(String(message.chat.id))) return new Response("OK");
   const command = parseTelegramCommand(message.text ?? message.caption);
+  if (command?.name === "aiquote") {
+    if (message.from?.id === config.adminUserId) {
+      const debugTopic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+      await sendSourceReply(env.TELEGRAM_BOT_TOKEN, debugTopic, message.message_id, quoteDebugSummary(message, config.ai)).catch(() => undefined);
+    }
+    return new Response("OK");
+  }
   if (command?.name === GOLD_COMMAND_NAME) {
     scheduleGoldReply(env, message, ctx);
     return new Response("OK");

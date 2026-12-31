@@ -12,6 +12,7 @@ import {
   buildMessages,
   extractPrompt,
   extractReplyContext,
+  extractReplyQuote,
   handleAiJob,
   isAiAnswerMessage,
   isAiBlocked,
@@ -404,6 +405,22 @@ describe("AI trigger detection", () => {
     expect(inline[1]!.content).toContain("## Thời tiết");
     expect(inline[1]!.content).toContain("Thế còn Hà Nội?");
     expect(inline[1]!.content.indexOf("## Thời tiết")).toBeLessThan(inline[1]!.content.indexOf("Thế còn Hà Nội?"));
+    expect(inline[1]!.content).not.toContain("highlighted");
+    // A manual quote fragment is passed on as the highlighted part of the answer.
+    const highlighted = buildMessages("sys", "Cái này là gì?", "An", "## Đo lường\n\n3.75 grams là một chỉ.", "3.75 grams");
+    expect(highlighted[1]!.content).toContain(`${AI_INLINE_CONTEXT_HEADER}\n"""\n## Đo lường\n\n3.75 grams là một chỉ.\n"""`);
+    expect(highlighted[1]!.content).toContain(`The user highlighted this part of your previous answer (the text they quoted):\n"3.75 grams"`);
+    expect(highlighted[1]!.content).toContain("New message from the user:\nAn: Cái này là gì?");
+    // When the quoted text equals the whole context, it is not repeated.
+    const identical = buildMessages("sys", "hỏi", undefined, "cùng nội dung", "cùng nội dung");
+    expect(identical[1]!.content).not.toContain("highlighted");
+  });
+
+  it("extracts the manually highlighted quote fragment, capped", () => {
+    expect(extractReplyQuote(message({ quote: { text: "một chỉ" } }))).toBe("một chỉ");
+    expect(extractReplyQuote(message({ quote: { text: "", rich_texts: ["3.75 ", { type: "bold", text: "grams" }] } }))).toBe("3.75 **grams**");
+    expect(extractReplyQuote(message())).toBeUndefined();
+    expect(Array.from(extractReplyQuote(message({ quote: { text: "x".repeat(2_000) } })) ?? "")).toHaveLength(1_000);
   });
 
   it("prefers rich message blocks over a stale placeholder text left on the edited message", () => {
