@@ -774,6 +774,103 @@ describe("AI chat webhook triggers", () => {
     expect(bareSummary.recognizedAsAiAnswer).toBe(false);
   });
 
+  it("ignores a plain post whose only URL is a non-social page and diagnoses it with /linkdebug", async () => {
+    const adminId = 123456789;
+    const postText = "Tải miễn phí: https://demo-user.github.io/DemoApp-releases/\n" +
+      "Yêu cầu: Windows 10 / 11\n#DemoApp #DemoPhone #demo_tag #demo_tag2";
+    const postEntities = [
+      { type: "url", offset: postText.indexOf("https://"), length: "https://demo-user.github.io/DemoApp-releases/".length },
+      { type: "hashtag", offset: postText.indexOf("#DemoApp"), length: 8 },
+      { type: "hashtag", offset: postText.indexOf("#DemoPhone"), length: 10 },
+    ];
+    const sent = captureSendMessage();
+
+    // A member posts the plain text: no media job, no AI job, no Telegram call at all.
+    const post = groupUpdate(504_900, 120);
+    post.message.text = postText;
+    Object.assign(post.message, { entities: postEntities });
+    expect((await callWebhook(post)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(queuedAiJobs()).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+
+    // The admin replies /linkdebug to it: safe metadata only (hosts/flags, no text or URL).
+    const debug = groupUpdate(504_901, 120);
+    Object.assign(debug.message, { from: { id: adminId, is_bot: false } });
+    debug.message.text = "/linkdebug";
+    Object.assign(debug.message, {
+      reply_to_message: {
+        message_id: 900,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 987654321, is_bot: false, first_name: "Minh" },
+        text: postText,
+        entities: postEntities,
+        caption: undefined,
+      },
+    });
+    await callWebhook(debug);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(queuedAiJobs()).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ chat_id: PRIVATE_CHAT_ID, message_thread_id: 120 });
+    const summary = JSON.parse(String(sent[0]!.text)) as Record<string, any>;
+    expect(summary).toMatchObject({
+      inspected: "replied_message",
+      textLen: postText.length,
+      captionLen: 0,
+      hasSocialUrl: false,
+      linkCount: 0,
+      links: [],
+      command: null,
+      fromIsBot: false,
+      addressedToBot: false,
+      replyToBotAiAnswer: false,
+    });
+    expect(summary.entityTypes).toEqual({ url: 1, hashtag: 2 });
+    expect(summary.candidateCount).toBe(1);
+    expect(summary.candidates).toEqual([
+      { source: "text", host: "demo-user.github.io", social: false, provider: null, kind: null, length: "https://demo-user.github.io/DemoApp-releases/".length },
+    ]);
+    expect(String(sent[0]!.text)).not.toContain("DemoApp-releases");
+    expect(String(sent[0]!.text)).not.toContain("Tải miễn phí");
+
+    // A hidden hyperlink (text_link entity) aiming at a social post is reported by host/provider.
+    const hidden = groupUpdate(504_902, 120);
+    Object.assign(hidden.message, { from: { id: adminId, is_bot: false } });
+    hidden.message.text = "/linkdebug";
+    Object.assign(hidden.message, {
+      reply_to_message: {
+        message_id: 901,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 987654321, is_bot: false },
+        text: "Tải miễn phí tại đây",
+        entities: [{ type: "text_link", url: "https://www.facebook.com/share/p/1DemoFbPost/" }],
+      },
+    });
+    await callWebhook(hidden);
+    expect(sent).toHaveLength(2);
+    const hiddenSummary = JSON.parse(String(sent[1]!.text)) as Record<string, any>;
+    expect(hiddenSummary).toMatchObject({ hasSocialUrl: true, linkCount: 1, links: [{ provider: "facebook", kind: "photo_post" }] });
+    expect(hiddenSummary.candidates).toEqual([
+      { source: "text_link", host: "www.facebook.com", social: true, provider: "facebook", kind: "photo_post", length: "https://www.facebook.com/share/p/1DemoFbPost/".length },
+    ]);
+    expect(String(sent[1]!.text)).not.toContain("1DemoFbPost");
+
+    // Non-admins get no debug output (group and private).
+    const member = groupUpdate(504_903, 120);
+    member.message.text = "/linkdebug";
+    await callWebhook(member);
+    expect(sent).toHaveLength(2);
+
+    // The private admin may use /linkdebug on a message without any link.
+    const bare = privateAdminUpdate(adminId, "/linkdebug", 504_904);
+    await callWebhook(bare);
+    expect(sent).toHaveLength(3);
+    expect(JSON.parse(String(sent[2]!.text))).toMatchObject({ inspected: "command_message", candidateCount: 0, hasSocialUrl: false, linkCount: 0, command: "linkdebug" });
+  });
+
   it("protects and reports the AI diagnostic route", async () => {
     const noSecret = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/ai", {
       method: "POST", headers: { "content-type": "application/json" }, body: "{}",

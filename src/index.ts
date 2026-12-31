@@ -4,6 +4,7 @@ import { perLinkMediaLimit } from "./lib/limits.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
 import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./lib/user-agent.ts";
 import { parseTelegramCommand } from "./commands/command.ts";
+import { LINKDEBUG_COMMAND_NAME, linkDebugSummary } from "./commands/linkdebug.ts";
 import { fetchGoldPriceMessage, GOLD_COMMAND_NAME, GOLD_ERROR_TEXT } from "./commands/giavang.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure, capPostMedia } from "./jobs/process.ts";
@@ -519,6 +520,15 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
       }
       return new Response("OK");
     }
+    if (command?.name === LINKDEBUG_COMMAND_NAME) {
+      // Admin-only troubleshooting: safe metadata (hosts/providers/flags, never
+      // text or full URLs) about how the replied-to message's links are seen.
+      if (isAdmin(message, config.adminUserId)) {
+        const topic = { chatId: String(message.chat.id), threadId: null };
+        await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, linkDebugSummary(message, config.ai)).catch(() => undefined);
+      }
+      return new Response("OK");
+    }
     if (!command && !hasSocialUrl(message) && message.from && !message.from.is_bot) {
       await maybeAiReply(env, config, message, update.update_id, ctx);
     }
@@ -530,6 +540,13 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
     if (message.from?.id === config.adminUserId) {
       const debugTopic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
       await sendSourceReply(env.TELEGRAM_BOT_TOKEN, debugTopic, message.message_id, quoteDebugSummary(message, config.ai)).catch(() => undefined);
+    }
+    return new Response("OK");
+  }
+  if (command?.name === LINKDEBUG_COMMAND_NAME) {
+    if (message.from?.id === config.adminUserId) {
+      const debugTopic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+      await sendSourceReply(env.TELEGRAM_BOT_TOKEN, debugTopic, message.message_id, linkDebugSummary(message, config.ai)).catch(() => undefined);
     }
     return new Response("OK");
   }

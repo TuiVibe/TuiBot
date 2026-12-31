@@ -286,6 +286,55 @@ export function trimTrailingPunctuation(value: string): string {
   return url;
 }
 
+/** One URL candidate of a message, described without exposing its text (host/provider/flags only). */
+export interface LinkCandidateDetails {
+  /** Where the candidate came from: message text, a text_link entity's URL, or the caption equivalents. */
+  source: "text" | "text_link" | "caption" | "caption_text_link";
+  /** Lower-case hostname, or null when the candidate is not a parseable http(s) URL. */
+  host: string | null;
+  /** True when the host is a supported social network host (any path). */
+  social: boolean;
+  /** Provider when the candidate parses to a supported post link. */
+  provider: SourceProvider | null;
+  /** Post kind when the candidate parses to a supported post link. */
+  kind: SourceKind | null;
+  /** Candidate length in characters (never the candidate text itself). */
+  length: number;
+}
+
+function candidateDetails(value: string, source: LinkCandidateDetails["source"]): LinkCandidateDetails {
+  const host = candidateHost(value);
+  const parsed = canonicalSocialUrl(value);
+  return {
+    source,
+    host,
+    social: Boolean(host && isSocialHost(host)),
+    provider: parsed?.provider ?? null,
+    kind: parsed?.kind ?? null,
+    length: value.length,
+  };
+}
+
+/**
+ * Every URL candidate in a message with its host, provider and kind (never the
+ * URL text or path). Used by the admin-only /linkdebug command to see what the
+ * Worker actually received from Telegram (text vs text_link entity URLs, hosts).
+ */
+export function describeLinkCandidates(message: MessageLinks): LinkCandidateDetails[] {
+  const details: LinkCandidateDetails[] = [];
+  for (const [text, entities, textSource, linkSource] of [
+    [message.text, message.entities, "text", "text_link"],
+    [message.caption, message.caption_entities, "caption", "caption_text_link"],
+  ] as const) {
+    if (!text) continue;
+    for (const match of text.match(URL_IN_TEXT) || []) details.push(candidateDetails(trimTrailingPunctuation(match), textSource));
+    for (const entity of entities || []) {
+      if (entity.type === "text_link" && entity.url) details.push(candidateDetails(trimTrailingPunctuation(entity.url), linkSource));
+    }
+  }
+  return details;
+}
+
 export function hasSocialUrl(message: MessageLinks): boolean {
   for (const candidate of messageUrlCandidates(message)) {
     const host = candidateHost(candidate);

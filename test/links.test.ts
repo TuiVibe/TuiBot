@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalFacebookUrl, canonicalSocialUrl, extractFacebookLinks, extractSocialLinks, hasFacebookUrl, hasSocialUrl, trimTrailingPunctuation } from "../src/links.ts";
+import { canonicalFacebookUrl, canonicalSocialUrl, describeLinkCandidates, extractFacebookLinks, extractSocialLinks, hasFacebookUrl, hasSocialUrl, trimTrailingPunctuation } from "../src/links.ts";
 import type { TelegramMessage } from "../src/links.ts";
 
 const message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities"> = {
@@ -205,6 +205,38 @@ describe("Facebook URL extraction", () => {
     expect(hasSocialUrl({ text: "https://www.tiktok.com/@creator" })).toBe(true);
     expect(hasSocialUrl({ text: "https://example.com/p/abc/" })).toBe(false);
     expect(hasFacebookUrl({ text: "https://www.instagram.com/p/SynthPost002/" })).toBe(false);
+  });
+
+  it("never treats a plain GitHub Pages or other non-social URL as a social link", () => {
+    const text = "Tải miễn phí: https://demo-user.github.io/DemoApp-releases/\n#DemoApp #DemoPhone #demo_tag";
+    expect(canonicalSocialUrl("https://demo-user.github.io/DemoApp-releases/")).toBeNull();
+    expect(extractSocialLinks({ text })).toEqual([]);
+    expect(hasSocialUrl({ text })).toBe(false);
+    // Auto-detected url/hashtag entities do not change the answer.
+    expect(hasSocialUrl({
+      text,
+      entities: [
+        { type: "url" },
+        { type: "hashtag" }, { type: "hashtag" }, { type: "hashtag" },
+      ],
+    })).toBe(false);
+  });
+
+  it("describes link candidates by host/provider without exposing URL or message text", () => {
+    const text = "Tải miễn phí: https://demo-user.github.io/DemoApp-releases/ và bài https://www.facebook.com/share/p/1DemoFbPost/";
+    const details = describeLinkCandidates({ text });
+    expect(details).toEqual([
+      { source: "text", host: "demo-user.github.io", social: false, provider: null, kind: null, length: "https://demo-user.github.io/DemoApp-releases/".length },
+      { source: "text", host: "www.facebook.com", social: true, provider: "facebook", kind: "photo_post", length: "https://www.facebook.com/share/p/1DemoFbPost/".length },
+    ]);
+    expect(JSON.stringify(details)).not.toContain("DemoApp-releases");
+    expect(JSON.stringify(details)).not.toContain("1DemoFbPost");
+    // A text_link entity (hidden hyperlink) is reported with its own source.
+    expect(describeLinkCandidates({ text: "Tải miễn phí tại đây", entities: [{ type: "text_link", url: "https://www.facebook.com/share/p/1DemoFbPost/" }] }))
+      .toEqual([{ source: "text_link", host: "www.facebook.com", social: true, provider: "facebook", kind: "photo_post", length: "https://www.facebook.com/share/p/1DemoFbPost/".length }]);
+    // Caption candidates are reported separately.
+    expect(describeLinkCandidates({ text: undefined, caption: "https://demo-user.github.io/DemoApp-releases/" })[0])
+      .toMatchObject({ source: "caption", host: "demo-user.github.io", social: false });
   });
 
   it("limits a message to three distinct links", () => {
