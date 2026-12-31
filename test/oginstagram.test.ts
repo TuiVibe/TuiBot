@@ -75,6 +75,7 @@ describe("OGInstagram resolver", () => {
   it("falls back to InstagramFix when OGInstagram marks the post unavailable", async () => {
     network.use(
       http.get("https://www.instagram.com/p/FALLBACK/", () => new HttpResponse(null, { status: 404 })),
+      http.get("https://www.instagram.com/p/FALLBACK/embed/", () => new HttpResponse(null, { status: 404 })),
       http.get("https://oginstagram.com/p/FALLBACK/", () => HttpResponse.html(pageHtml(1, { unavailable: true }))),
       http.get("https://instagramfix.com/p/FALLBACK/", () => HttpResponse.html(
         '<meta property="og:title" content="@fallback"><meta property="og:image" content="/images/FALLBACK/1">',

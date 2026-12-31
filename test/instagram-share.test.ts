@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import { resolveOgInstagram } from "../src/resolver/oginstagram.ts";
+import { resolveInstagramShareLink } from "../src/resolver/instagram-share.ts";
 import { resolvePost } from "../src/resolver/index.ts";
 import type { SourceLink } from "../src/types.ts";
 import { network } from "./network.ts";
@@ -8,6 +9,15 @@ import { network } from "./network.ts";
 function shareLink(token: string, prefix = ""): SourceLink {
   const canonical = `https://www.instagram.com/share/${prefix}${token}/`;
   return { originalUrl: canonical, canonicalUrl: canonical, kind: "photo_post", provider: "instagram", position: 0 };
+}
+
+function postLink(path: string, kind: SourceLink["kind"] = "photo_post"): SourceLink {
+  const canonical = `https://www.instagram.com${path}`;
+  return { originalUrl: canonical, canonicalUrl: canonical, kind, provider: "instagram", position: 0 };
+}
+
+function rateLimited(): HttpResponse {
+  return new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } });
 }
 
 function carouselPage(code: string, index: number, options: { video?: boolean; reelUrl?: string } = {}): string {
@@ -25,6 +35,7 @@ describe("Instagram share links", () => {
       http.get("https://www.instagram.com/share/SynthShare01/", () =>
         HttpResponse.redirect("https://www.instagram.com/p/SynthPost001/?img_index=2&lqvp=token", 302)),
       http.get("https://www.instagram.com/p/SynthPost001/", () => new HttpResponse(null, { status: 404 })),
+      http.get("https://www.instagram.com/p/SynthPost001/embed/", () => new HttpResponse(null, { status: 404 })),
       http.get("https://oginstagram.com/p/SynthPost001/", ({ request }) => {
         requested.push(new URL(request.url).search);
         const index = Number(new URL(request.url).searchParams.get("img_index"));
@@ -63,6 +74,7 @@ describe("Instagram share links", () => {
     network.use(
       http.get("https://www.instagram.com/share/REELSHARE/", () =>
         HttpResponse.redirect("https://www.instagram.com/reel/REELCODE/?igsh=abc", 302)),
+      http.get("https://www.instagram.com/p/REELCODE/embed/", () => new HttpResponse(null, { status: 404 })),
       http.get("https://oginstagram.com/reel/REELCODE/", () =>
         HttpResponse.html(carouselPage("REELCODE", 1, { video: true }))),
     );
@@ -83,5 +95,58 @@ describe("Instagram share links", () => {
         HttpResponse.html(carouselPage("REEL1", 1, { reelUrl: "https://www.instagram.com/reel/REEL1/" }))),
     );
     await expect(resolveOgInstagram(shareLink("HIDDENREEL"))).rejects.toMatchObject({ code: "access_denied" });
+  });
+
+  it("derives the canonical post from the share embed redirect when the share URL is rate-limited", async () => {
+    network.use(
+      http.get("https://www.instagram.com/share/RATE1/", () => rateLimited()),
+      http.get("https://www.instagram.com/share/RATE1/embed/", () =>
+        HttpResponse.redirect("https://www.instagram.com/p/RATE1CODE/?img_index=3", 302)),
+    );
+    const resolved = await resolveInstagramShareLink(shareLink("RATE1"));
+    expect(resolved.canonicalUrl).toBe("https://www.instagram.com/p/RATE1CODE/");
+    expect(resolved.kind).toBe("photo_post");
+    expect(resolved.originalUrl).toBe("https://www.instagram.com/share/RATE1/");
+  });
+
+  it("derives the canonical post from public oEmbed when redirect paths are rate-limited", async () => {
+    let oembedQuery = "";
+    network.use(
+      http.get("https://www.instagram.com/share/RATE2/", () => rateLimited()),
+      http.get("https://www.instagram.com/share/RATE2/embed/", () => rateLimited()),
+      http.get("https://www.instagram.com/api/v1/oembed/", ({ request }) => {
+        oembedQuery = new URL(request.url).searchParams.get("url") || "";
+        return HttpResponse.json({
+          html: '<blockquote class="instagram-media"><a href="https://www.instagram.com/reel/OEMBED2/?utm_source=ig_embed">x</a></blockquote>',
+        });
+      }),
+    );
+    const resolved = await resolveInstagramShareLink(shareLink("RATE2"));
+    expect(oembedQuery).toBe("https://www.instagram.com/share/RATE2/");
+    expect(resolved.canonicalUrl).toBe("https://www.instagram.com/reel/OEMBED2/");
+    expect(resolved.kind).toBe("reel");
+  });
+
+  it("keeps transient rate limits retryable when the share code cannot be derived", async () => {
+    network.use(
+      http.get("https://www.instagram.com/share/RATE3/", () => rateLimited()),
+      http.get("https://www.instagram.com/share/RATE3/embed/", () => rateLimited()),
+      http.get("https://www.instagram.com/api/v1/oembed/", () =>
+        new HttpResponse(null, { status: 503, headers: { "retry-after": "0" } })),
+    );
+    await expect(resolveInstagramShareLink(shareLink("RATE3")))
+      .rejects.toMatchObject({ code: "upstream_http_error", retryable: true });
+  });
+
+  it("prefers a retryable resolver error over permanent fallback errors so Queue can retry", async () => {
+    network.use(
+      http.get("https://www.instagram.com/p/CODE/", () => rateLimited()),
+      http.get("https://www.instagram.com/p/CODE/embed/", () => rateLimited()),
+      http.get("https://oginstagram.com/p/CODE/", () => new HttpResponse(null, { status: 403 })),
+      http.get("https://instagramfix.com/p/CODE/", () => new HttpResponse(null, { status: 403 })),
+      http.get("https://instagramfix.com/images/CODE/1", () => rateLimited()),
+    );
+    await expect(resolvePost(postLink("/p/CODE/"), "https://facebed.com"))
+      .rejects.toMatchObject({ code: "upstream_http_error", retryable: true });
   });
 });

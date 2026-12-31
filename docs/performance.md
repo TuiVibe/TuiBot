@@ -113,6 +113,17 @@ Các chỗ dedup URL ảnh/media từng dùng `media.some(item => item.url === u
 
 Không có bước build/transpile thủ công nào khác: Wrangler tự bundle TypeScript, `npm run check` chỉ typecheck, không thêm `tsc` emit hay watcher vào CI.
 
+### 2.12 Phân loại lỗi tạm thời để Queue retry (Instagram/CDN 429)
+
+Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đây `chooseError` ưu tiên `access_denied` (OGInstagram/InstagramFix trả 403 từ IP Cloudflare) nên job báo lỗi vĩnh viễn dù lỗi chỉ là tạm thời. Đã sửa:
+
+- `resolver/index.ts`: `chooseError` ưu tiên `OperationError` có `retryable` để Queue retry (tối đa `max_retries: 3`, delay 30s) trước khi báo lỗi cố định.
+- `resolver/instagram-share.ts`: khi redirect `/share/<token>` bị 429, lấy mã bài qua `/share/<token>/embed/` redirect rồi tới oEmbed công khai `api/v1/oembed/`; nếu vẫn lỗi tạm thời thì throw retryable thay vì bỏ qua.
+- `resolver/instagram-embed.ts`: `/p/<code>/embed/` retry nội bộ 2 lần cho lỗi tạm thời; nếu trang bị 401/403 thì thử thêm `/p/<code>/embed/captioned/`.
+- `media/probe.ts`: 429/5xx và lỗi mạng khi probe CDN là `upstream_http_error`/`upstream_timeout` retryable (trước đây 429 bị coi là `invalid_media` không retry).
+
+**Không làm:** đổi lỗi tạm thời thành lỗi cố định hoặc bỏ retry khi chưa gửi media nào.
+
 ## 3. Giới hạn mạng và Queue cần nhớ
 
 - Mỗi lời gọi resolver → fetch trang → (tuỳ nguồn) fetch trang phụ như `media/set`, trang carousel `?img_index=N`, trang `/m/<code>/<n>` `/images/<code>/<n>` có thể là nhiều subrequest tuần tự. Chỉ chạy các bước đó khi resolver chính thất bại/không đủ; không gọi song song mọi fallback (sẽ nhân đôi traffic tới dịch vụ công khai).

@@ -67,6 +67,7 @@ describe("Direct Instagram scraper", () => {
     let ogCalled = false;
     network.use(
       http.get("https://www.instagram.com/p/CAR2/", () => HttpResponse.html(feedHtml(CAROUSEL_IMAGE))),
+      http.get("https://www.instagram.com/p/CAR2/embed/", () => new HttpResponse(null, { status: 404 })),
       http.get("https://oginstagram.com/p/CAR2/", () => {
         ogCalled = true;
         return HttpResponse.html(

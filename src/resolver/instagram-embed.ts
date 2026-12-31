@@ -27,34 +27,47 @@ export async function resolveInstagramEmbed(link: SourceLink, timeoutMs = 20_000
   }
   const code = shortcodeFromPath(new URL(link.canonicalUrl).pathname);
   if (!code) throw new OperationError("Instagram embed needs a /p/<code>/ or /reel/<code>/ link", "no_media", false);
-  const pageUrl = new URL(`/p/${code}/embed/`, "https://www.instagram.com");
-  const page = await fetchHtmlPage(pageUrl, {
-    timeoutMs,
-    retries: 1,
-    maxBytes: MAX_EMBED_BYTES,
-    expectHost: (host) => INSTAGRAM_HOSTS.has(host),
-  });
-  if (!page.hostOk) throw new OperationError("Instagram embed redirected to an unexpected site", "access_denied", false);
-  if (!page.ok) {
-    throw new OperationError(
-      "Instagram embed page is unavailable",
-      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
-      page.status >= 500 || page.status === 429,
-    );
+  // `/embed/captioned/` is an alternate public embed path used when the plain
+  // embed page is rejected; both expose the same contextJSON payload.
+  const embedPaths = [`/p/${code}/embed/`, `/p/${code}/embed/captioned/`];
+  let lastError: OperationError | null = null;
+  for (let index = 0; index < embedPaths.length; index++) {
+    const pageUrl = new URL(embedPaths[index]!, "https://www.instagram.com");
+    const page = await fetchHtmlPage(pageUrl, {
+      timeoutMs,
+      // The first path retries a transient 429/5xx inside this invocation;
+      // if it still fails the retryable error goes to the Queue retry path.
+      retries: index === 0 ? 2 : 1,
+      maxBytes: MAX_EMBED_BYTES,
+      expectHost: (host) => INSTAGRAM_HOSTS.has(host),
+    });
+    if (!page.hostOk) throw new OperationError("Instagram embed redirected to an unexpected site", "access_denied", false);
+    if (!page.ok) {
+      lastError = new OperationError(
+        "Instagram embed page is unavailable",
+        page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
+        false,
+      );
+      // Only a blocked embed page is worth retrying on the alternate path;
+      // a 404/410 means the post itself is unavailable.
+      if (page.status === 401 || page.status === 403) continue;
+      break;
+    }
+    const post = extractEmbedPost(page.html ?? "");
+    if (!post) throw new OperationError("Instagram embed did not expose this public post", "no_media", false);
+    if (link.kind === "reel" && !post.media.some((item) => item.kind === "video")) {
+      throw new OperationError("Instagram embed returned only a still image for this reel", "no_media", false);
+    }
+    if (!post.media.length) throw new OperationError("Instagram embed did not expose public media", "no_media", false);
+    return {
+      link,
+      media: post.media,
+      completeness: "complete",
+      ...(post.author ? { author: post.author } : {}),
+      ...(post.description ? { description: post.description } : {}),
+    };
   }
-  const post = extractEmbedPost(page.html ?? "");
-  if (!post) throw new OperationError("Instagram embed did not expose this public post", "no_media", false);
-  if (link.kind === "reel" && !post.media.some((item) => item.kind === "video")) {
-    throw new OperationError("Instagram embed returned only a still image for this reel", "no_media", false);
-  }
-  if (!post.media.length) throw new OperationError("Instagram embed did not expose public media", "no_media", false);
-  return {
-    link,
-    media: post.media,
-    completeness: "complete",
-    ...(post.author ? { author: post.author } : {}),
-    ...(post.description ? { description: post.description } : {}),
-  };
+  throw lastError ?? new OperationError("Instagram embed did not expose this public post", "no_media", false);
 }
 
 function shortcodeFromPath(pathname: string): string | null {

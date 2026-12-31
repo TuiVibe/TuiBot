@@ -128,6 +128,11 @@ function traceEntry(resolver: string, error: unknown): ResolverTraceEntry {
 
 function chooseError(errors: unknown[]): unknown {
   const operations = errors.filter((error): error is OperationError => error instanceof OperationError);
+  // A transient failure (HTTP 429/timeout/5xx) means the post was not
+  // definitively proven unavailable, so prefer it and let the Queue retry
+  // before reporting a permanent error from a fallback service.
+  const transient = operations.find((error) => error.retryable);
+  if (transient) return transient;
   for (const code of ["access_denied", "no_media", "truncated", "too_large", "not_best_quality"]) {
     const preferred = operations.find((error) => error.code === code);
     if (preferred) return preferred;

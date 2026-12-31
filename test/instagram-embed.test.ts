@@ -124,6 +124,32 @@ describe("Instagram embed resolver", () => {
     await expect(resolveInstagramEmbed(instagramLink("/reel/STILLREEL/", "reel"))).rejects.toMatchObject({ code: "no_media" });
   });
 
+  it("retries the alternate /embed/captioned/ path when the embed page is forbidden", async () => {
+    network.use(
+      http.get("https://www.instagram.com/p/CAPT/embed/", () => new HttpResponse(null, { status: 403 })),
+      http.get("https://www.instagram.com/p/CAPT/embed/captioned/", () => HttpResponse.html(embedPage({
+        gql_data: {
+          shortcode_media: {
+            __typename: "GraphImage",
+            is_video: false,
+            owner: { username: "captioned" },
+            display_url: `${CDN}/v/capt.jpg`,
+          },
+        },
+      }))),
+    );
+    const post = await resolveInstagramEmbed(instagramLink("/p/CAPT/"));
+    expect(post.author).toBe("@captioned");
+    expect(post.media).toEqual([{ url: `${CDN}/v/capt.jpg`, kind: "image", sourceField: "instagram_photo" }]);
+  });
+
+  it("throws a retryable error when Instagram rate-limits the embed page", async () => {
+    network.use(http.get("https://www.instagram.com/p/RATE/embed/", () =>
+      new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } })));
+    await expect(resolveInstagramEmbed(instagramLink("/p/RATE/")))
+      .rejects.toMatchObject({ code: "upstream_http_error", retryable: true });
+  });
+
   it("drops media URLs outside the Instagram CDN allowlist", async () => {
     network.use(http.get("https://www.instagram.com/p/EVILHOST/embed/", () => HttpResponse.html(embedPage({
       gql_data: {

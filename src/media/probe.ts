@@ -99,13 +99,26 @@ async function probeCandidate(
   canonicalUrl: string,
   fetcher: typeof fetch,
 ): Promise<MediaProbe> {
-  const response = await probeMedia(provider, url, fetcher);
+  let response: Response;
+  try {
+    response = await probeMedia(provider, url, fetcher);
+  } catch (error) {
+    if (error instanceof OperationError) throw error;
+    // Network failures are transient; the Queue retries jobs that have not
+    // published any media yet.
+    throw new OperationError("Media host request failed", "upstream_timeout", true);
+  }
   try {
     if (!response.ok) {
+      // CDN rate limits and server errors are transient; retrying the job
+      // re-resolves fresh signed media URLs.
+      if (response.status === 429 || response.status >= 500) {
+        throw new OperationError(`Media host returned HTTP ${response.status}`, "upstream_http_error", true);
+      }
       throw new OperationError(
         "Media cannot be downloaded",
         response.status === 401 || response.status === 403 ? "access_denied" : "invalid_media",
-        response.status >= 500,
+        false,
       );
     }
     const contentType = contentTypeOf(response);

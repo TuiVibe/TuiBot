@@ -78,6 +78,18 @@ describe("CDN media validation", () => {
     expect(media[0]?.sourceUrl).toBe(hd);
   });
 
+  it("marks temporary CDN failures as retryable so Queue can retry", async () => {
+    const limited: typeof fetch = async () => new Response(null, { status: 429, headers: { "retry-after": "0" } });
+    await expect(resolveMedia(postOf("https://scontent.xx.fbcdn.net/v/image.jpg", "image", "photo_post"), limited))
+      .rejects.toMatchObject({ code: "upstream_http_error", retryable: true });
+    const down: typeof fetch = async () => new Response(null, { status: 503 });
+    await expect(resolveMedia(postOf("https://scontent.xx.fbcdn.net/v/image.jpg", "image", "photo_post"), down))
+      .rejects.toMatchObject({ code: "upstream_http_error", retryable: true });
+    const broken: typeof fetch = async () => { throw new TypeError("network down"); };
+    await expect(resolveMedia(postOf("https://scontent.xx.fbcdn.net/v/image.jpg", "image", "photo_post"), broken))
+      .rejects.toMatchObject({ code: "upstream_timeout", retryable: true });
+  });
+
   it("rejects a wrong media type or too-large video before Telegram receives the URL", async () => {
     const badType: typeof fetch = async () => new Response(null, { status: 200, headers: { "content-type": "text/html" } });
     await expect(resolveMedia(postOf("https://scontent.xx.fbcdn.net/reel.mp4", "video"), badType)).rejects.toMatchObject({ code: "invalid_media" });
