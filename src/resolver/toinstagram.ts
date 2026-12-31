@@ -68,10 +68,10 @@ export async function resolveToInstagram(
 
   const collected = await enumerateInstaFixMedia(link, base, timeoutMs);
   if (!collected) {
+    if (link.kind === "reel") {
+      throw new OperationError("toinstagram did not expose the reel video", "access_denied", false);
+    }
     throw new OperationError("toinstagram did not expose public media for this URL", "no_media", false);
-  }
-  if (link.kind === "reel" && !collected.media.some((item) => item.kind === "video")) {
-    throw new OperationError("toinstagram did not expose the reel video", "access_denied", false);
   }
   return {
     link,

@@ -124,11 +124,12 @@ describe("toinstagram (InstaFix) Instagram fallback", () => {
       http.get("https://www.instagram.com/p/ChainPost/", () => HttpResponse.html("<html></html>")),
       http.get("https://www.instagram.com/p/ChainPost/embed/", () => HttpResponse.html("<html></html>")),
       http.get("https://toinstagram.com/p/ChainPost/", () => HttpResponse.redirect("https://www.instagram.com/p/ChainPost/", 302)),
-      http.get("https://www.instagram.com/p/ChainPost/?img_index=1", () => {
+      http.get("https://oginstagram.com/p/ChainPost/", ({ request }) => {
+        const index = Number(new URL(request.url).searchParams.get("img_index"));
+        if (index !== 1) return new HttpResponse(null, { status: 404 });
         ogCalled = true;
         return HttpResponse.html('<meta property="og:title" content="Alice (@alice)"><meta property="og:description" content="OG caption"><meta property="og:image" content="https://oginstagram.com/offload/ChainPost/1?v=2">');
       }),
-      http.get("https://www.instagram.com/p/ChainPost/?img_index=2", () => new HttpResponse(null, { status: 404 })),
     );
     const trace: ResolverTrace = [];
     const post = await resolvePost(link("photo_post", "/p/ChainPost/"), "https://facebed.com", trace);
