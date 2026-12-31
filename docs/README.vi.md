@@ -78,7 +78,7 @@ Không có bước build/deploy local. Push code đã review lên **`main`** và
 
 - Push thay đổi đã review lên **`main`**: workflow **Build and deploy production** chạy job `validate`, sau đó job `production` tự chạy và chờ duyệt `production`. Queue dự phòng còn thiếu được tạo tự động sau khi approve; Queue đã có được dùng lại. Pull request chỉ chạy job `validate`.
 - Deploy lại không cần đổi code: **Actions → Build and deploy production → Run workflow** trên `main` (không cần nhập thêm input), rồi approve.
-- Các lần deploy production được xếp hàng (`concurrency: tuibot-production`), không bị cancel giữa chừng; validate cho PR dùng nhóm riêng `tuibot-pr-*`. Action bên thứ ba đều ghim commit SHA. Dependabot kiểm tra cập nhật **hằng tuần vào thứ Bảy** (Asia/Ho_Chi_Minh) và chỉ dành cho repo gốc `TuiVibe/TuiBot` — không bật Dependabot trên fork.
+- Các lần deploy production được xếp hàng (`concurrency: tuibot-production`), không bị cancel giữa chừng; push chỉ sửa `docs/**` hoặc `*.md` ở root sẽ không kích hoạt workflow này (dùng **Run workflow** để deploy lại thủ công); validate cho PR dùng nhóm riêng `tuibot-pr-*`. Action bên thứ ba đều ghim commit SHA. Dependabot kiểm tra cập nhật **hằng tuần vào thứ Bảy** (Asia/Ho_Chi_Minh) và chỉ dành cho repo gốc `TuiVibe/TuiBot` — không bật Dependabot trên fork.
 
 ## Kiểm tra, vận hành và xử lý sự cố
 
