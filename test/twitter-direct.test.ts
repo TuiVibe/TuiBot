@@ -245,6 +245,7 @@ describe("X/Twitter resolver chain", () => {
       http.get(`https://x.com/demo_author/status/${ID}`, () => HttpResponse.html(ageHtml)),
       http.get(`https://api.fxtwitter.com/2/status/${ID}`, () => HttpResponse.json({ code: 404, status: { type: "tombstone" } })),
       http.get(`https://api.vxtwitter.com/i/status/${ID}`, () => new HttpResponse("<!DOCTYPE html><html>home</html>", { status: 200, headers: { "content-type": "text/html" } })),
+      http.get(`https://api.fixvx.com/i/status/${ID}`, () => new HttpResponse("<!DOCTYPE html><html>home</html>", { status: 200, headers: { "content-type": "text/html" } })),
     );
     await expect(resolvePost(link(ID), "https://facebed.com")).rejects.toMatchObject({ code: "access_denied", retryable: false });
   });
