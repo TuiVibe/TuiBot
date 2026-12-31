@@ -3,6 +3,8 @@ import { http, HttpResponse } from "msw";
 import { resolveFxtiktok } from "../src/resolver/fxtiktok.ts";
 import { resolveEmbedEz } from "../src/resolver/embedez.ts";
 import { resolvePost } from "../src/resolver/index.ts";
+import { resolveTikTokShortLink } from "../src/resolver/tiktok-short.ts";
+import type { ResolverTrace } from "../src/resolver/index.ts";
 import { resolveMedia } from "../src/media/probe.ts";
 import type { SourceLink } from "../src/types.ts";
 import { network } from "./network.ts";
@@ -106,5 +108,86 @@ describe("TikTok resolvers", () => {
       )),
     );
     await expect(resolvePost(link, "https://facebed.com")).rejects.toMatchObject({ code: "access_denied" });
+  });
+
+  it("follows a /t/<code> short link to the canonical video post before FxTikTok", async () => {
+    const link = tiktokLink("/t/ShortCode01");
+    network.use(
+      http.get("https://www.tiktok.com/t/ShortCode01", () => HttpResponse.redirect("https://www.tiktok.com/@demo_clip/video/7000000000000000001?is_from_webapp=1", 301)),
+      http.get("https://tnktok.com/@demo_clip/video/7000000000000000001", () => HttpResponse.html(
+        '<meta property="og:title" content="DemoClip (@demo_clip)"><meta property="og:description" content="A public clip">' +
+        '<meta property="og:video" content="https://tnktok.com/generate/video/7000000000000000001.mp4">',
+      )),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(link, "https://facebed.com", trace);
+    expect(post.media[0]).toMatchObject({ kind: "video", url: "https://tnktok.com/generate/video/7000000000000000001.mp4" });
+    expect(post.link.canonicalUrl).toBe("https://www.tiktok.com/@demo_clip/video/7000000000000000001");
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual(["tiktok_short:true", "fxtiktok:true"]);
+  });
+
+  it("keeps the photo kind when a short link redirects to a TikTok photo post", async () => {
+    const link = tiktokLink("/t/ShortPhoto1");
+    network.use(http.get("https://www.tiktok.com/t/ShortPhoto1", () => HttpResponse.redirect("https://www.tiktok.com/@demo_user/photo/7000000000000000002", 302)));
+    const resolved = await resolveTikTokShortLink(link);
+    expect(resolved.canonicalUrl).toBe("https://www.tiktok.com/@demo_user/photo/7000000000000000002");
+    expect(resolved.kind).toBe("photo_post");
+  });
+
+  it("rejects a TikTok sound page short link without calling FxTikTok or EmbedEZ", async () => {
+    const link = tiktokLink("/t/SoundCode01");
+    let called = false;
+    network.use(
+      http.get("https://www.tiktok.com/t/SoundCode01", () => HttpResponse.redirect("https://www.tiktok.com/music/demo-sound-7722081190169791250?_d=sec", 301)),
+      http.all(/tnktok\.com|tiktokez\.com|embedez\.com/, () => { called = true; return HttpResponse.html(""); }),
+    );
+    await expect(resolvePost(link, "https://facebed.com")).rejects.toMatchObject({
+      code: "no_media",
+      retryable: false,
+      message: "TikTok link points to a sound page, not a post",
+    });
+    expect(called).toBe(false);
+  });
+
+  it("maps failing TikTok short-link redirects to safe errors and leaves direct links untouched", async () => {
+    network.use(http.get("https://www.tiktok.com/t/Broken01", () => new HttpResponse(null, { status: 200 })));
+    await expect(resolveTikTokShortLink(tiktokLink("/t/Broken01"))).rejects.toMatchObject({ code: "no_media", retryable: false });
+
+    network.resetHandlers();
+    network.use(http.get("https://www.tiktok.com/t/Broken02", () => new HttpResponse(null, { status: 500, headers: { "retry-after": "0" } })));
+    await expect(resolveTikTokShortLink(tiktokLink("/t/Broken02"))).rejects.toMatchObject({ retryable: true });
+
+    network.resetHandlers();
+    network.use(http.get("https://www.tiktok.com/t/Broken03", () => HttpResponse.redirect("https://evil.example/@x/video/7000000000000000001", 301)));
+    await expect(resolveTikTokShortLink(tiktokLink("/t/Broken03"))).rejects.toMatchObject({ code: "access_denied", retryable: false });
+
+    network.resetHandlers();
+    network.use(http.get("https://www.tiktok.com/t/Broken04", () => HttpResponse.redirect("https://www.tiktok.com/@demo_clip", 301)));
+    await expect(resolveTikTokShortLink(tiktokLink("/t/Broken04"))).rejects.toMatchObject({ code: "no_media", retryable: false });
+
+    const direct = tiktokLink("/@demo_clip/video/7000000000000000001");
+    expect(await resolveTikTokShortLink(direct)).toBe(direct);
+  });
+
+  it("rejects EmbedEZ error cards instead of publishing the placeholder image", async () => {
+    const link = tiktokLink("/@demo_clip/video/7000000000000000001");
+    network.use(http.get("https://tiktokez.com/@demo_clip/video/7000000000000000001", () => HttpResponse.html(
+      '<meta property="og:title" content="Couldn&#39;t load this post | EmbedEZ"><meta property="og:description" content="Try again in a minute.">' +
+      '<meta property="og:image" content="https://embedez.com/pic/share/og-default-1200x630.png">',
+    )));
+    await expect(resolveEmbedEz(link)).rejects.toMatchObject({ code: "access_denied", retryable: false });
+  });
+
+  it("ignores EmbedEZ default share images when the card exposes real media", async () => {
+    const link = tiktokLink("/@demo_clip/video/7000000000000000001");
+    network.use(http.get("https://tiktokez.com/@demo_clip/video/7000000000000000001", () => HttpResponse.html(
+      '<meta property="og:title" content="DemoClip (@demo_clip)"><meta property="og:description" content="A real caption">' +
+      '<meta property="og:image" content="https://embedez.com/pic/share/og-default-1200x630.png">' +
+      '<meta property="og:image" content="https://embedez.com/api/v2/redirect/key?path=content.media.0.source">',
+    )));
+    const post = await resolveEmbedEz(link);
+    expect(post.media).toEqual([
+      { url: "https://embedez.com/api/v2/redirect/key?path=content.media.0.source", kind: "image", sourceField: "tiktok_photo" },
+    ]);
   });
 });

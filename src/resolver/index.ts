@@ -14,6 +14,7 @@ import { resolveThreadsSession } from "./threads-session.ts";
 import { resolveFzThreads } from "./fzthreads.ts";
 import { resolveViewThreads } from "./viewthreads.ts";
 import { resolveFxtiktok } from "./fxtiktok.ts";
+import { isTikTokShortLink, resolveTikTokShortLink } from "./tiktok-short.ts";
 import { resolveEmbedEz } from "./embedez.ts";
 import { resolveFxEmbed } from "./fxembed.ts";
 import { resolveTwitterDirect } from "./twitter-direct.ts";
@@ -78,9 +79,17 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string, trace
     return resolveWithFallback(attempts, trace);
   }
   if (link.provider === "tiktok") {
+    // Short links (/t/<code>, vt./vm.tiktok.com) only redirect: follow the
+    // Location to the canonical post so FxTikTok/EmbedEZ receive a real
+    // post URL, and reject links that point to a TikTok sound page.
+    let tiktok = link;
+    if (isTikTokShortLink(link)) {
+      tiktok = await resolveTikTokShortLink(link);
+      trace?.push({ resolver: "tiktok_short", ok: tiktok.canonicalUrl !== link.canonicalUrl, canonicalUrl: tiktok.canonicalUrl });
+    }
     return resolveWithFallback([
-      { name: "fxtiktok", run: () => resolveFxtiktok(link) },
-      { name: "embedez", run: () => resolveEmbedEz(link) },
+      { name: "fxtiktok", run: () => resolveFxtiktok(tiktok) },
+      { name: "embedez", run: () => resolveEmbedEz(tiktok) },
     ], trace);
   }
   if (link.provider === "twitter") return resolveTwitterWithFallback(link, trace);

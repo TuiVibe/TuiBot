@@ -92,6 +92,10 @@ Reddit posts are resolved through the official embed page `embed.reddit.com` (th
 
 Supported links: `/r/<sub>/comments/<id>/<slug>/` (tracking query `utm_*`, `mweb_loid`, `target_user`, `share_id` is dropped), app share links `/r/<sub>/s/<token>` (their 301 is followed first), `/comments/<id>`, `redd.it/<id>` and `/gallery/<id>`; `old.`/`new.`/`m.`/`embed.` hosts are normalized to `www.reddit.com`. Up to 20 images are published per post (a trimmed gallery gets the short notice), videos pick the highest MP4 rendition at or under Telegram's 20 MB direct-URL limit, and text-only or external-link Reddit posts get the usual failure reply. No cookie or secret is required.
 
+### TikTok links
+
+TikTok post links (`/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`) resolve through FxTikTok (`tnktok.com`, preferred) and EmbedEZ (`tiktokez.com`, fallback). Short links (`vt.tiktok.com/<code>`, `vm.tiktok.com/<code>`, `/t/<code>`) are redirectors: the Worker follows only the redirect's `Location` header to the canonical post URL first. A short link that redirects to a TikTok **sound page** (`/music/<id>` — the original-sound page shared from the app) or a profile is not a post and gets the usual failure reply; EmbedEZ's error card (`Couldn't load this post` / `Try again in a minute.`) and its own placeholder images are never published as media.
+
 ## Deploy with GitHub Actions
 
 There is no local build/deploy step. Push the reviewed code to **`main`** and drive everything from GitHub Actions (or `gh` CLI). The single workflow `.github/workflows/deploy.yml` (**Build and deploy production**) contains both the `validate` job and the `production` job.

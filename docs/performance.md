@@ -49,7 +49,7 @@ src/
     index.ts            chọn chuỗi resolver/fallback theo provider
     facebed.ts, facebook-direct.ts, oginstagram.ts, instagramfix.ts, toinstagram.ts, instagram-session.ts,
     instagram-direct.ts, threads-direct.ts, fzthreads.ts, viewthreads.ts, threads-session.ts,
-    fxtiktok.ts, embedez.ts, fxembed.ts, vxtwitter.ts, twitter-direct.ts, reddit-embed.ts
+    tiktok-short.ts, fxtiktok.ts, embedez.ts, fxembed.ts, vxtwitter.ts, twitter-direct.ts, reddit-embed.ts
 ```
 
 Các file trùng chức năng trước đây (`resolver/policy.ts`, `resolver/text.ts`, `resolver/media-url.ts`) đã được gộp vào `lib/` và `sources/` để chỉ còn một bản cài đặt cho mỗi hành vi.
@@ -175,6 +175,12 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 - Gallery dùng `MAX_MEDIA_PER_POST` (20) trước khi probe như mọi album khác; ảnh trỏ thẳng `i.redd.it/<id>.<ext>` (suy từ preview, không giữ query chữ ký) nên URL gọn và không hết hạn.
 - Video: các permutation `playbackMp4s` đã sort cao→thấp trong resolver (tối đa 8 bản); `selectVideo` probe tuần tự và dừng ở bản đầu ≤ 20 MiB (Telegram direct URL). Allowlist `validateRedditMediaUrl` chỉ đúng `i.redd.it`, `preview.redd.it`, `packaged-media.redd.it` nên HLS/CMAF và poster `external-preview.redd.it` bị loại.
 - URL `packaged-media.redd.it` có `e=` hết hạn vài giờ → không cache; mỗi job resolve mới (Queue retry tự resolve lại).
+
+### 2.16 TikTok short link và thẻ lỗi EmbedEZ
+
+- Link rút gọn TikTok (`vt.tiktok.com`/`vm.tiktok.com` → `www.tiktok.com/t/<code>`) chưa từng được FxTikTok hiểu (`tnktok.com/t/<code>` trả 400 “Invalid vm link”), nên trước đây đi thẳng vào EmbedEZ → nhận thẻ lỗi. `src/resolver/tiktok-short.ts` theo **một** request `redirect: "manual"` (chỉ đọc `Location`, không tải body; tối đa 4 hop) tới URL bài chuẩn `/@user/video/<id>` hoặc `/@user/photo/<id>` rồi mới gọi FxTikTok/EmbedEZ bằng URL đó.
+- Link âm thanh (`/music/<id>`, “âm thanh gốc” chia sẻ từ app) không phải bài đăng: resolver ném `no_media` **trước khi** gọi dịch vụ ngoài (không tốn request FxTikTok/EmbedEZ và không bị đăng thẻ lỗi). API TikTok (`/api/music/item_list/`) trả body rỗng với mọi UA nên không thể lấy video từ trang âm thanh.
+- EmbedEZ trả thẻ lỗi “Couldn't load this post” / “Try again in a minute.” kèm ảnh placeholder `/pic/share/og-default-*.png` khi không đọc được bài; resolver cũ đăng luôn ảnh placeholder 20 KB đó như media. Nay `isEmbedEzErrorCard` ném `access_denied` và `isEmbedEzPlaceholder` bỏ mọi URL `embedez.com` không phải `/api/`.
 
 ## 3. Giới hạn mạng và Queue cần nhớ
 

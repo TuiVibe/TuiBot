@@ -1,6 +1,6 @@
 # TuiBot (Tiếng Việt)
 
-TuiBot tải ảnh và video từ link công khai của **Facebook, Instagram, Threads và TikTok và Reddit** được gửi trong group/forum Telegram đã cho phép, rồi đăng lại media vào **đúng topic** và trả lời đúng tin nhắn chứa link. Hỗ trợ X/Twitter cũ qua FxEmbed vẫn còn như tính năng phụ.
+TuiBot tải ảnh và video từ link công khai của **Facebook, Instagram, Threads, TikTok và Reddit** được gửi trong group/forum Telegram đã cho phép, rồi đăng lại media vào **đúng topic** và trả lời đúng tin nhắn chứa link. Hỗ trợ X/Twitter cũ qua FxEmbed vẫn còn như tính năng phụ.
 
 - **English:** [README.md](../README.md)
 - **Hiệu năng & quy tắc module:** [performance.md](performance.md), [AGENTS.md](../AGENTS.md)
@@ -91,6 +91,10 @@ Cookie chỉ nằm trong header request — không vào Variables, repo, log hay
 Bài Reddit được tải qua trang embed chính thức `embed.reddit.com` (`www.reddit.com` dạng JSON/HTML thường và `old.reddit.com` bị chặn với client không đăng nhập — HTTP 403 / login wall — còn trang embed thì công khai). Mỗi bài chỉ cần một request embed: có tiêu đề, tác giả (`u/<tên>`), preview ảnh suy ra file gốc `i.redd.it/<id>.<ext>`, và các bản video MP4 có tiếng (`packaged-media.redd.it`); video chỉ có HLS và ảnh poster không bao giờ được đăng.
 
 Link hỗ trợ: `/r/<sub>/comments/<id>/<slug>/` (bỏ query theo dõi `utm_*`, `mweb_loid`, `target_user`, `share_id`), link share `/r/<sub>/s/<token>` (đi theo 301 trước), `/comments/<id>`, `redd.it/<id>` và `/gallery/<id>`; host `old.`/`new.`/`m.`/`embed.` được chuẩn hoá về `www.reddit.com`. Tối đa 20 ảnh mỗi bài (gallery bị cắt có thông báo ngắn), video chọn bản MP4 cao nhất ≤ 20 MB (giới hạn URL trực tiếp của Telegram), bài chỉ chữ hoặc link ngoài nhận câu báo lỗi như cũ. Không cần cookie hay secret.
+
+### Link TikTok
+
+Link bài TikTok (`/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`) tải qua FxTikTok (`tnktok.com`, ưu tiên) và EmbedEZ (`tiktokez.com`, dự phòng). Link rút gọn (`vt.tiktok.com/<code>`, `vm.tiktok.com/<code>`, `/t/<code>`) chỉ là chuyển hướng: Worker đi theo header `Location` (không tải body) tới URL bài chuẩn trước khi resolve. Link rút gọn trỏ tới trang **âm thanh** TikTok (`/music/<id>` — trang “âm thanh gốc” khi chia sẻ từ app) hoặc trang cá nhân không phải bài đăng nên nhận câu báo lỗi như cũ; thẻ lỗi của EmbedEZ (“Couldn't load this post” / “Try again in a minute.”) và ảnh placeholder của EmbedEZ không bao giờ bị đăng thay media.
 
 ## Deploy bằng GitHub Actions
 
