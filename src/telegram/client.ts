@@ -86,6 +86,7 @@ export function partialAlbumNotice(mediaCount: number): string {
 
 export const limitationMessages: Record<string, string> = {
   no_media: "Không tìm thấy ảnh/video công khai trong link này. Bot không hỗ trợ nội dung cần đăng nhập hoặc đã hết hạn.",
+  sound_page: "Link TikTok này là trang âm thanh (nhạc nền), không phải bài đăng video/ảnh nên bot không tải được. Hãy gửi link bài video hoặc ảnh cụ thể.",
   access_denied: "Nội dung yêu cầu quyền truy cập. Bot chỉ xử lý nội dung công khai, không dùng cookie/tài khoản.",
   truncated: "Nội dung của bài nhiều hơn giới hạn bot có thể gửi.",
   not_best_quality: "Không lấy được bản video HD phù hợp. Bot không âm thầm chuyển sang SD.",

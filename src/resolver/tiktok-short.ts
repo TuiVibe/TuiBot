@@ -111,7 +111,7 @@ export async function resolveTikTokShortLink(link: SourceLink, timeoutMs = 20_00
       return { ...link, canonicalUrl: target.url, kind: target.linkKind };
     }
     if (target.kind === "sound") {
-      throw new OperationError("TikTok link points to a sound page, not a post", "no_media", false);
+      throw new OperationError("TikTok link points to a sound page, not a post", "sound_page", false);
     }
     // Another /t/<code> hop (vm -> vt -> www): keep following; anything else
     // (profile, hashtag, search...) is not a post.

@@ -122,6 +122,32 @@ describe("Queue job placeholder replacement", () => {
     }]);
   });
 
+  it("edits the placeholder with the specific TikTok sound-page reason for a /t/<code> sound link", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const shortUrl = "https://www.tiktok.com/t/SoundCode99";
+    network.use(
+      http.get(shortUrl, () => HttpResponse.redirect("https://www.tiktok.com/music/demo-sound-7722081190169791250?_d=sec", 301)),
+      http.all(/tnktok\.com|tiktokez\.com|embedez\.com/, () => {
+        throw new Error("Service resolvers must not be called for a TikTok sound page");
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/editMessageText`, async ({ request }) => {
+        calls.push({ method: "editMessageText", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendPhoto`, async () => {
+        throw new Error("No photo may be sent for a TikTok sound page");
+      }),
+    );
+
+    await processJob(testEnv, job({ links: [{ originalUrl: shortUrl, canonicalUrl: shortUrl, kind: "photo_post", provider: "tiktok", position: 0 }] }));
+
+    expect(calls).toEqual([{
+      method: "editMessageText",
+      payload: { chat_id: CHAT_ID, message_id: 777, text: `${DOWNLOAD_FAILED_TEXT}\n${limitationMessages.sound_page}` },
+    }]);
+    expect(limitationMessages.sound_page).toContain("âm thanh");
+  });
+
   it("reports a failed retry-exhausted job by editing the loading placeholder", async () => {
     const calls: { method: string; payload: Record<string, any> }[] = [];
     network.use(http.post(`https://api.telegram.org/bot${TOKEN}/editMessageText`, async ({ request }) => {

@@ -4,6 +4,7 @@ import { resolveFxtiktok } from "../src/resolver/fxtiktok.ts";
 import { resolveEmbedEz } from "../src/resolver/embedez.ts";
 import { resolvePost } from "../src/resolver/index.ts";
 import { resolveTikTokShortLink } from "../src/resolver/tiktok-short.ts";
+import { limitationMessages } from "../src/telegram/client.ts";
 import type { ResolverTrace } from "../src/resolver/index.ts";
 import { resolveMedia } from "../src/media/probe.ts";
 import type { SourceLink } from "../src/types.ts";
@@ -142,11 +143,14 @@ describe("TikTok resolvers", () => {
       http.all(/tnktok\.com|tiktokez\.com|embedez\.com/, () => { called = true; return HttpResponse.html(""); }),
     );
     await expect(resolvePost(link, "https://facebed.com")).rejects.toMatchObject({
-      code: "no_media",
+      code: "sound_page",
       retryable: false,
       message: "TikTok link points to a sound page, not a post",
     });
     expect(called).toBe(false);
+    // The Telegram reply names the actual reason instead of the generic no_media text.
+    expect(limitationMessages.sound_page).toContain("âm thanh");
+    expect(limitationMessages.sound_page).not.toBe(limitationMessages.no_media);
   });
 
   it("maps failing TikTok short-link redirects to safe errors and leaves direct links untouched", async () => {

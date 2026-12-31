@@ -179,7 +179,7 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 ### 2.16 TikTok short link và thẻ lỗi EmbedEZ
 
 - Link rút gọn TikTok (`vt.tiktok.com`/`vm.tiktok.com` → `www.tiktok.com/t/<code>`) chưa từng được FxTikTok hiểu (`tnktok.com/t/<code>` trả 400 “Invalid vm link”), nên trước đây đi thẳng vào EmbedEZ → nhận thẻ lỗi. `src/resolver/tiktok-short.ts` theo **một** request `redirect: "manual"` (chỉ đọc `Location`, không tải body; tối đa 4 hop) tới URL bài chuẩn `/@user/video/<id>` hoặc `/@user/photo/<id>` rồi mới gọi FxTikTok/EmbedEZ bằng URL đó.
-- Link âm thanh (`/music/<id>`, “âm thanh gốc” chia sẻ từ app) không phải bài đăng: resolver ném `no_media` **trước khi** gọi dịch vụ ngoài (không tốn request FxTikTok/EmbedEZ và không bị đăng thẻ lỗi). API TikTok (`/api/music/item_list/`) trả body rỗng với mọi UA nên không thể lấy video từ trang âm thanh.
+- Link âm thanh (`/music/<id>`, “âm thanh gốc” chia sẻ từ app) không phải bài đăng: resolver ném `sound_page` **trước khi** gọi dịch vụ ngoài (không tốn request FxTikTok/EmbedEZ và không bị đăng thẻ lỗi); mã này có thông báo riêng trong `limitationMessages` nên bot trả lời thẳng lý do (link là trang âm thanh, không phải bài đăng) thay vì câu `no_media` chung. API TikTok (`/api/music/item_list/`) trả body rỗng với mọi UA nên không thể lấy video từ trang âm thanh.
 - EmbedEZ trả thẻ lỗi “Couldn't load this post” / “Try again in a minute.” kèm ảnh placeholder `/pic/share/og-default-*.png` khi không đọc được bài; resolver cũ đăng luôn ảnh placeholder 20 KB đó như media. Nay `isEmbedEzErrorCard` ném `access_denied` và `isEmbedEzPlaceholder` bỏ mọi URL `embedez.com` không phải `/api/`.
 
 ## 3. Giới hạn mạng và Queue cần nhớ
