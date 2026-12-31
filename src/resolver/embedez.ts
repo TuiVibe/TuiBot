@@ -3,7 +3,7 @@ import { cleanCaptionText } from "../lib/text.ts";
 import { OperationError } from "../lib/util.ts";
 import { validateTikTokMediaUrl } from "../sources/media-url.ts";
 import { ogImageValues, ogVideoValues } from "../sources/metadata.ts";
-import { fetchHtmlPage, urlOnOrigin } from "../sources/shared.ts";
+import { fetchProviderPage, urlOnOrigin } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export const EMBEDEZ_ORIGIN = "https://tiktokez.com";
@@ -17,22 +17,13 @@ export async function resolveEmbedEz(
   const base = new URL(origin);
   const target = urlOnOrigin(link.canonicalUrl, base, { clearSearch: true });
 
-  const page = await fetchHtmlPage(target, {
+  const { html } = await fetchProviderPage(target, {
+    label: "EmbedEZ",
     timeoutMs,
-    retries: 1,
-    maxBytes: 2_000_000,
     expectHost: (host) => EMBEDEZ_HOSTS.has(host),
   });
-  if (!page.hostOk) throw new OperationError("EmbedEZ resolved to an unexpected site", "access_denied", false);
-  if (!page.ok) {
-    throw new OperationError(
-      "EmbedEZ did not expose this public post",
-      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
-      page.status >= 500,
-    );
-  }
 
-  const metadata = parseOpenGraph(page.html ?? "");
+  const metadata = parseOpenGraph(html);
   const rawTitle = metadata.get("og:title")?.[0] || "";
   const rawDescription = metadata.get("og:description")?.[0] || "";
   if (/post unavailable|video unavailable|not found/i.test(rawTitle) || /private or was deleted/i.test(rawDescription)) {

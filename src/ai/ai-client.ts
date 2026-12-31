@@ -1,4 +1,5 @@
 import { isObject } from "../lib/json.ts";
+import { clipChars } from "../lib/text.ts";
 import { OperationError, readTextBounded } from "../lib/util.ts";
 import { PUBLIC_BOT_UA } from "../sources/shared.ts";
 
@@ -112,8 +113,7 @@ function extractAnswer(payload: unknown): string {
 
 /** Plain Telegram text: cap the answer length using code points so emoji are never split. */
 export function truncateAnswer(text: string): string {
-  const chars = Array.from(text);
-  return chars.length <= AI_MAX_RESPONSE_CHARS ? text : `${chars.slice(0, AI_MAX_RESPONSE_CHARS).join("")}...`;
+  return clipChars(text, AI_MAX_RESPONSE_CHARS, "...");
 }
 
 /** Base64 of raw bytes, encoded in chunks so large images never overflow argument limits. */

@@ -1,10 +1,9 @@
-import { normalizeHost } from "../lib/host.ts";
+import { INSTAGRAM_PAGE_HOSTS, normalizeHost, PUBLIC_INSTAGRAM_ORIGIN } from "../lib/host.ts";
+import { instagramPostFromPath } from "../lib/post-code.ts";
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { PUBLIC_BOT_UA } from "../sources/shared.ts";
 import type { SourceLink } from "../types.ts";
 
-const INSTAGRAM_HOSTS = new Set(["instagram.com", "www.instagram.com", "m.instagram.com"]);
-const POST_PATH = /^\/(?:[A-Za-z0-9_.]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?$/i;
 const SIMPLE_SHARE_PATH = /^\/share\/([A-Za-z0-9_-]+)\/?$/;
 const POST_PERMALINK = /https?:\/\/(?:www\.|m\.)?instagram\.com\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i;
 
@@ -33,9 +32,9 @@ export async function resolveInstagramShareLink(link: SourceLink, timeoutMs = 20
   } catch {
     return link;
   }
-  if (!INSTAGRAM_HOSTS.has(normalizeHost(source.hostname)) || !/^\/share\//i.test(source.pathname)) return link;
+  if (!INSTAGRAM_PAGE_HOSTS.has(normalizeHost(source.hostname)) || !/^\/share\//i.test(source.pathname)) return link;
 
-  const origin = "https://www.instagram.com";
+  const origin = PUBLIC_INSTAGRAM_ORIGIN;
   let transient: OperationError | undefined;
   const requestOptions = { timeoutMs: Math.min(timeoutMs, 10_000), retries: 1 };
   const remember = (error: unknown): void => {
@@ -118,10 +117,8 @@ function canonicalFromLocation(location: string, base: URL): CanonicalPost | nul
   } catch {
     return null;
   }
-  if (!INSTAGRAM_HOSTS.has(normalizeHost(target.hostname))) return null;
-  const match = target.pathname.match(POST_PATH);
-  if (!match) return null;
-  return { prefix: match[1]!, code: match[2]! };
+  if (!INSTAGRAM_PAGE_HOSTS.has(normalizeHost(target.hostname))) return null;
+  return instagramPostFromPath(target.pathname);
 }
 
 function canonicalShareLink(link: SourceLink, derived: CanonicalPost): SourceLink {
@@ -129,6 +126,6 @@ function canonicalShareLink(link: SourceLink, derived: CanonicalPost): SourceLin
   return {
     ...link,
     kind: isPhoto ? "photo_post" : "reel",
-    canonicalUrl: `https://www.instagram.com/${isPhoto ? "p" : "reel"}/${derived.code}/`,
+    canonicalUrl: `${PUBLIC_INSTAGRAM_ORIGIN}/${isPhoto ? "p" : "reel"}/${derived.code}/`,
   };
 }

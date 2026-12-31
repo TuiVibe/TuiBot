@@ -14,6 +14,7 @@ const NATIVE_VIDEO_KEYS = [
   { key: "\"browser_native_hd_url\"", field: "hd_src_no_ratelimit" as const },
   { key: "\"browser_native_sd_url\"", field: "sd_src_no_ratelimit" as const },
 ] as const;
+const POST_ID_IN_PAGE = /"post_id":"(\d+)"/g;
 
 interface PhotoNode {
   id?: string;
@@ -36,16 +37,12 @@ interface PublicPage {
 interface PostScope {
   mainPostId: string | null;
   hasPostMarkers: boolean;
+  /** Lazily computed regions of the main post (shared by text/video/attachment scans). */
+  regions?: string[];
 }
 
 export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000): Promise<ResolvedPost> {
-  const source = new URL(link.canonicalUrl);
-  if (source.hostname !== "www.facebook.com") {
-    source.protocol = "https:";
-    source.hostname = "www.facebook.com";
-    source.port = "";
-  }
-  source.hash = "";
+  const source = facebookSourceUrl(link);
 
   const page = await fetchPublicHtml(source, timeoutMs);
   const metadata = parseOpenGraph(page.html);
@@ -80,8 +77,10 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
     }
 
     const media: MediaCandidate[] = [];
+    const seenUrls = new Set<string>();
     for (const photo of photos.slice(0, MAX_ALBUM_ITEMS)) {
-      if (media.some((item) => item.url === photo.url)) continue;
+      if (seenUrls.has(photo.url)) continue;
+      seenUrls.add(photo.url);
       media.push({
         url: photo.url,
         kind: "image",
@@ -102,7 +101,7 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
   }
   // When the main post itself is an unplayable/native-missing video, never
   // substitute a thumbnail: let Facebed try next.
-  if (link.kind === "reel" || (scope.mainPostId !== null && postHasVideo(page.html, scope.mainPostId))) {
+  if (link.kind === "reel" || (scope.mainPostId !== null && postHasVideo(page.html, scope))) {
     throw new OperationError("Facebook public page did not expose a native video stream", "no_media", false);
   }
 
@@ -120,13 +119,7 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
 
 /** Diagnostic summary for the secret-protected /diag/facebook Worker route. */
 export async function inspectFacebookDirect(link: SourceLink, timeoutMs = 20_000): Promise<Record<string, unknown>> {
-  const source = new URL(link.canonicalUrl);
-  if (source.hostname !== "www.facebook.com") {
-    source.protocol = "https:";
-    source.hostname = "www.facebook.com";
-    source.port = "";
-  }
-  source.hash = "";
+  const source = facebookSourceUrl(link);
   let page: PublicPage;
   try {
     page = await fetchPublicHtml(source, timeoutMs);
@@ -154,7 +147,7 @@ export async function inspectFacebookDirect(link: SourceLink, timeoutMs = 20_000
     length: page.html.length,
     mainPostId: scope.mainPostId,
     hasPostMarkers: scope.hasPostMarkers,
-    postHasVideo: scope.mainPostId !== null ? postHasVideo(page.html, scope.mainPostId) : null,
+    postHasVideo: scope.mainPostId !== null ? postHasVideo(page.html, scope) : null,
     album: album === "unsupported" ? "unsupported" : album ? { count: album.count, nodes: album.nodes.length, hasToken: Boolean(album.token) } : null,
     videoCount: videos.length,
     previewCount: preview.length,
@@ -162,6 +155,18 @@ export async function inspectFacebookDirect(link: SourceLink, timeoutMs = 20_000
     media: media.slice(0, 10).map((item) => ({ kind: item.kind, url: item.url, host: new URL(item.url).hostname })),
     author: facebookAuthorFromTitle(metadata.get("og:title")?.[0]) ?? null,
   };
+}
+
+/** Canonical public Facebook URL for a link (https, www.facebook.com, no fragment). */
+function facebookSourceUrl(link: SourceLink): URL {
+  const source = new URL(link.canonicalUrl);
+  if (source.hostname !== "www.facebook.com") {
+    source.protocol = "https:";
+    source.hostname = "www.facebook.com";
+    source.port = "";
+  }
+  source.hash = "";
+  return source;
 }
 
 async function fetchPublicHtml(url: URL, timeoutMs: number): Promise<PublicPage> {
@@ -189,6 +194,7 @@ async function fetchPublicHtml(url: URL, timeoutMs: number): Promise<PublicPage>
 
 function previewMediaFromMetadata(metadata: Map<string, string[]>): MediaCandidate[] {
   const media: MediaCandidate[] = [];
+  const seen = new Set<string>();
   for (const raw of metadata.get("og:image") || []) {
     let url: URL;
     try {
@@ -204,7 +210,8 @@ function previewMediaFromMetadata(metadata: Map<string, string[]>): MediaCandida
     } catch {
       continue;
     }
-    if (media.some((item) => item.url === finalUrl.href)) continue;
+    if (seen.has(finalUrl.href)) continue;
+    seen.add(finalUrl.href);
     media.push({
       url: finalUrl.href,
       kind: "image",
@@ -286,9 +293,8 @@ function mainPostRegions(html: string, mainPostId: string): string[] {
   let position = 0;
   while ((position = html.indexOf(marker, position)) !== -1) {
     const start = position;
-    const nextPattern = /"post_id":"(\d+)"/g;
-    nextPattern.lastIndex = start + marker.length;
-    const next = nextPattern.exec(html);
+    POST_ID_IN_PAGE.lastIndex = start + marker.length;
+    const next = POST_ID_IN_PAGE.exec(html);
     const end = Math.min(html.length, start + 40_000, next ? next.index : html.length);
     regions.push(html.slice(start, end));
     position = start + marker.length;
@@ -296,13 +302,19 @@ function mainPostRegions(html: string, mainPostId: string): string[] {
   return regions;
 }
 
-function postHasVideo(html: string, mainPostId: string): boolean {
-  return mainPostRegions(html, mainPostId).some((region) => region.includes("\"__typename\":\"Video\""));
+/** Regions of the main post, computed once per resolve and shared by its scans. */
+function scopeRegions(html: string, scope: PostScope): string[] {
+  if (scope.mainPostId === null || !scope.hasPostMarkers) return [html];
+  return (scope.regions ??= mainPostRegions(html, scope.mainPostId));
+}
+
+function postHasVideo(html: string, scope: PostScope): boolean {
+  return scopeRegions(html, scope).some((region) => region.includes("\"__typename\":\"Video\""));
 }
 
 /** The story JSON payload carries its own message text: `"message":{"text":"..."}`. */
 function extractPostMessageText(html: string, scope: PostScope): string | undefined {
-  const regions = scope.mainPostId !== null && scope.hasPostMarkers ? mainPostRegions(html, scope.mainPostId) : [html];
+  const regions = scopeRegions(html, scope);
   const needle = '"message":{"text":"';
   let best: string | undefined;
   for (const region of regions) {
@@ -323,13 +335,12 @@ function extractPostMessageText(html: string, scope: PostScope): string | undefi
 
 /** True when the main story payload shows an empty attachment list (text-only post). */
 function hasEmptyAttachments(html: string, scope: PostScope): boolean {
-  const regions = scope.mainPostId !== null && scope.hasPostMarkers ? mainPostRegions(html, scope.mainPostId) : [html];
-  return regions.some((region) => region.includes('"attachments":[]'));
+  return scopeRegions(html, scope).some((region) => region.includes('"attachments":[]'));
 }
 
-function videoIdsInPost(html: string, mainPostId: string): string[] {
+function videoIdsInPost(html: string, scope: PostScope): string[] {
   const ids = new Set<string>();
-  for (const region of mainPostRegions(html, mainPostId)) {
+  for (const region of scopeRegions(html, scope)) {
     for (const match of region.matchAll(/"__typename":"Video"/g)) {
       const id = region.slice(match.index, match.index + 300).match(/"id":"(\d+)"/)?.[1];
       if (id) ids.add(id);
@@ -343,7 +354,7 @@ function extractNativeVideos(html: string, mainIds: Set<string>, scope: PostScop
   // Only accept videos that belong to the main post: ids from the page URL,
   // or video attachments found inside the main post's payload region.
   if (scope.mainPostId !== null && scope.hasPostMarkers) {
-    for (const id of videoIdsInPost(html, scope.mainPostId)) mainIds.add(id);
+    for (const id of videoIdsInPost(html, scope)) mainIds.add(id);
   }
   if (!mainIds.size) return [];
 

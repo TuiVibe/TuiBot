@@ -33,13 +33,15 @@ src/
     util.ts             OperationError, fetchWithBudget, readTextBounded, verifySecret
     html.ts             parseOpenGraph một lượt, decode HTML entity, đọc meta
     json.ts             balancedObject, jsonStringLiteral, isObject, positiveInt
-    text.ts             cleanText/Caption, lọc thống kê, thông báo unavailable
-    host.ts             normalizeHost, hostIs, hostInSet
+    text.ts             cleanText/Caption, lọc thống kê, thông báo unavailable, clipChars/codePointLength
+    host.ts             normalizeHost, hostIs, hostInSet + hằng host/origin dùng chung (INSTAGRAM_*, THREADS_HOSTS)
+    post-code.ts        shortcodeToMediaId, instagramPostFromPath, threadsPostCodeFromPath
     concurrency.ts      mapLimit (chạy việc độc lập có giới hạn, giữ thứ tự)
     limits.ts           MAX_MEDIA_PER_POST / MAX_MEDIA_PER_JOB và perLinkMediaLimit cho album lớn
   sources/              tiện ích dùng chung cho các nguồn/resolver
     metadata.ts         ogVideoValues / ogImageValues / collectMeta
-    shared.ts           fetchHtmlPage, urlOnOrigin, probeRangeEndpoint, mediaKindFor
+    shared.ts           fetchHtmlPage, fetchProviderPage, sessionRequestHeaders, urlOnOrigin, probeRangeEndpoint, mediaKindFor
+    node-media.ts       collectNodeMedia/hasNodeMedia (node GraphQL kiểu Instagram: carousel/video/image)
     media-url.ts        validateMediaUrl + validator CDN từng nền tảng
     video-policy.ts     thứ tự HD/SD dùng chung
   resolver/
@@ -147,6 +149,22 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 - **Ảnh (vision):** webhook chỉ copy `file_id` vào `AiJob.imageFileIds` (không subrequest, không tải ảnh). Consumer tải ảnh song song có giới hạn (`mapLimit(…, 4)` = 2 subrequest/ảnh: `getFile` + file URL), rồi gửi cho model dạng part `image_url` với `data:<mime>;base64,...` — **không bao giờ** gửi URL file có token Telegram tới endpoint AI. Ngân sách: tối đa 4 ảnh, 1.000.000 byte/ảnh, 1.500.000 byte tổng (đo base64 ~8,6 ms cho 1 MB trên Node nên giữ tổng nhỏ để không đốt CPU limit); chọn size ảnh Telegram lớn nhất còn trong ngân sách; tải lỗi thì bỏ ảnh, trả lời bằng chữ thường; ảnh không lưu vào chuỗi ẩn. Diagnostic `/diag/ai` với `visionCheck` sinh một PNG đặc màu nhỏ (không tải ảnh ngoài) và chỉ trả `{ ok, ms }`.
 
 **Không làm:** gọi API AI trong webhook, lưu lịch sử hội thoại, tăng giới hạn retry AI, hay nhúng endpoint/model vào repo.
+
+### 2.14 Nhóm code trùng lặp & tối ưu vòng quét trang lớn
+
+Đợt rà soát mới gom các đoạn trùng chức năng về một bản và sửa vài điểm chậm nhỏ:
+
+- **Hằng host/origin dùng chung** (`src/lib/host.ts`): `INSTAGRAM_PAGE_HOSTS`, `INSTAGRAM_ALL_HOSTS`, `THREADS_HOSTS`, `PUBLIC_INSTAGRAM_ORIGIN`, `PUBLIC_THREADS_ORIGIN` — trước đây mỗi resolver tự tạo một `Set` riêng cho cùng danh sách host; nay `links.ts` và toàn bộ resolver Instagram/Threads dùng chung.
+- **Tách mã bài** (`src/lib/post-code.ts`): `instagramPostFromPath`, `threadsPostCodeFromPath`, `shortcodeToMediaId` — thay 5 bản regex đường dẫn khác nhau trong các resolver Instagram/Threads/InstaFix/session.
+- **Gom media từ node GraphQL kiểu Instagram** (`src/sources/node-media.ts`): `collectNodeMedia`/`hasNodeMedia` dùng chung cho `threads-direct` và `instagram-session` (carousel/video/image, chọn rendition lớn nhất theo diện tích → chiều rộng → bitrate; không bao giờ thay video bằng ảnh poster; dedupe bằng `Set`).
+- **Gom trang nhà cung cấp** (`fetchProviderPage` trong `src/sources/shared.ts`): một chỗ cho việc fetch HTML + ánh xạ lỗi host/401/403/429/5xx, dùng cho Facebed, FzThreads, ViewThreads, EmbedEZ.
+- **Cắt theo code point** (`clipChars`, `codePointLength` trong `src/lib/text.ts`): thay 4 bản `Array.from(...)` (chain, chat, ai-client, rich) và `fitPlainText` không còn tạo mảng ký tự cho chuỗi ngắn.
+- **Cache regex và vùng bài chính**:
+  - `mentionRegexes` trong `src/ai/chat.ts` cache regex nhận diện @bot theo username (username là cấu hình công khai, không phải secret) thay vì tạo `RegExp` mỗi tin nhắn webhook.
+  - `scopeRegions` trong `src/resolver/facebook-direct.ts` tính vùng bài chính (`mainPostRegions`) **một lần cho mỗi lần resolve** và dùng chung cho quét text, video, attachment — trước đây mỗi bước quét lại toàn trang 1–5 MB và cắt lại các vùng 40 KB.
+  - Hoist regex `/"post_id":"(\d+)"/g` ra module thay vì tạo lại trong vòng lặp; thay hai chỗ dedup `media.some(...)` O(n²) bằng `Set`.
+- **Telegram reply**: `sendLoadingReply` gọi lại `sendSourceReply` (bỏ bản sao payload/tham số).
+- **Tách theo chức năng, không lặp ở CI**: phần chuẩn hoá cookie trong `scripts/ci/lib.mjs` vẫn là bản mirror có chủ đích của `src/config.ts` vì CI chạy Node thuần, không import TS từ Worker; hai bên được test đối chiếu cùng hành vi.
 
 ## 3. Giới hạn mạng và Queue cần nhớ
 

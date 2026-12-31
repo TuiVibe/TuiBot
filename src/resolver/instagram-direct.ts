@@ -1,3 +1,5 @@
+import { INSTAGRAM_PAGE_HOSTS } from "../lib/host.ts";
+import { instagramPostFromPath } from "../lib/post-code.ts";
 import { OperationError } from "../lib/util.ts";
 import { parseOpenGraph } from "../lib/html.ts";
 import { cleanCaptionText } from "../lib/text.ts";
@@ -5,7 +7,6 @@ import { validateInstagramMediaUrl } from "../sources/media-url.ts";
 import { fetchHtmlPage, PUBLIC_BOT_UA } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
-const INSTAGRAM_HOSTS = new Set(["instagram.com", "www.instagram.com", "m.instagram.com"]);
 const MAX_HTML_BYTES = 2_000_000;
 
 /**
@@ -20,18 +21,18 @@ export async function resolveInstagramDirect(link: SourceLink, timeoutMs = 20_00
     throw new OperationError("Instagram direct page does not expose this post kind", "no_media", false);
   }
   const source = new URL(link.canonicalUrl);
-  const code = source.pathname.match(/^\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?(?:$|\?)/)?.[1]
-    ?? source.pathname.match(/\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?$/)?.[1];
-  if (!code || /\/(?:reel|reels|tv)\//i.test(source.pathname)) {
+  const ref = instagramPostFromPath(source.pathname);
+  if (!ref || ref.prefix !== "p") {
     throw new OperationError("Instagram direct scraper handles /p/ photo posts only", "no_media", false);
   }
+  const code = ref.code;
   const pageUrl = new URL(`/p/${code}/`, "https://www.instagram.com");
   const page = await fetchHtmlPage(pageUrl, {
     userAgent: PUBLIC_BOT_UA,
     timeoutMs,
     retries: 1,
     maxBytes: MAX_HTML_BYTES,
-    expectHost: (host) => INSTAGRAM_HOSTS.has(host),
+    expectHost: (host) => INSTAGRAM_PAGE_HOSTS.has(host),
   });
   if (!page.hostOk) throw new OperationError("Instagram redirected to an unexpected site", "access_denied", false);
   if (!page.ok) {

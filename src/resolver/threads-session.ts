@@ -1,14 +1,11 @@
+import { PUBLIC_THREADS_ORIGIN, THREADS_HOSTS } from "../lib/host.ts";
 import { MAX_MEDIA_PER_POST } from "../lib/limits.ts";
+import { threadsPostCodeFromPath } from "../lib/post-code.ts";
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { sessionRequestHeaders } from "../sources/shared.ts";
-import { parseThreadsPostHtml, threadsPostCodeFromPath } from "./threads-direct.ts";
+import { canonicalThreadsLink, parseThreadsPostHtml } from "./threads-direct.ts";
 import type { ResolvedPost, SourceLink } from "../types.ts";
 
-const THREADS_ORIGIN = "https://www.threads.com";
-const THREADS_HOSTS = new Set([
-  "threads.com", "www.threads.com", "m.threads.com",
-  "threads.net", "www.threads.net", "m.threads.net",
-]);
 const MAX_HTML_BYTES = 4_000_000;
 const LOGIN_FORM = /accounts\/login|loginForm|name="username"|type="password"/i;
 const SESSION_INFO = /"BarcelonaSessionInfo"/;
@@ -50,7 +47,7 @@ export async function resolveThreadsSession(
   url.hash = "";
 
   const headers = sessionRequestHeaders({
-    origin: THREADS_ORIGIN,
+    origin: PUBLIC_THREADS_ORIGIN,
     cookie: cookieHeader,
     navigation: true,
     accept: "text/html",
@@ -129,12 +126,4 @@ function cookieRejected(detail: string): OperationError {
     "access_denied",
     false,
   );
-}
-
-function canonicalThreadsLink(link: SourceLink, finalPath: string, code: string): SourceLink {
-  const clean = finalPath.match(/\/@[A-Za-z0-9_.]+\/post\/([A-Za-z0-9_-]+)\/?$/);
-  if (clean && clean[1] === code) {
-    return { ...link, canonicalUrl: `${THREADS_ORIGIN}${clean[0].replace(/\/$/, "")}` };
-  }
-  return link;
 }

@@ -4,6 +4,7 @@
 // or quotes a bot answer (`reply_to_message.rich_message` has no `text` field).
 
 import type { RichMessage, TelegramMessage, TextQuote } from "../links.ts";
+import { clipChars } from "../lib/text.ts";
 import { stripZeroWidth } from "./chain.ts";
 
 export const AI_RICH_MARKDOWN_MAX_CHARS = 3_800;
@@ -42,8 +43,7 @@ export function sanitizeRichMarkdown(input: string): string {
   );
   // Inline image embeds become ordinary links (or disappear when they have no label).
   text = text.replace(/!\[\s*\]\([^)]*\)/g, "").replace(/!\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, "[$1]($2)");
-  const chars = Array.from(text.trim());
-  return chars.length <= AI_RICH_MARKDOWN_MAX_CHARS ? chars.join("") : `${chars.slice(0, AI_RICH_MARKDOWN_MAX_CHARS).join("")}...`;
+  return clipChars(text.trim(), AI_RICH_MARKDOWN_MAX_CHARS, "...");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

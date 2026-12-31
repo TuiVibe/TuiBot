@@ -1,4 +1,5 @@
 import { normalizeHost } from "../lib/host.ts";
+import { instagramPostFromPath } from "../lib/post-code.ts";
 import { parseOpenGraph } from "../lib/html.ts";
 import { cleanCaptionText, isInstagramUnavailable } from "../lib/text.ts";
 import { OperationError } from "../lib/util.ts";
@@ -82,7 +83,7 @@ export async function enumerateInstaFixMedia(
 ): Promise<{ media: MediaCandidate[]; completeness: "complete" | "truncated" } | null> {
   if (link.kind === "story") return null;
   const canonical = new URL(link.canonicalUrl);
-  const code = canonical.pathname.match(/\/(?:p|reel)\/([A-Za-z0-9_-]+)/)?.[1];
+  const code = instagramPostFromPath(canonical.pathname)?.code;
   if (!code) return null;
   const limit = link.kind === "reel" ? 1 : MAX_CAROUSEL_ITEMS;
   const media: MediaCandidate[] = [];

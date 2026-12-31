@@ -44,12 +44,7 @@ export async function sendLoadingReply(
   fetcher: typeof fetch = fetch,
 ): Promise<number | undefined> {
   try {
-    const result = await telegramJson(token, "sendMessage", sourceReplyPayload(topic, replyToMessageId, text), {
-      fetcher,
-      attempts: 1,
-      timeoutMs: 8_000,
-    });
-    return result[0]?.message_id;
+    return await sendSourceReply(token, topic, replyToMessageId, text, fetcher);
   } catch {
     // The queued job must still run even if the optional placeholder reply cannot be sent.
     return undefined;

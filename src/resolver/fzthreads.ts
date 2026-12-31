@@ -1,13 +1,14 @@
 import { OperationError } from "../lib/util.ts";
 import { parseOpenGraph } from "../lib/html.ts";
+import { PUBLIC_THREADS_ORIGIN } from "../lib/host.ts";
+import { threadsPostCodeFromPath } from "../lib/post-code.ts";
 import { cleanCaptionText, stripTrailingStats } from "../lib/text.ts";
 import { validateThreadsMediaUrl } from "../sources/media-url.ts";
 import { ogImageValues, ogVideoValues } from "../sources/metadata.ts";
-import { fetchHtmlPage, probeRangeEndpoint, PUBLIC_BOT_UA, urlOnOrigin } from "../sources/shared.ts";
+import { fetchProviderPage, probeRangeEndpoint, PUBLIC_BOT_UA, urlOnOrigin } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export const FZTHREADS_ORIGIN = "https://fzthreads.com";
-const PUBLIC_THREADS_ORIGIN = "https://www.threads.com";
 const FZTHREADS_HOSTS = new Set(["fzthreads.com", "l.fzthreads.com"]);
 const MAX_THREADS_ITEMS = 20;
 const MEDIA_LINK = /\/m\/([A-Za-z0-9_-]+)\/(\d+)/g;
@@ -20,26 +21,15 @@ export async function resolveFzThreads(
   const base = new URL(origin);
   const target = urlOnOrigin(link.canonicalUrl, base, { clearSearch: true });
 
-  const page = await fetchHtmlPage(target, {
-    // FzThreads serves the full Open Graph block (og:video included) only to
-    // browser-like user agents; the Telegram bot string gets a reduced card
-    // with just og:image (a video poster would be mistaken for the post).
-    userAgent: PUBLIC_BOT_UA,
+  // FzThreads serves the full Open Graph block (og:video included) only to
+  // browser-like user agents; the Telegram bot string gets a reduced card
+  // with just og:image (a video poster would be mistaken for the post).
+  const { html } = await fetchProviderPage(target, {
+    label: "FzThreads",
     timeoutMs,
-    retries: 1,
-    maxBytes: 2_000_000,
+    userAgent: PUBLIC_BOT_UA,
     expectHost: (host) => FZTHREADS_HOSTS.has(host),
   });
-  if (!page.hostOk) throw new OperationError("FzThreads resolved to an unexpected site", "access_denied", false);
-  if (!page.ok) {
-    throw new OperationError(
-      "FzThreads did not expose this public post",
-      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
-      page.status >= 500,
-    );
-  }
-
-  const html = page.html ?? "";
   const metadata = parseOpenGraph(html);
   const author = cleanCaptionText(metadata.get("og:title")?.[0]);
   const description = stripTrailingStats(metadata.get("og:description")?.[0]);
@@ -52,9 +42,7 @@ export async function resolveFzThreads(
   // `/share/<token>` links only hide the real post code: the page itself
   // lists it as `/m/<code>/<n>` links, so prefer the code that actually has
   // media entries on this page.
-  let postCode = canonicalPath.match(/\/post\/([A-Za-z0-9_-]+)/)?.[1]
-    ?? canonicalPath.match(/^\/t\/([A-Za-z0-9_-]+)/)?.[1]
-    ?? null;
+  let postCode = threadsPostCodeFromPath(canonicalPath);
   if (postCode && found.length && !found.some((item) => item.code === postCode)) postCode = null;
   if (!postCode) postCode = found[0]?.code ?? null;
 
@@ -105,7 +93,7 @@ export async function resolveFzThreads(
   }
 
   if (!media.length) throw new OperationError("FzThreads did not expose public media for this URL", "no_media", false);
-  const resolvedLink = postCode && threadsPathCode(canonicalPath) !== postCode
+  const resolvedLink = postCode && threadsPostCodeFromPath(canonicalPath) !== postCode
     ? { ...link, canonicalUrl: `${PUBLIC_THREADS_ORIGIN}/t/${postCode}` }
     : link;
   return {
@@ -115,10 +103,4 @@ export async function resolveFzThreads(
     author,
     description,
   };
-}
-
-function threadsPathCode(pathname: string): string | null {
-  return pathname.match(/\/@[A-Za-z0-9_.]+\/post\/([A-Za-z0-9_-]+)\/?$/)?.[1]
-    ?? pathname.match(/^\/t\/([A-Za-z0-9_-]+)\/?$/)?.[1]
-    ?? null;
 }

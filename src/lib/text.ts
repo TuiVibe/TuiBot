@@ -77,3 +77,32 @@ export function stripSuffix(value: string | undefined, suffix: string): string |
   if (!cleaned) return undefined;
   return cleaned.endsWith(suffix) ? cleanCaptionText(cleaned.slice(0, -suffix.length)) : cleaned;
 }
+
+/** Number of Unicode code points (surrogate pairs count as one character). */
+export function codePointLength(value: string): number {
+  let count = 0;
+  for (let index = 0; index < value.length; ) {
+    const codePoint = value.codePointAt(index)!;
+    index += codePoint > 0xffff ? 2 : 1;
+    count++;
+  }
+  return count;
+}
+
+/**
+ * Cut `value` to at most `max` Unicode code points so an emoji or other
+ * surrogate pair is never split; an optional suffix (such as "...") is only
+ * appended when the text was actually cut. Avoids allocating an array of
+ * characters for short strings.
+ */
+export function clipChars(value: string, max: number, suffix = ""): string {
+  if (value.length <= max) return value;
+  let count = 0;
+  for (let index = 0; index < value.length; ) {
+    if (count === max) return value.slice(0, index) + suffix;
+    const codePoint = value.codePointAt(index)!;
+    index += codePoint > 0xffff ? 2 : 1;
+    count++;
+  }
+  return value;
+}

@@ -1,9 +1,7 @@
 import type { SourceKind, SourceLink, SourceProvider } from "./types.ts";
-import { normalizeHost } from "./lib/host.ts";
+import { INSTAGRAM_ALL_HOSTS as INSTAGRAM_HOSTS, normalizeHost, THREADS_HOSTS } from "./lib/host.ts";
 
 const FACEBOOK_HOSTS = new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com"]);
-const INSTAGRAM_HOSTS = new Set(["instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am"]);
-const THREADS_HOSTS = new Set(["threads.com", "www.threads.com", "m.threads.com", "threads.net", "www.threads.net", "m.threads.net"]);
 const TIKTOK_HOSTS = new Set(["tiktok.com", "www.tiktok.com", "m.tiktok.com", "vt.tiktok.com", "vm.tiktok.com"]);
 const TWITTER_HOSTS = new Set(["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "m.twitter.com"]);
 

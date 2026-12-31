@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import { resolveInstagramSession } from "../src/resolver/instagram-session.ts";
-import { shortcodeToMediaId } from "../src/lib/shortcode.ts";
+import { shortcodeToMediaId } from "../src/lib/post-code.ts";
 import { resolvePost } from "../src/resolver/index.ts";
 import type { ResolverTrace } from "../src/resolver/index.ts";
 import type { SourceLink } from "../src/types.ts";

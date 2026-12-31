@@ -1,12 +1,13 @@
+import { INSTAGRAM_PAGE_HOSTS, PUBLIC_INSTAGRAM_ORIGIN } from "../lib/host.ts";
 import type { JsonObject } from "../lib/html.ts";
 import { balancedObject, isObject, jsonStringLiteral } from "../lib/json.ts";
+import { instagramPostFromPath } from "../lib/post-code.ts";
 import { cleanCaptionText } from "../lib/text.ts";
 import { OperationError } from "../lib/util.ts";
 import { validateInstagramMediaUrl } from "../sources/media-url.ts";
 import { fetchHtmlPage } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
-const INSTAGRAM_HOSTS = new Set(["instagram.com", "www.instagram.com", "m.instagram.com"]);
 const MAX_EMBED_BYTES = 2_500_000;
 
 interface EmbedPost {
@@ -32,14 +33,14 @@ export async function resolveInstagramEmbed(link: SourceLink, timeoutMs = 20_000
   const embedPaths = [`/p/${code}/embed/`, `/p/${code}/embed/captioned/`];
   let lastError: OperationError | null = null;
   for (let index = 0; index < embedPaths.length; index++) {
-    const pageUrl = new URL(embedPaths[index]!, "https://www.instagram.com");
+    const pageUrl = new URL(embedPaths[index]!, PUBLIC_INSTAGRAM_ORIGIN);
     const page = await fetchHtmlPage(pageUrl, {
       timeoutMs,
       // The first path retries a transient 429/5xx inside this invocation;
       // if it still fails the retryable error goes to the Queue retry path.
       retries: index === 0 ? 2 : 1,
       maxBytes: MAX_EMBED_BYTES,
-      expectHost: (host) => INSTAGRAM_HOSTS.has(host),
+      expectHost: (host) => INSTAGRAM_PAGE_HOSTS.has(host),
     });
     if (!page.hostOk) throw new OperationError("Instagram embed redirected to an unexpected site", "access_denied", false);
     if (!page.ok) {
@@ -71,8 +72,7 @@ export async function resolveInstagramEmbed(link: SourceLink, timeoutMs = 20_000
 }
 
 function shortcodeFromPath(pathname: string): string | null {
-  const match = pathname.match(/^\/(?:[A-Za-z0-9_.]+\/)?(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?$/i);
-  return match?.[1] ?? null;
+  return instagramPostFromPath(pathname)?.code ?? null;
 }
 
 function extractEmbedPost(html: string): EmbedPost | null {

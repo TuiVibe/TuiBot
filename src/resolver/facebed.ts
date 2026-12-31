@@ -4,7 +4,7 @@ import { isUnavailableNotice } from "../lib/text.ts";
 import { OperationError } from "../lib/util.ts";
 import { validateFacebookMediaUrl } from "../sources/media-url.ts";
 import { ogImageValues, facebookAuthorFromTitle, ogVideoValues } from "../sources/metadata.ts";
-import { fetchHtmlPage } from "../sources/shared.ts";
+import { fetchProviderPage } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export async function resolveFacebed(link: SourceLink, origin: string, timeoutMs = 20_000): Promise<ResolvedPost> {
@@ -15,29 +15,14 @@ export async function resolveFacebed(link: SourceLink, origin: string, timeoutMs
   source.port = facebed.port;
   const facebedHost = normalizeHost(facebed.hostname);
 
-  const page = await fetchHtmlPage(source, {
+  const { html } = await fetchProviderPage(source, {
+    label: "Facebed",
     timeoutMs,
-    retries: 1,
-    maxBytes: 2_000_000,
     expectHost: (host) => host === facebedHost,
+    hostMismatch: (finalUrl) => (finalUrl.hostname === "www.facebook.com" || finalUrl.hostname === "m.facebook.com"
+      ? new OperationError("Facebook content requires a login or is not publicly available", "access_denied", false)
+      : undefined),
   });
-  if (!page.hostOk) {
-    throw new OperationError(
-      page.finalUrl.hostname === "www.facebook.com" || page.finalUrl.hostname === "m.facebook.com"
-        ? "Facebook content requires a login or is not publicly available"
-        : "Facebed resolved to an unexpected site",
-      "access_denied",
-      false,
-    );
-  }
-  if (!page.ok) {
-    throw new OperationError(
-      "Facebed did not expose this public post",
-      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
-      page.status >= 500 || page.status === 429,
-    );
-  }
-  const html = page.html ?? "";
   const metadata = parseOpenGraph(html);
   const imageUrls = ogImageValues(metadata);
   const videoUrls = ogVideoValues(metadata);

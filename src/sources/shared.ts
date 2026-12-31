@@ -1,4 +1,4 @@
-import { contentTypeOf, fetchWithBudget, readTextBounded } from "../lib/util.ts";
+import { contentTypeOf, fetchWithBudget, OperationError, readTextBounded } from "../lib/util.ts";
 import { normalizeHost } from "../lib/host.ts";
 
 export const TELEGRAM_BOT_UA = "TelegramBot (like TwitterBot)";
@@ -107,6 +107,51 @@ export async function fetchHtmlPage(url: URL, options: PageFetchOptions = {}): P
   }
   const html = await readTextBounded(response, options.maxBytes ?? 2_000_000);
   return { html, finalUrl, status: response.status, ok: true, hostOk: true };
+}
+
+export interface ProviderPageOptions {
+  /** Provider display name for the error messages, e.g. "FzThreads". */
+  label: string;
+  timeoutMs: number;
+  expectHost: (hostname: string) => boolean;
+  /** Optional message when the final URL is on an unexpected host (else a generic access_denied). */
+  hostMismatch?: (finalUrl: URL) => OperationError | undefined;
+  retries?: number;
+  maxBytes?: number;
+  userAgent?: string;
+}
+
+export interface ProviderPage {
+  html: string;
+  finalUrl: URL;
+}
+
+/**
+ * Fetch one HTML page from a third-party resolver origin and map failures to
+ * the shared OperationError codes: unexpected host -> access_denied, 401/403 ->
+ * access_denied, 429/5xx -> retryable no_media, otherwise no_media. Used by the
+ * simple Open Graph based providers (Facebed, FzThreads, ViewThreads, EmbedEZ)
+ * so their fetch + error mapping lives in one place.
+ */
+export async function fetchProviderPage(url: URL, options: ProviderPageOptions): Promise<ProviderPage> {
+  const page = await fetchHtmlPage(url, {
+    userAgent: options.userAgent,
+    timeoutMs: options.timeoutMs,
+    retries: options.retries ?? 1,
+    maxBytes: options.maxBytes ?? 2_000_000,
+    expectHost: options.expectHost,
+  });
+  if (!page.hostOk) {
+    throw options.hostMismatch?.(page.finalUrl) ?? new OperationError(`${options.label} resolved to an unexpected site`, "access_denied", false);
+  }
+  if (!page.ok) {
+    throw new OperationError(
+      `${options.label} did not expose this public post`,
+      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
+      page.status >= 500 || page.status === 429,
+    );
+  }
+  return { html: page.html ?? "", finalUrl: page.finalUrl };
 }
 
 export function mediaKindFor(contentType: string): "image" | "video" | null {

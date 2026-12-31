@@ -15,6 +15,8 @@
 // the multi-turn context. The carrier is NOT encryption: anyone in the chat can
 // decode it, it only carries text already shown in the chat.
 
+import { clipChars, codePointLength } from "../lib/text.ts";
+
 export type ChainTurn = [string, string];
 
 export const AI_CHAIN_VERSION = 1;
@@ -41,15 +43,6 @@ const ZERO_WIDTH_INDEX = new Map<string, number>(ZERO_WIDTH_CHARS.map((char, ind
 
 export function stripZeroWidth(text: string): string {
   return text.replace(ZERO_WIDTH_STRIP, "");
-}
-
-function clip(value: string, max: number): string {
-  const chars = Array.from(value);
-  return chars.length <= max ? value : chars.slice(0, max).join("");
-}
-
-function charCount(value: string): number {
-  return Array.from(value).length;
 }
 
 /** Longest run of zero-width carrier characters in `rawText`. */
@@ -167,7 +160,7 @@ async function inflateRawBounded(bytes: Uint8Array, maxBytes: number): Promise<s
 export async function encodeCarrier(turns: readonly ChainTurn[]): Promise<string> {
   if (!turns.length || turns.length > AI_CHAIN_MAX_TURNS) return "";
   const payload = JSON.stringify({ v: AI_CHAIN_VERSION, t: turns });
-  if (charCount(payload) > AI_CHAIN_MAX_PAYLOAD_CHARS) return "";
+  if (codePointLength(payload) > AI_CHAIN_MAX_PAYLOAD_CHARS) return "";
   try {
     const compressed = await deflateRaw(new TextEncoder().encode(payload));
     if (compressed.length > AI_CHAIN_MAX_COMPRESSED_BYTES) return "";
@@ -197,8 +190,8 @@ function validateTurns(value: unknown): ChainTurn[] | null {
     const cleanQuestion = stripZeroWidth(question).trim();
     const cleanAnswer = stripZeroWidth(answer).trim();
     if (!cleanQuestion || !cleanAnswer) return null;
-    if (charCount(cleanQuestion) > AI_CHAIN_TURN_QUESTION_CHARS || charCount(cleanAnswer) > AI_CHAIN_TURN_ANSWER_CHARS) return null;
-    total += charCount(cleanQuestion) + charCount(cleanAnswer);
+    if (codePointLength(cleanQuestion) > AI_CHAIN_TURN_QUESTION_CHARS || codePointLength(cleanAnswer) > AI_CHAIN_TURN_ANSWER_CHARS) return null;
+    total += codePointLength(cleanQuestion) + codePointLength(cleanAnswer);
     if (total > AI_CHAIN_MAX_PAYLOAD_CHARS) return null;
     turns.push([cleanQuestion, cleanAnswer]);
   }
@@ -242,8 +235,8 @@ export async function decodeCarrier(raw: string | undefined): Promise<ChainTurn[
 function normalizeStoredTurns(turns: readonly ChainTurn[]): ChainTurn[] {
   const cleaned: ChainTurn[] = [];
   for (const [question, answer] of turns) {
-    const cleanQuestion = clip(stripZeroWidth(question).trim(), AI_CHAIN_TURN_QUESTION_CHARS);
-    const cleanAnswer = clip(stripZeroWidth(answer).trim(), AI_CHAIN_TURN_ANSWER_CHARS);
+    const cleanQuestion = clipChars(stripZeroWidth(question).trim(), AI_CHAIN_TURN_QUESTION_CHARS);
+    const cleanAnswer = clipChars(stripZeroWidth(answer).trim(), AI_CHAIN_TURN_ANSWER_CHARS);
     if (cleanQuestion && cleanAnswer) cleaned.push([cleanQuestion, cleanAnswer]);
   }
   return cleaned.slice(-AI_CHAIN_MAX_TURNS);
@@ -268,7 +261,7 @@ export async function fitChain(turns: readonly ChainTurn[]): Promise<{ turns: Ch
     const shrinkSteps: [number, number][] = [[500, 1_500], [500, 1_000], [500, 500], [300, 300], [150, 150]];
     let shrunk: ChainTurn | null = null;
     for (const [questionLimit, answerLimit] of shrinkSteps) {
-      const candidate: ChainTurn = [clip(question, Math.min(questionLimit, AI_CHAIN_TURN_QUESTION_CHARS)), clip(answer, Math.min(answerLimit, AI_CHAIN_TURN_ANSWER_CHARS))];
+      const candidate: ChainTurn = [clipChars(question, Math.min(questionLimit, AI_CHAIN_TURN_QUESTION_CHARS)), clipChars(answer, Math.min(answerLimit, AI_CHAIN_TURN_ANSWER_CHARS))];
       if (candidate[0] === question && candidate[1] === answer) continue;
       if (await encodeCarrier([candidate])) {
         shrunk = candidate;
@@ -296,12 +289,11 @@ export function appendCarrier(markdown: string, carrier: string): string {
  * 800 characters, otherwise drop the carrier.
  */
 export function fitPlainText(visible: string, carrier: string): string {
-  const visibleChars = Array.from(visible);
-  if (!carrier) return visibleChars.slice(0, AI_PLAIN_TEXT_LIMIT).join("");
+  if (!carrier) return clipChars(visible, AI_PLAIN_TEXT_LIMIT);
   const budgetForVisible = AI_PLAIN_TEXT_LIMIT - 2 - carrier.length;
   if (budgetForVisible >= AI_PLAIN_MIN_VISIBLE) {
-    if (visibleChars.length <= budgetForVisible) return `${visible}\n\n${carrier}`;
-    return `${visibleChars.slice(0, budgetForVisible).join("")}\n\n${carrier}`;
+    if (codePointLength(visible) <= budgetForVisible) return `${visible}\n\n${carrier}`;
+    return `${clipChars(visible, budgetForVisible)}\n\n${carrier}`;
   }
-  return visibleChars.slice(0, AI_PLAIN_TEXT_LIMIT).join("");
+  return clipChars(visible, AI_PLAIN_TEXT_LIMIT);
 }

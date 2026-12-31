@@ -1,5 +1,6 @@
 import type { TelegramEntity, TelegramMessage, TextQuote } from "../links.ts";
 import type { AiJob, Env, Topic } from "../types.ts";
+import { clipChars } from "../lib/text.ts";
 import { OperationError } from "../lib/util.ts";
 import { deleteTopicMessage, editTopicMessage, editTopicRichMessage, sendLoadingReply, sendSourceReply, sendSourceRichReply } from "../telegram/publisher.ts";
 import { chatCompletion, type AiChatMessage } from "./ai-client.ts";
@@ -79,17 +80,24 @@ export function normalizeBotUsername(value: string | undefined): string | null {
   return /^[A-Za-z0-9_]{5,64}$/.test(username) ? username : null;
 }
 
-function clip(value: string, max: number): string {
-  const chars = Array.from(value);
-  return chars.length <= max ? value : chars.slice(0, max).join("");
-}
-
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function mentionPattern(username: string): RegExp {
-  return new RegExp(`(^|[^A-Za-z0-9_])@${escapeRegExp(username)}(?![A-Za-z0-9_])`, "i");
+// The bot username is public configuration, so its mention regexes are cached
+// for the isolate instead of being rebuilt for every webhook message.
+let cachedMention: { username: string; detect: RegExp; strip: RegExp } | null = null;
+
+function mentionRegexes(username: string): { detect: RegExp; strip: RegExp } {
+  if (cachedMention?.username !== username) {
+    const escaped = escapeRegExp(username);
+    cachedMention = {
+      username,
+      detect: new RegExp(`(^|[^A-Za-z0-9_])@${escaped}(?![A-Za-z0-9_])`, "i"),
+      strip: new RegExp(`(^|[\\s])@${escaped}(?![A-Za-z0-9_])`, "gi"),
+    };
+  }
+  return cachedMention;
 }
 
 function hasMedia(message: TelegramMessage): boolean {
@@ -122,7 +130,7 @@ export function extractReplyContext(message: TelegramMessage, botId: string | nu
   const reply = message.reply_to_message;
   if (!reply || !isAiAnswerMessage(reply, botId, message.quote)) return undefined;
   const context = messageBodyText(reply, message.quote);
-  return context ? clip(context, AI_CONTEXT_MAX_CHARS) : undefined;
+  return context ? clipChars(context, AI_CONTEXT_MAX_CHARS) : undefined;
 }
 
 /**
@@ -143,15 +151,14 @@ export function isBotAddressed(message: TelegramMessage, ai: Pick<AiRuntimeConfi
   const entities: TelegramEntity[] = [...(message.entities ?? []), ...(message.caption_entities ?? [])];
   if (ai.botId && entities.some((entity) => entity.type === "text_mention" && entity.user && String(entity.user.id) === ai.botId)) return true;
   const text = message.text ?? message.caption ?? "";
-  if (ai.botUsername && mentionPattern(ai.botUsername).test(text)) return true;
+  if (ai.botUsername && mentionRegexes(ai.botUsername).detect.test(text)) return true;
   const reply = message.reply_to_message;
   return Boolean(reply && isAiAnswerMessage(reply, ai.botId, message.quote));
 }
 
 export function stripBotMention(text: string, username: string | null): string {
   if (!username) return text.trim();
-  const pattern = new RegExp(`(^|[\\s])@${escapeRegExp(username)}(?![A-Za-z0-9_])`, "gi");
-  return text.replace(pattern, "$1").replace(/[ \t]{2,}/g, " ").trim();
+  return text.replace(mentionRegexes(username).strip, "$1").replace(/[ \t]{2,}/g, " ").trim();
 }
 
 /** Text sent to the AI: message text/caption without the bot mention, capped; `null` when empty. */
@@ -160,7 +167,7 @@ export function extractPrompt(message: TelegramMessage, ai: Pick<AiRuntimeConfig
   const raw = stripZeroWidth(message.text ?? message.caption ?? "").trim();
   if (!raw) return null;
   const without = stripBotMention(raw, ai.botUsername);
-  return without ? clip(without, AI_PROMPT_MAX_CHARS) : null;
+  return without ? clipChars(without, AI_PROMPT_MAX_CHARS) : null;
 }
 
 export function isAiBlocked(message: TelegramMessage, ai: Pick<AiRuntimeConfig, "blockedUserIds">): boolean {
@@ -173,7 +180,7 @@ function senderNameFor(message: TelegramMessage): string | undefined {
     .filter((part): part is string => Boolean(part && part.trim()))
     .map((part) => stripZeroWidth(part).trim());
   const name = parts.join(" ");
-  return name ? clip(name, 64) : undefined;
+  return name ? clipChars(name, 64) : undefined;
 }
 
 export const AI_INLINE_CONTEXT_HEADER = "The user is replying to your previous answer. The previous answer (quoted context) is:";
@@ -247,7 +254,7 @@ export function buildChainMessages(
 /** The fragment the user manually highlighted in the quoted bot answer, if any. */
 export function extractReplyQuote(message: TelegramMessage): string | undefined {
   const quote = stripZeroWidth(quoteText(message.quote)).trim();
-  return quote ? clip(quote, 1_000) : undefined;
+  return quote ? clipChars(quote, 1_000) : undefined;
 }
 
 /**

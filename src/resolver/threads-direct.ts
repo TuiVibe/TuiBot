@@ -1,33 +1,28 @@
 import { OperationError } from "../lib/util.ts";
 import { parseOpenGraph, type JsonObject } from "../lib/html.ts";
+import { PUBLIC_THREADS_ORIGIN, THREADS_HOSTS } from "../lib/host.ts";
 import { isObject } from "../lib/json.ts";
+import { threadsPostCodeFromPath } from "../lib/post-code.ts";
 import { cleanCaptionText, stripSuffix, stripTrailingStats } from "../lib/text.ts";
 import { validateThreadsMediaUrl } from "../sources/media-url.ts";
+import { collectNodeMedia, hasNodeMedia, type NodeMediaOptions } from "../sources/node-media.ts";
 import { fetchHtmlPage, PUBLIC_BOT_UA } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const MAX_HTML_BYTES = 4_000_000;
 const MAX_THREADS_MEDIA = 20;
 const MAX_JSON_NODES = 60_000;
-const PUBLIC_THREADS_ORIGIN = "https://www.threads.com";
-const THREADS_HOSTS = new Set(["threads.com", "www.threads.com", "threads.net", "www.threads.net"]);
 const JSON_SCRIPT = /<script[^>]*\btype\s*=\s*["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
+const THREADS_NODE_MEDIA: NodeMediaOptions = {
+  validate: validateThreadsMediaUrl,
+  imageSourceField: "threads_photo",
+  videoSourceField: "threads_video",
+};
 
 export interface ThreadsPostParse {
   media: MediaCandidate[];
   author?: string;
   description?: string;
-}
-
-/**
- * Post code from a Threads pathname: `/@user/post/<code>` or `/t/<code>`.
- * `/share/<token>` is a redirect token, not a post code, and is rejected here
- * (callers resolve it from the redirected final URL instead).
- */
-export function threadsPostCodeFromPath(pathname: string): string | null {
-  return pathname.match(/\/@([A-Za-z0-9_.]+)\/post\/([A-Za-z0-9_-]+)\/?$/)?.[2]
-    ?? pathname.match(/^\/t\/([A-Za-z0-9_-]+)\/?$/)?.[1]
-    ?? null;
 }
 
 /**
@@ -38,8 +33,7 @@ export function parseThreadsPostHtml(html: string, code: string): ThreadsPostPar
   const post = findThreadsPost(html, code);
   if (!post) return null;
   const metadata = parseOpenGraph(html);
-  const media: MediaCandidate[] = [];
-  collectMedia(post, media);
+  const media = collectNodeMedia(post, THREADS_NODE_MEDIA);
   const author = stripSuffix(metadata.get("og:title")?.[0], " on Threads") ?? userLabel(post);
   const caption = threadCaption(post);
   const description = caption ?? stripTrailingStats(metadata.get("og:description")?.[0]);
@@ -104,7 +98,7 @@ export async function resolveThreadsDirect(link: SourceLink, timeoutMs = 20_000)
     // Text-only Threads post (text_post): publish the full text, not an error.
     if (!parsed.description) throw new OperationError("Threads post did not expose public image/video candidates", "no_media", false);
     return {
-      link: canonicalLink(link, finalPath, code),
+      link: canonicalThreadsLink(link, finalPath, code),
       media: [],
       completeness: "complete",
       ...(parsed.author ? { author: parsed.author } : {}),
@@ -113,7 +107,7 @@ export async function resolveThreadsDirect(link: SourceLink, timeoutMs = 20_000)
   }
   const limited = media.slice(0, MAX_THREADS_MEDIA);
   return {
-    link: canonicalLink(link, finalPath, code),
+    link: canonicalThreadsLink(link, finalPath, code),
     media: limited,
     completeness: media.length > MAX_THREADS_MEDIA ? "truncated" : "complete",
     ...(parsed.author ? { author: parsed.author } : {}),
@@ -122,7 +116,7 @@ export async function resolveThreadsDirect(link: SourceLink, timeoutMs = 20_000)
 }
 
 /** Use the resolved `/@user/post/<code>` URL (no tracking query) when the link was a share/short URL. */
-function canonicalLink(link: SourceLink, finalPath: string, code: string): SourceLink {
+export function canonicalThreadsLink(link: SourceLink, finalPath: string, code: string): SourceLink {
   const clean = finalPath.match(/\/@[A-Za-z0-9_.]+\/post\/([A-Za-z0-9_-]+)\/?$/);
   if (clean && clean[1] === code) {
     return { ...link, canonicalUrl: `${PUBLIC_THREADS_ORIGIN}${clean[0].replace(/\/$/, "")}` };
@@ -164,64 +158,10 @@ function findPostObject(root: unknown, code: string): JsonObject | null {
     const object = current as JsonObject;
     // Accept media posts and text-only posts (media_type 19 / product_type
     // "text_post") that expose the caption text but no media candidates.
-    if (object.code === code && (hasMediaCandidates(object) || threadCaption(object))) return object;
+    if (object.code === code && (hasNodeMedia(object) || threadCaption(object))) return object;
     for (const child of Object.values(object)) if (child && typeof child === "object") stack.push(child);
   }
   return null;
-}
-
-function hasMediaCandidates(object: JsonObject): boolean {
-  if (Array.isArray(object.carousel_media) && object.carousel_media.length > 0) return true;
-  if (Array.isArray(object.video_versions) && object.video_versions.length > 0) return true;
-  const images = object.image_versions2;
-  return isObject(images) && Array.isArray(images.candidates) && images.candidates.length > 0;
-}
-
-function collectMedia(post: JsonObject, media: MediaCandidate[]): void {
-  const carousel = Array.isArray(post.carousel_media) ? post.carousel_media : [];
-  if (carousel.length) {
-    for (const child of carousel) if (isObject(child)) collectSingleMedia(child, media);
-    return;
-  }
-  collectSingleMedia(post, media);
-}
-
-function collectSingleMedia(item: JsonObject, media: MediaCandidate[]): void {
-  const videos = Array.isArray(item.video_versions) ? item.video_versions : [];
-  if (videos.length) {
-    const url = bestMediaUrl(videos);
-    if (url && !media.some((candidate) => candidate.url === url)) {
-      media.push({ url, kind: "video", sourceField: "threads_video" });
-    }
-    // Never substitute a video's poster image when video candidates exist.
-    return;
-  }
-  const imageVersions = isObject(item.image_versions2) ? item.image_versions2 : null;
-  const candidates = imageVersions && Array.isArray(imageVersions.candidates) ? imageVersions.candidates : [];
-  const url = bestMediaUrl(candidates);
-  if (url && !media.some((candidate) => candidate.url === url)) {
-    media.push({ url, kind: "image", sourceField: "threads_photo" });
-  }
-}
-
-function bestMediaUrl(entries: unknown[]): string | null {
-  let best: { url: string; score: number } | null = null;
-  for (const entry of entries) {
-    if (!isObject(entry)) continue;
-    const raw = typeof entry.url === "string" ? entry.url : null;
-    if (!raw) continue;
-    let url: URL;
-    try {
-      url = validateThreadsMediaUrl(raw);
-    } catch {
-      continue;
-    }
-    const width = typeof entry.width === "number" && entry.width > 0 ? entry.width : 0;
-    const height = typeof entry.height === "number" && entry.height > 0 ? entry.height : 0;
-    const score = width * height;
-    if (!best || score > best.score) best = { url: url.href, score };
-  }
-  return best?.url ?? null;
 }
 
 function threadCaption(post: JsonObject): string | undefined {
