@@ -5,6 +5,7 @@ import { resolveFacebookDirect } from "./facebook-direct.ts";
 import { resolveInstagramDirect } from "./instagram-direct.ts";
 import { resolveInstagramfix } from "./instagramfix.ts";
 import { resolveOgInstagram } from "./oginstagram.ts";
+import { resolveInstagramShareLink } from "./instagram-share.ts";
 import { resolveThreadsDirect } from "./threads-direct.ts";
 import { resolveFzThreads } from "./fzthreads.ts";
 import { resolveViewThreads } from "./viewthreads.ts";
@@ -16,10 +17,13 @@ type Resolver = () => Promise<ResolvedPost>;
 
 export async function resolvePost(link: SourceLink, facebedOrigin: string): Promise<ResolvedPost> {
   if (link.provider === "instagram") {
+    // Share links only redirect to the real post; normalize them first so the
+    // whole chain knows the canonical /p/<code>/ or /reel/<code>/ link.
+    const instagram = await resolveInstagramShareLink(link);
     return resolveWithFallback([
-      () => resolveInstagramDirect(link),
-      () => resolveOgInstagram(link),
-      () => resolveInstagramfix(link),
+      () => resolveInstagramDirect(instagram),
+      () => resolveOgInstagram(instagram),
+      () => resolveInstagramfix(instagram),
     ]);
   }
   if (link.provider === "threads") {

@@ -241,7 +241,7 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     expect(payload.probe).toMatchObject({ status: 200, contentType: "image/jpeg" });
   });
 
-  it("rejects non-Facebook links on the diagnostic route", async () => {
+  it("rejects unrecognized links on the diagnostic route", async () => {
     const ctx = createExecutionContext();
     const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/facebook", {
       method: "POST",

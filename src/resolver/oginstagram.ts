@@ -19,12 +19,12 @@ export async function resolveOgInstagram(
   const source = new URL(link.canonicalUrl);
   const path = source.pathname.endsWith("/") ? source.pathname : `${source.pathname}/`;
   const isStory = link.kind === "story";
-  const isReel = link.kind === "reel";
+  let isReel = link.kind === "reel";
 
   let author: string | undefined;
   let description: string | undefined;
   const media: MediaCandidate[] = [];
-  const limit = isReel || isStory ? 1 : MAX_MEDIA_ITEMS;
+  let limit = isReel || isStory ? 1 : MAX_MEDIA_ITEMS;
 
   for (let index = 1; index <= limit; index++) {
     const metadata = await fetchMetadataPage(base, path, isStory ? null : index, timeoutMs, index === 1);
@@ -40,6 +40,12 @@ export async function resolveOgInstagram(
       }
       author = cleanCaptionText(title);
       description = stripLeadingStats(rawDescription);
+      // A share link hides whether the target is a reel; og:url reveals it.
+      const promotedUrl = firstMeta(metadata, "og:url");
+      if (!isReel && !isStory && promotedUrl && /^https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:reel|reels|tv)\//i.test(promotedUrl)) {
+        isReel = true;
+        limit = 1;
+      }
     }
     const candidate = mediaFromMetadata(metadata, base);
     if (!candidate) {

@@ -107,6 +107,16 @@ function parseInstagramUrl(value: string): ParsedLink | null {
   } else if ((match = path.match(/^\/stories\/([A-Za-z0-9_.]+)\/(\d+)$/))) {
     kind = "story";
     canonicalPath = `/stories/${match[1]}/${match[2]}/`;
+  } else if ((match = path.match(/^\/share\/([A-Za-z0-9_-]+)$/))) {
+    // Instagram app share links (instagram.com/share/<token>); they redirect
+    // to the real /p/<code>/ or /reel/<code>/ post when resolved.
+    kind = "photo_post";
+    canonicalPath = `/share/${match[1]}/`;
+  } else if ((match = path.match(/^\/share\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)$/i))) {
+    const prefix = match[1]!.toLowerCase();
+    const isPhoto = prefix === "p";
+    kind = isPhoto ? "photo_post" : "reel";
+    canonicalPath = `/share/${isPhoto ? "p" : "reel"}/${match[2]}/`;
   }
   if (!kind || !canonicalPath) return null;
   return { url: `https://www.instagram.com${canonicalPath}`, kind, provider: "instagram" };

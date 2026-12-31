@@ -73,13 +73,17 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
   }
   if (typeof body.link !== "string" || body.link.length > 2_000) return new Response("Bad request", { status: 400 });
   const parsed = canonicalSocialUrl(body.link);
-  if (!parsed || parsed.provider !== "facebook") return new Response("Bad request", { status: 400 });
+  if (!parsed) return new Response("Bad request", { status: 400 });
   const link: SourceLink = { originalUrl: parsed.url, canonicalUrl: parsed.url, kind: parsed.kind, provider: parsed.provider, position: 0 };
   let inspect: Record<string, unknown>;
-  try {
-    inspect = await inspectFacebookDirect(link);
-  } catch (error) {
-    inspect = { stage: "inspect", ok: false, code: safePublicError(error) };
+  if (parsed.provider === "facebook") {
+    try {
+      inspect = await inspectFacebookDirect(link);
+    } catch (error) {
+      inspect = { stage: "inspect", ok: false, code: safePublicError(error) };
+    }
+  } else {
+    inspect = { stage: "skipped", provider: parsed.provider };
   }
   let resolved: Record<string, unknown>;
   try {
@@ -87,6 +91,8 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
     resolved = {
       ok: true,
       completeness: post.completeness,
+      canonicalResolved: post.link.canonicalUrl,
+      kindResolved: post.link.kind,
       mediaCount: post.media.length,
       author: post.author ?? null,
       description: post.description ? post.description.slice(0, 120) : null,

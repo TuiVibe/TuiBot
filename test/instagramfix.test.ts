@@ -75,6 +75,22 @@ describe("InstagramFix resolver", () => {
     ]);
   });
 
+  it("enumerates a /share/<token> carousel using the /grid/<code> hint", async () => {
+    network.use(
+      http.get("https://instagramfix.com/share/SynthShare01/", () => HttpResponse.html('<meta property="og:title" content="@carousel"><meta property="og:image" content="/grid/SynthPost001">')),
+      http.get("https://instagramfix.com/p/SynthPost001/1", () => HttpResponse.html(imageEmbed("SynthPost001", 1))),
+      http.get("https://instagramfix.com/p/SynthPost001/2", () => HttpResponse.html(imageEmbed("SynthPost001", 2))),
+      http.get("https://instagramfix.com/p/SynthPost001/3", () => HttpResponse.redirect("https://www.instagram.com/p/SynthPost001/", 302)),
+      http.get("https://www.instagram.com/p/SynthPost001/", () => HttpResponse.html("<html>Instagram page</html>")),
+    );
+    const post = await resolveInstagramfix(link("photo_post", "/share/SynthShare01/"));
+    expect(post.author).toBe("@carousel");
+    expect(post.media.map((media) => media.url)).toEqual([
+      "https://instagramfix.com/images/SynthPost001/1",
+      "https://instagramfix.com/images/SynthPost001/2",
+    ]);
+  });
+
   it("rejects a post when InstagramFix redirects to Instagram instead of serving the embed", async () => {
     network.use(
       http.get("https://instagramfix.com/p/MISSING/", () => HttpResponse.redirect("https://www.instagram.com/p/MISSING/", 302)),

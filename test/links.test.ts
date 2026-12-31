@@ -62,6 +62,21 @@ describe("Facebook URL extraction", () => {
       provider: "instagram",
     });
     expect(canonicalSocialUrl("https://www.instagram.com/stories/user/12345/")?.kind).toBe("story");
+    expect(canonicalSocialUrl("https://www.instagram.com/share/SynthShare01")).toEqual({
+      url: "https://www.instagram.com/share/SynthShare01/",
+      kind: "photo_post",
+      provider: "instagram",
+    });
+    expect(canonicalSocialUrl("https://www.instagram.com/share/p/SynthShare01/?igsh=abc")).toEqual({
+      url: "https://www.instagram.com/share/p/SynthShare01/",
+      kind: "photo_post",
+      provider: "instagram",
+    });
+    expect(canonicalSocialUrl("https://www.instagram.com/share/reel/SynthShare01")).toEqual({
+      url: "https://www.instagram.com/share/reel/SynthShare01/",
+      kind: "reel",
+      provider: "instagram",
+    });
     expect(canonicalSocialUrl("https://www.instagram.com/someprofile/")).toBeNull();
   });
 

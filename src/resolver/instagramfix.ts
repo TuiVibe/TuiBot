@@ -50,7 +50,9 @@ async function resolveFromPage(link: SourceLink, base: URL, timeoutMs: number): 
   const initialImage = metadata.get("og:image")?.[0] || "";
 
   if (link.provider === "instagram" && initialImage && new URL(initialImage, base).pathname.startsWith("/grid/")) {
-    const carousel = await collectCarousel(link, base, timeoutMs);
+    const gridPath = new URL(initialImage, base).pathname;
+    const gridCode = gridPath.match(/^\/grid\/([A-Za-z0-9_-]+)\/?$/)?.[1];
+    const carousel = await collectCarousel(link, base, timeoutMs, gridCode);
     if (carousel.length) {
       return {
         link,
@@ -119,9 +121,11 @@ async function fetchEmbedPage(url: URL, base: URL, timeoutMs: number): Promise<s
   return page.html;
 }
 
-async function collectCarousel(link: SourceLink, base: URL, timeoutMs: number): Promise<MediaCandidate[]> {
+async function collectCarousel(link: SourceLink, base: URL, timeoutMs: number, postCode?: string): Promise<MediaCandidate[]> {
   const canonical = new URL(link.canonicalUrl);
-  const basePath = canonical.pathname.replace(/\/+$/, "");
+  // Share links (`/share/<token>/`) only expose the post code through the
+  // `/grid/<code>` hint, so prefer that code for the /p/<code>/<n> pages.
+  const basePath = postCode ? `/p/${postCode}` : canonical.pathname.replace(/\/+$/, "");
   const items: MediaCandidate[] = [];
   const seen = new Set<string>();
   for (let index = 1; index <= MAX_CAROUSEL_ITEMS; index++) {
