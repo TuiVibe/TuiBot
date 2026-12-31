@@ -45,6 +45,18 @@ test("Cloudflare compact Queue IDs are valid identifiers", async () => {
   assert.equal(isResourceIdentifier("JOBS_QUEUE_ID", "not-a-cloudflare-id"), false);
 });
 
+test("ALLOWED_CHAT_IDS accepts multiple comma-separated group IDs", async () => {
+  const { parseAllowedChats } = await import("../scripts/ci/lib.mjs");
+  assert.deepEqual(parseAllowedChats("-1001111111111,-1002222222222"), ["-1001111111111", "-1002222222222"]);
+  assert.deepEqual(
+    parseAllowedChats(" -1001111111111 , -1002222222222, -1001111111111,\n"),
+    ["-1001111111111", "-1002222222222"],
+  );
+  assert.throws(() => parseAllowedChats("-1001111111111,-1002222222222."), /ALLOWED_CHAT_IDS/);
+  assert.throws(() => parseAllowedChats("-1001111111111,1002222222222"), /ALLOWED_CHAT_IDS/);
+  assert.throws(() => parseAllowedChats(""), /ALLOWED_CHAT_IDS/);
+});
+
 test("resource IDs can be discovered without cached GitHub variables", () => {
   assert.doesNotThrow(() => validation(true));
   assert.doesNotThrow(() => validation(false));

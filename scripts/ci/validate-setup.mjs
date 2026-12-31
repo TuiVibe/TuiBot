@@ -13,7 +13,8 @@ if (dryRun) {
   booleanVariable('false', 'ALLOW_PARTIAL');
   console.log('Static validation passed; production secrets are not required for PR validation.');
 } else {
-  parseAllowedChats(process.env.ALLOWED_CHAT_IDS);
+  const allowedChats = parseAllowedChats(process.env.ALLOWED_CHAT_IDS);
+  console.log(`ALLOWED_CHAT_IDS validated: ${allowedChats.length} chat ID(s).`);
   booleanVariable(process.env.BROWSER_ENABLED, 'BROWSER_ENABLED');
   if (process.env.BROWSER_ENABLED !== 'false') throw new Error('BROWSER_ENABLED must remain false in the public-only Free build');
   booleanVariable(process.env.ALLOW_PARTIAL, 'ALLOW_PARTIAL');

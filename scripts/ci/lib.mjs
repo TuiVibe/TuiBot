@@ -14,10 +14,15 @@ export function requiredEnvironment({ dryRun = false } = {}) {
   }
 }
 
+export const MAX_ALLOWED_CHATS = 200;
+
 export function parseAllowedChats(value = "") {
-  const ids = value.split(",").map((entry) => entry.trim()).filter(Boolean);
-  if (!ids.length || ids.length > 20 || ids.some((id) => !/^-\d{5,20}$/.test(id) || Number(BigInt(id) > 9007199254740991n))) {
-    throw new Error("ALLOWED_CHAT_IDS must contain 1-20 comma-separated numeric Telegram group IDs such as -1001234567890");
+  // GitHub secret may contain spaces or newlines around comma-separated IDs;
+  // ignore empty entries and collapse duplicates, but reject anything that is
+  // not a negative numeric Telegram group/supergroup ID.
+  const ids = [...new Set(String(value).split(/[,\s]+/).filter(Boolean))];
+  if (!ids.length || ids.length > MAX_ALLOWED_CHATS || ids.some((id) => !/^-\d{5,20}$/.test(id) || !Number.isSafeInteger(Number(id)))) {
+    throw new Error(`ALLOWED_CHAT_IDS must contain 1-${MAX_ALLOWED_CHATS} comma-separated numeric Telegram group IDs such as -1001234567890,-1009876543210`);
   }
   return ids;
 }

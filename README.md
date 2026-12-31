@@ -42,7 +42,7 @@ Go to **Settings → Secrets and variables → Actions → Secrets**:
 | `TELEGRAM_BOT_TOKEN` | Token created by BotFather |
 | `TELEGRAM_WEBHOOK_SECRET` | Independently generated random secret, 1–256 characters from `A-Z a-z 0-9 _ -`, **not** the bot token |
 | `TELEGRAM_ADMIN_ID` | Your positive numeric Telegram **user ID**, not a username, display name, group ID or `sender_chat.id` |
-| `ALLOWED_CHAT_IDS` | Comma-separated numeric IDs of allowed Telegram supergroups, e.g. `-1001234567890`; kept as a GitHub and Cloudflare secret |
+| `ALLOWED_CHAT_IDS` | Comma-separated numeric IDs of allowed Telegram groups/supergroups, e.g. `-1001234567890,-1009876543210`; spaces/newlines around commas, trailing commas and duplicates are ignored (1–200 IDs); kept as a GitHub and Cloudflare secret |
 
 `TELEGRAM_WEBHOOK_SECRET` is **your own independently generated password**, not a value Telegram issues. In Windows PowerShell, generate 32 cryptographically random bytes and convert them to a 43-character Base64URL secret:
 
@@ -104,7 +104,7 @@ Unit tests on a GitHub runner simulate Queue and external HTTP. They are **not**
 - **Diagnose one Facebook link:** run the `Read-only production diagnostics` workflow with `facebook_link`; it reports Telegram status, direct HTML/Facebed/Telegram checks and calls the secret-protected `/diag/facebook` Worker route which shows exactly what the deployed Worker resolves (test media is sent silently to the allowlisted group and deleted immediately).
 - **No job operations:** there is no stored job ID, `/status`, `/retry` or `/cancel`. Re-post a link to process it again (duplicates possible). Queue retries are controlled by Cloudflare Queue consumer configuration in `wrangler.template.jsonc` and the Worker only retries a job when processing has not sent any media yet.
 - **Rollback:** use Cloudflare Dashboard's deployment/version rollback for `tui-bot`, then validate origin and `getWebhookInfo`. There are no D1 migrations in this build.
-- **Change an allowlist:** modify `ALLOWED_CHAT_IDS` and redeploy. A removed group's queued job is ignored instead of posting to an unallowed destination.
+- **Change an allowlist:** modify `ALLOWED_CHAT_IDS` (comma-separated negative group IDs, e.g. `-1001234567890,-1009876543210`) and redeploy. A removed group's queued job is ignored instead of posting to an unallowed destination.
 - **Change concurrency:** inspect queue consumer parameters in `wrangler.template.jsonc`; measured Free CPU/subrequest budgets matter more than raw throughput. Image probes use bounded concurrency (4) and Wrangler minification is enabled; see `docs/performance.md` for bottleneck details and rules to avoid regressions.
 
 ## Implementation references

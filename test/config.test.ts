@@ -28,6 +28,12 @@ describe("configuration and admin authentication", () => {
 
   it("accepts multiple negative forum group IDs", () => {
     expect(parseChatIds("-100123,-100124")).toEqual(new Set(["-100123", "-100124"]));
+    expect(parseChatIds(" -100123, -100124,\n-100123 ")).toEqual(new Set(["-100123", "-100124"]));
     expect(parseChatIds(undefined)).toEqual(new Set());
+  });
+
+  it("rejects malformed allowlist entries even when other entries are valid", () => {
+    expect(() => parseChatIds("-100123,-100124.")).toThrow("ALLOWED_CHAT_IDS");
+    expect(() => parseChatIds("-100123,100124")).toThrow("ALLOWED_CHAT_IDS");
   });
 });

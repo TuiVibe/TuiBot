@@ -25,9 +25,17 @@ export function runtimeConfig(env: Env): RuntimeConfig {
   };
 }
 
+export const MAX_ALLOWED_CHATS = 200;
+
 export function parseChatIds(input: string | undefined): Set<string> {
   if (!input?.trim()) return new Set();
-  const values = input.split(",").map((value) => value.trim());
+  // Accept comma-separated IDs, tolerating spaces/newlines around commas,
+  // trailing commas and duplicates. Every entry must still be a negative
+  // numeric Telegram group/supergroup ID.
+  const values = [...new Set(input.split(/[,\s]+/).filter(Boolean))];
+  if (values.length > MAX_ALLOWED_CHATS) {
+    throw new Error(`ALLOWED_CHAT_IDS accepts at most ${MAX_ALLOWED_CHATS} chat IDs`);
+  }
   for (const value of values) {
     if (!/^-\d{5,20}$/.test(value) || !Number.isSafeInteger(Number(value))) {
       throw new Error("ALLOWED_CHAT_IDS must be comma-separated numeric group IDs; -100… forum IDs are accepted");

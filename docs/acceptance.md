@@ -69,4 +69,4 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 - [ ] Review requests/day, reported invocation CPU time, 128 MiB memory behavior and subrequests for supported examples on Cloudflare Free.
 - [ ] Review Queue operations including retries and dead letters against daily quotas; there are no D1 rows or migrations.
 - [ ] Rate limits and Facebed/direct Facebook/OGInstagram/InstagramFix/FzThreads/ViewThreads/FxTikTok/EmbedEZ/FxEmbed uptime issues are logged only with safe error codes, not signed media URLs or tokens.
-- [ ] Only after these checks should `ALLOWED_CHAT_IDS` be expanded to regular groups.
+- [ ] Only after these checks should `ALLOWED_CHAT_IDS` be expanded to regular groups (comma-separated negative group IDs, e.g. `-1001234567890,-1009876543210`, 1–200 entries).
