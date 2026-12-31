@@ -409,7 +409,8 @@ describe("AI trigger detection", () => {
     expect(inline.every((message) => message.role !== "assistant")).toBe(true);
     expect(inline[1]!.content).toContain("## Thời tiết");
     expect(inline[1]!.content).toContain("Thế còn Hà Nội?");
-    expect(inline[1]!.content.indexOf("## Thời tiết")).toBeLessThan(inline[1]!.content.indexOf("Thế còn Hà Nội?"));
+    const inlineContent = inline[1]!.content as string;
+    expect(inlineContent.indexOf("## Thời tiết")).toBeLessThan(inlineContent.indexOf("Thế còn Hà Nội?"));
     expect(inline[1]!.content).not.toContain("highlighted");
     // A manual quote fragment is passed on as the highlighted part of the answer.
     const highlighted = buildMessages("sys", "Cái này là gì?", "An", "## Đo lường\n\n3.75 grams là một chỉ.", "3.75 grams");
