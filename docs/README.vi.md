@@ -73,7 +73,14 @@ Giữ repository variables `ALLOW_PARTIAL=false` và `BROWSER_ENABLED=false` (Se
 
 ## Deploy bằng GitHub Actions
 
-Không có bước build/deploy local. Push code đã review lên **`main`** và thao tác hoàn toàn trên GitHub Actions (hoặc `gh` CLI). Workflow duy nhất `.github/workflows/deploy.yml` (**Build and deploy production**) chứa cả job `validate` và job `production`. Các job chỉ chạy khi `github.repository == 'TuiVibe/TuiBot'`, nên fork bị bỏ qua.
+Không có bước build/deploy local. Push code đã review lên **`main`** và thao tác hoàn toàn trên GitHub Actions (hoặc `gh` CLI). Workflow duy nhất `.github/workflows/deploy.yml` (**Build and deploy production**) chứa cả job `validate` và job `production`.
+
+**Chạy bot của bạn từ một fork:** workflow không bị giới hạn ở repo gốc — fork deploy bằng repository secrets/variables của chính fork tới tài khoản Cloudflare của mình (secret của upstream không bao giờ được chia sẻ cho fork). Cách chạy từ fork:
+
+1. Fork repository và bật GitHub Actions trong fork (tab Actions sẽ hỏi bật workflow một lần).
+2. Thêm secrets và variables ở mục [Đặt repository secrets](#2-đặt-repository-secrets) vào fork (Settings → Secrets and variables → Actions). Chỉ cần sáu secret bắt buộc; secret/variable AI là tùy chọn.
+3. Tùy chọn: tạo environment `production` có required reviewer trong fork để làm cổng duyệt. Nếu chưa có environment, GitHub tự tạo ở lần chạy đầu mà không có bảo vệ.
+4. Push lên `main` của fork, hoặc chạy **Actions → Build and deploy production → Run workflow**. `validate` chạy không cần secret; `production` tạo Queue dự phòng trong tài khoản Cloudflare của bạn, upload Worker version, kích hoạt và đặt webhook cho bot token của bạn.
 
 ### Deploy lần đầu (Queue được tạo tự động)
 
@@ -86,7 +93,7 @@ Không có bước build/deploy local. Push code đã review lên **`main`** và
 
 - Push thay đổi đã review lên **`main`**: workflow **Build and deploy production** chạy job `validate`, sau đó job `production` tự chạy và chờ duyệt `production`. Queue dự phòng còn thiếu được tạo tự động sau khi approve; Queue đã có được dùng lại. Pull request chỉ chạy job `validate`.
 - Deploy lại không cần đổi code: **Actions → Build and deploy production → Run workflow** trên `main` (không cần nhập thêm input), rồi approve.
-- Các lần deploy production được xếp hàng (`concurrency: tuibot-production`), không bị cancel giữa chừng; push chỉ sửa `docs/**` hoặc `*.md` ở root sẽ không kích hoạt workflow này (dùng **Run workflow** để deploy lại thủ công); validate cho PR dùng nhóm riêng `tuibot-pr-*`. Action bên thứ ba đều ghim commit SHA. Dependabot kiểm tra cập nhật **hằng tuần vào thứ Bảy** (Asia/Ho_Chi_Minh) và chỉ dành cho repo gốc `TuiVibe/TuiBot` — không bật Dependabot trên fork.
+- Các lần deploy production được xếp hàng (`concurrency: tuibot-production`), không bị cancel giữa chừng; push chỉ sửa `docs/**` hoặc `*.md` ở root sẽ không kích hoạt workflow này (dùng **Run workflow** để deploy lại thủ công); validate cho PR dùng nhóm riêng `tuibot-pr-*`. Action bên thứ ba đều ghim commit SHA. Dependabot kiểm tra cập nhật **hằng tuần vào thứ Bảy** (Asia/Ho_Chi_Minh) và chỉ hoạt động trên repo gốc `TuiVibe/TuiBot` — GitHub để Dependabot version updates tắt sẵn trong fork khi có `dependabot.yml`, nên fork không chạy trừ khi chủ fork tự bật Dependabot.
 
 ## Kiểm tra, vận hành và xử lý sự cố
 

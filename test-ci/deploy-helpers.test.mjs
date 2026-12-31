@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -273,4 +273,37 @@ test("wrangler-config injects AI vars only when AI is enabled and normalizes the
 
   assert.throws(() => run({ TELEGRAM_BOT_USERNAME: "bad name" }), /TELEGRAM_BOT_USERNAME/);
   assert.throws(() => run({ AI_BLOCKED_USER_IDS: "-5" }), /AI_BLOCKED_USER_IDS/);
+});
+
+test("deploy and diagnose workflows run in forks (no upstream repository guard)", () => {
+  const deploy = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
+  const diagnose = readFileSync(join(root, ".github/workflows/diagnose.yml"), "utf8");
+  for (const workflow of [deploy, diagnose]) {
+    assert.doesNotMatch(workflow, /github\.repository\s*[!=]=/);
+  }
+  // Validation runs for every repository; production runs only from main after validation.
+  assert.match(deploy, /^  validate:\n    runs-on: ubuntu-latest$/m);
+  assert.match(deploy, /^    if: needs\.validate\.result == 'success' && github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'$/m);
+  // The manual diagnose workflow never depends on an upstream-only job condition.
+  assert.match(diagnose, /^  diagnose:\n    runs-on: ubuntu-latest$/m);
+});
+
+test("diagnose resolves the Worker origin from the workflow instead of defaulting to the upstream Worker", () => {
+  const result = spawnSync(process.execPath, ["scripts/ci/diagnose-worker.mjs"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, DIAGNOSE_LINK: "ai" },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /missing_or_invalid_worker_origin/);
+  const diagnose = readFileSync(join(root, ".github/workflows/diagnose.yml"), "utf8");
+  assert.match(diagnose, /DIAGNOSE_WORKER_ORIGIN: \$\{\{ steps\.origin\.outputs\.worker-origin \}\}/);
+  assert.doesNotMatch(diagnose + readFileSync(join(root, "scripts/ci/diagnose-worker.mjs"), "utf8"), /tui-bot\.example\.workers\.dev/);
+});
+
+test("Dependabot version updates stay weekly on Saturday", () => {
+  const dependabot = readFileSync(join(root, ".github/dependabot.yml"), "utf8");
+  assert.match(dependabot, /interval: weekly/);
+  assert.match(dependabot, /day: saturday/);
+  assert.equal((dependabot.match(/schedule:/g) ?? []).length, 2);
 });

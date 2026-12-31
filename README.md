@@ -73,7 +73,14 @@ Keep repository variables `ALLOW_PARTIAL=false` and `BROWSER_ENABLED=false` (Set
 
 ## Deploy with GitHub Actions
 
-There is no local build/deploy step. Push the reviewed code to **`main`** and drive everything from GitHub Actions (or `gh` CLI). The single workflow `.github/workflows/deploy.yml` (**Build and deploy production**) contains both the `validate` job and the `production` job. Jobs only run when `github.repository == 'TuiVibe/TuiBot'`, so forks are skipped.
+There is no local build/deploy step. Push the reviewed code to **`main`** and drive everything from GitHub Actions (or `gh` CLI). The single workflow `.github/workflows/deploy.yml` (**Build and deploy production**) contains both the `validate` job and the `production` job.
+
+**Running from a fork:** the workflow is not restricted to the upstream repository — a fork deploys with its own repository secrets and variables to its own Cloudflare account (upstream secrets are never shared with forks). To run your own bot from a fork:
+
+1. Fork the repository and enable GitHub Actions in the fork (the Actions tab asks once to enable workflows).
+2. Add the secrets and variables from [Add repository secrets](#2-add-repository-secrets) to the fork (Settings → Secrets and variables → Actions). Only the six required secrets are needed; AI secrets/variables are optional.
+3. Optional: create the `production` environment with required reviewers in the fork for an approval gate. If the environment does not exist, GitHub creates it on the first run without protection.
+4. Push to the fork's `main`, or run **Actions → Build and deploy production → Run workflow**. `validate` runs without secrets; `production` creates the reserved Queues in your Cloudflare account, uploads the Worker version, activates it and sets the webhook for your own bot token.
 
 ### First deployment (queues are created automatically)
 
@@ -86,7 +93,7 @@ There is no local build/deploy step. Push the reviewed code to **`main`** and dr
 
 - Push any reviewed change to **`main`**. The **Build and deploy production** workflow runs the `validate` job, then the `production` job starts and waits for the `production` environment approval. Missing reserved Queue resources are created automatically once you approve; existing queues are reused. Pull requests run only the `validate` job.
 - To redeploy without a code change: **Actions → Build and deploy production → Run workflow** on `main` (no extra inputs), then approve.
-- Production runs are serialized (`concurrency: tuibot-production`) and never cancelled midway; PR validation uses its own `tuibot-pr-*` concurrency group. Pushes that only change `docs/**` or root `*.md` files do not trigger this workflow; use **Run workflow** for a manual redeploy. All third-party Actions are pinned to reviewed commit hashes. Dependabot version updates are scheduled **weekly on Saturday** (Asia/Ho_Chi_Minh) for the upstream `TuiVibe/TuiBot` repository only — do not enable Dependabot in forks.
+- Production runs are serialized (`concurrency: tuibot-production`) and never cancelled midway; PR validation uses its own `tuibot-pr-*` concurrency group. Pushes that only change `docs/**` or root `*.md` files do not trigger this workflow; use **Run workflow** for a manual redeploy. All third-party Actions are pinned to reviewed commit hashes. Dependabot version updates are scheduled **weekly on Saturday** (Asia/Ho_Chi_Minh) and stay active only on the upstream `TuiVibe/TuiBot` repository — GitHub leaves Dependabot version updates disabled in forks when a `dependabot.yml` is present, so a fork does not run them unless its owner explicitly enables Dependabot.
 
 ## Verify, operate and troubleshoot
 

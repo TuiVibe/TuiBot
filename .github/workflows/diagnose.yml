@@ -17,7 +17,6 @@ permissions:
 
 jobs:
   diagnose:
-    if: github.repository == 'TuiVibe/TuiBot'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -33,12 +32,22 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
+      - name: Resolve the verified Worker origin
+        id: origin
+        if: ${{ inputs.facebook_link != '' }}
+        run: node scripts/ci/worker-url.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_WORKER_URL: ${{ secrets.CLOUDFLARE_WORKER_URL }}
+          TUI_BOT_WORKER_NAME: tui-bot
       - name: Diagnose deployed Worker Facebook resolution
         if: ${{ inputs.facebook_link != '' }}
         run: node scripts/ci/diagnose-worker.mjs
         env:
           DIAGNOSE_LINK: ${{ inputs.facebook_link }}
           DIAGNOSE_PROBE: ${{ inputs.probe_urls }}
+          DIAGNOSE_WORKER_ORIGIN: ${{ steps.origin.outputs.worker-origin }}
           TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}

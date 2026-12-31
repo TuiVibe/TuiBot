@@ -1,6 +1,7 @@
-# Dependabot configuration for the upstream repository TuiVibe/TuiBot only.
-# Forks do not inherit these updates: Dependabot must not be enabled in forks,
-# and all workflows are additionally guarded by github.repository == 'TuiVibe/TuiBot'.
+# Dependabot configuration for the upstream repository TuiVibe/TuiBot.
+# GitHub does not automatically enable Dependabot version updates in forks when
+# this file is present (forks start with Dependabot version updates disabled),
+# so these weekly updates only run on the upstream repository.
 # Version updates are checked once a week on Saturday (Asia/Ho_Chi_Minh, UTC+7).
 version: 2
 updates:

@@ -5,7 +5,11 @@ if (!rawLink) {
   console.log("No DIAGNOSE_LINK provided; nothing to do.");
   process.exit(0);
 }
-const origin = (process.env.DIAGNOSE_WORKER_ORIGIN || "https://tui-bot.example.workers.dev").replace(/\/+$/, "");
+const origin = (process.env.DIAGNOSE_WORKER_ORIGIN || "").trim().replace(/\/+$/, "");
+if (!/^https:\/\/[^\s/]+$/.test(origin)) {
+  console.log(JSON.stringify({ stage: "diagnose_origin", error: "missing_or_invalid_worker_origin" }));
+  process.exit(1);
+}
 const secret = required("TELEGRAM_WEBHOOK_SECRET");
 if (rawLink.toLowerCase() === "ai") {
   // AI connectivity check: the Worker calls the configured endpoint and only

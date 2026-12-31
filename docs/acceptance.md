@@ -8,7 +8,7 @@ Use a disposable Telegram **forum** group. CI's Queue/HTTP calls are simulated o
 - [ ] Protected **Build and deploy production** run completed after required reviewer approval; missing reserved Queue resources were created automatically (or existing ones reused).
 - [ ] Re-running that workflow finds the same Queue IDs and does not duplicate resources.
 - [ ] `validate.yml` is gone; the `validate` job runs inside `deploy.yml` for pushes and PRs, and `production` runs only from `main`.
-- [ ] Jobs are skipped on forks (`github.repository == 'TuiVibe/TuiBot'`); Dependabot updates are enabled only on `TuiVibe/TuiBot` and scheduled weekly on Saturday (Asia/Ho_Chi_Minh).
+- [ ] Workflows run in forks too: `validate` has no repository guard and `production` requires only `main` + successful validation (a fork deploys with its own secrets to its own Cloudflare account); `diagnose.yml` resolves the Worker origin from the fork's own Cloudflare account/secrets instead of a hardcoded upstream origin. Dependabot version updates stay weekly on Saturday (Asia/Ho_Chi_Minh) and are only active on the upstream `TuiVibe/TuiBot` repository (GitHub leaves Dependabot version updates disabled in forks).
 - [ ] `https://tui-bot.<account-subdomain>.workers.dev/healthz` (or verified custom origin) returns exactly `{"status":"ok"}`.
 - [ ] The Telegram `getWebhookInfo` URL is the chosen worker origin + `/telegram/webhook`, and `allowed_updates` contains only `message`.
 - [ ] The bot can read normal member messages and send photos/video in the original test forum topic.

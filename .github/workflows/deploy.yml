@@ -5,7 +5,8 @@ name: Build and deploy production
 # - pull_request to main: validate only (production is skipped)
 # - workflow_dispatch: validate -> production (manual redeploy, no path filter)
 # Missing reserved Queue resources (tui-bot-jobs, tui-bot-dlq) are created automatically after production approval.
-# Only the upstream repository may run these jobs; forks are skipped.
+# Works in forks too: a fork deploys with its own repository secrets/variables to its own
+# Cloudflare account. Upstream secrets are never shared with forks.
 on:
   push:
     branches: [main]
@@ -25,7 +26,6 @@ concurrency:
 
 jobs:
   validate:
-    if: github.repository == 'TuiVibe/TuiBot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -64,7 +64,7 @@ jobs:
 
   production:
     needs: validate
-    if: needs.validate.result == 'success' && github.repository == 'TuiVibe/TuiBot' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: needs.validate.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -141,7 +141,7 @@ jobs:
       # Version activation and routes/triggers are separate systems. Deploy
       # the workers.dev route explicitly (this build has no scheduled cron).
       - name: Deploy workers.dev route
-        run: ./node_modules/.bin/wrangler triggers deploy --config wrangler.generated.json --name tui-bot
+        run: ./node_modules/.bin/wrangler triggers deploy --config wrangler.generated.json --name "$TUI_BOT_WORKER_NAME"
       - name: Resolve the verified Worker origin
         id: origin
         run: node scripts/ci/worker-url.mjs

@@ -121,7 +121,7 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 
 ## 3. Verification workflow
 
-- **GitHub Actions is the primary build/test/deploy environment**; do not rely on local build/test. Standard flow: commit → push `main` → the **Build and deploy production** workflow (`deploy.yml`) runs `validate` → approve/wait for `production`. Pull requests run `validate` only; every job is guarded by `github.repository == 'TuiVibe/TuiBot'`.
+- **GitHub Actions is the primary build/test/deploy environment**; do not rely on local build/test. Standard flow: commit → push `main` → the **Build and deploy production** workflow (`deploy.yml`) runs `validate` → approve/wait for `production`. Pull requests run `validate` only. The workflows are not restricted to an upstream repository: forks run `validate` and deploy with their own secrets (never add a `github.repository` guard back — Dependabot version updates are already off in forks by GitHub default).
 - You may use `gh run list`, `gh run view <id> --log`, `gh run watch <id>` and other `gh` CLI commands; never read/print/copy credentials.
 - Behavior changes need new/updated tests in `test/` (mocked network/Queue) or `test-ci/` (workflow rehearsals); never delete tests to hide failures.
 - After resolver/link fixes, verify real links through `diagnose.yml` when possible (test media is auto-deleted), and update `docs/acceptance.md`/README when behavior or configuration changes.
