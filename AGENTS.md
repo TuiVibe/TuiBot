@@ -126,6 +126,7 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 - Behavior changes need new/updated tests in `test/` (mocked network/Queue) or `test-ci/` (workflow rehearsals); never delete tests to hide failures.
 - After resolver/link fixes, verify real links through `diagnose.yml` when possible (test media is auto-deleted), and update `docs/acceptance.md`/README when behavior or configuration changes.
 - Do not delete real Cloudflare/GitHub resources on your own, do not bypass the required reviewer on the `production` environment, and never commit or log secrets.
+- Never commit real deployment hostnames (the account's `*.workers.dev` origin), personal post/share links, chat/user IDs or tokens: tests and docs use neutral fixtures (`tui-bot.example.workers.dev`, `demo_*`), and CI masks the resolved Worker origin (`::add-mask::`) and redacts Wrangler output so Actions logs never echo it.
 
 ## 4. Verify, operate and troubleshoot
 
