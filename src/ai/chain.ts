@@ -1,10 +1,14 @@
 // Hidden conversation-chain carrier for AI answers (no KV/D1 storage).
 //
-// Every answer the bot posts ends with an invisible run of zero-width
+// Every AI answer ends with an invisible run of zero-width
 // characters that encodes the whole conversation chain up to that answer:
 //   JSON {"v":1,"t":[[question, answer], ...]}
 //   -> UTF-8 -> deflate-raw -> base64url -> ASCII "tub1:<b64>"
 //   -> 2 bits per zero-width character over a 4-symbol alphabet.
+//
+// Size budget: a Telegram rich message holds at most 32 768 characters of
+// text. Visible answers are capped at 3 800 characters, so the carrier may
+// use up to 28 000 zero-width characters (3 800 + 2 + 28 000 = 31 802).
 //
 // When a user replies to (or quotes) a bot answer, the webhook pulls that raw
 // carrier out of `reply_to_message`, the Queue consumer decodes it and rebuilds
@@ -15,14 +19,14 @@ export type ChainTurn = [string, string];
 
 export const AI_CHAIN_VERSION = 1;
 export const AI_CHAIN_PREFIX = "tub1:";
-export const AI_CHAIN_MAX_TURNS = 10;
+export const AI_CHAIN_MAX_TURNS = 20;
 export const AI_CHAIN_TURN_QUESTION_CHARS = 1_000;
 export const AI_CHAIN_TURN_ANSWER_CHARS = 2_000;
-export const AI_CHAIN_MAX_PAYLOAD_CHARS = 12_000;
-export const AI_CHAIN_MAX_CARRIER_CHARS = 20_000;
-export const AI_CHAIN_MAX_BASE64_CHARS = 5_000;
-export const AI_CHAIN_MAX_COMPRESSED_BYTES = 3_750;
-export const AI_CHAIN_MAX_INFLATED_BYTES = 24_000;
+export const AI_CHAIN_MAX_PAYLOAD_CHARS = 24_000;
+export const AI_CHAIN_MAX_CARRIER_CHARS = 28_000;
+export const AI_CHAIN_MAX_BASE64_CHARS = 6_940;
+export const AI_CHAIN_MAX_COMPRESSED_BYTES = 5_200;
+export const AI_CHAIN_MAX_INFLATED_BYTES = 75_000;
 export const AI_PLAIN_TEXT_LIMIT = 4_096;
 export const AI_PLAIN_MIN_VISIBLE = 800;
 
@@ -246,7 +250,7 @@ function normalizeStoredTurns(turns: readonly ChainTurn[]): ChainTurn[] {
 }
 
 /**
- * Fit conversation turns into the carrier budget: keep at most 10 newest
+ * Fit conversation turns into the carrier budget: keep at most 20 newest
  * pairs, drop the oldest pair when payload/carrier limits are exceeded, and
  * shrink the last pair as a last resort (e.g. CJK text compresses poorly).
  * Returns an empty carrier when even the shrunken pair cannot fit.

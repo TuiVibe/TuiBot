@@ -109,20 +109,46 @@ describe("Hidden conversation chain carrier", () => {
     expect(extractCarrier(dropped).carrier).toBeUndefined();
   });
 
-  it("keeps only the 10 newest pairs and the payload/carrier budgets", async () => {
-    const turns: ChainTurn[] = Array.from({ length: 12 }, (_, index) => [
+  it("keeps only the 20 newest pairs and the payload/carrier budgets", async () => {
+    const turns: ChainTurn[] = Array.from({ length: 22 }, (_, index) => [
       `Câu hỏi số ${index + 1} ngắn?`,
       `Trả lời số ${index + 1}: ` + "nội dung ".repeat(40),
     ]);
     const fitted = await fitChain(turns);
+    expect(AI_CHAIN_MAX_TURNS).toBe(20);
     expect(fitted.turns.length).toBe(AI_CHAIN_MAX_TURNS);
     expect(fitted.turns[0]![0]).toBe("Câu hỏi số 3 ngắn?");
+    expect(fitted.turns[19]![0]).toBe("Câu hỏi số 22 ngắn?");
     expect(fitted.carrier.length).toBeLessThanOrEqual(AI_CHAIN_MAX_CARRIER_CHARS);
+    expect(JSON.stringify({ v: 1, t: fitted.turns }).length).toBeLessThanOrEqual(24_000);
+    expect(await decodeCarrier(fitted.carrier)).toEqual(fitted.turns);
+  });
+
+  it("keeps 20 realistic Vietnamese pairs inside the rich-message limit", async () => {
+    const words = "thời tiết hôm nay nắng mưa gió mùa biển nhiệt độ ẩm vùng cao nguyên đồng bằng thành phố ven sông du lịch".split(" ");
+    let seed = 7;
+    const gen = (length: number): string => {
+      let out = "";
+      while (out.length < length) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        out += `${words[seed % words.length]} `;
+      }
+      return out.slice(0, length);
+    };
+    const turns: ChainTurn[] = Array.from({ length: 20 }, (_, index) => [
+      `Câu hỏi số ${index + 1} về ${gen(25).trim()}?`,
+      `## ${gen(20)}\n\n${gen(560)}`,
+    ]);
+    const fitted = await fitChain(turns);
+    expect(fitted.turns).toHaveLength(20);
+    expect(fitted.carrier.length).toBeLessThanOrEqual(AI_CHAIN_MAX_CARRIER_CHARS);
+    // Visible answer cap (3 800) + separator + carrier must stay under Telegram's 32 768 rich limit.
+    expect(3_800 + 2 + fitted.carrier.length).toBeLessThanOrEqual(32_768);
     expect(await decodeCarrier(fitted.carrier)).toEqual(fitted.turns);
   });
 
   it("drops the oldest pairs and shrinks the last pair when the carrier would not fit", async () => {
-    // Varied Vietnamese text compresses poorly, so 10 long answers cannot fit.
+    // Varied Vietnamese text compresses poorly, so 20 long answers cannot fit.
     const words = ["thời tiết", "hôm nay", "nắng", "mưa", "gió mùa", "nhiệt độ", "vùng cao", "ven biển", "thành phố", "du lịch"];
     const awkward = (seed: number, length: number): string => {
       let value = seed;
@@ -133,14 +159,14 @@ describe("Hidden conversation chain carrier", () => {
       }
       return out.slice(0, length);
     };
-    const turns: ChainTurn[] = Array.from({ length: 10 }, (_, index) => [
+    const turns: ChainTurn[] = Array.from({ length: 20 }, (_, index) => [
       `Khu vực ${index + 1} hôm nay thế nào?`,
       awkward(index + 7, 2_000),
     ]);
     const fitted = await fitChain(turns);
     expect(fitted.carrier.length).toBeLessThanOrEqual(AI_CHAIN_MAX_CARRIER_CHARS);
-    expect(fitted.turns.length).toBeLessThan(10);
-    expect(fitted.turns[fitted.turns.length - 1]![0]).toBe("Khu vực 10 hôm nay thế nào?");
+    expect(fitted.turns.length).toBeLessThan(20);
+    expect(fitted.turns[fitted.turns.length - 1]![0]).toBe("Khu vực 20 hôm nay thế nào?");
     expect(await decodeCarrier(fitted.carrier)).toEqual(fitted.turns);
 
     // A single huge CJK pair that cannot fit as-is is shrunk (stored answer ends
@@ -174,7 +200,7 @@ describe("Hidden conversation chain carrier", () => {
     expect(await decodeCarrier(await rawCarrierFromJson(JSON.stringify({ v: 1, t: [] })))).toBeNull();
     expect(await decodeCarrier(await rawCarrierFromJson(JSON.stringify({ v: 1, t: [["q", 1]] })))).toBeNull();
     expect(await decodeCarrier(await rawCarrierFromJson(JSON.stringify({ v: 1, t: [["q"]] })))).toBeNull();
-    const tooMany = Array.from({ length: 11 }, () => ["q", "a"]);
+    const tooMany = Array.from({ length: 21 }, () => ["q", "a"]);
     expect(await decodeCarrier(await rawCarrierFromJson(JSON.stringify({ v: 1, t: tooMany })))).toBeNull();
     const tooLong = [["q", "a".repeat(2_001)]];
     expect(await decodeCarrier(await rawCarrierFromJson(JSON.stringify({ v: 1, t: tooLong })))).toBeNull();
@@ -183,18 +209,18 @@ describe("Hidden conversation chain carrier", () => {
     expect(await decodeCarrier(withZw)).toEqual([["q", "a"]]);
   });
 
-  it("refuses an inflate bomb above 24 000 bytes", async () => {
-    const bomb = JSON.stringify({ v: 1, t: [["q", "a".repeat(60_000)]] });
+  it("refuses an inflate bomb above 75 000 bytes", async () => {
+    const bomb = JSON.stringify({ v: 1, t: [["q", "a".repeat(200_000)]] });
     const carrier = await rawCarrierFromJson(bomb);
     expect(carrier.length).toBeLessThan(AI_CHAIN_MAX_CARRIER_CHARS);
     expect(await decodeCarrier(carrier)).toBeNull();
   });
 
-  it("refuses to encode more than 10 turns or an oversized payload", async () => {
-    const eleven: ChainTurn[] = Array.from({ length: 11 }, (_, index) => [`q${index}`, `a${index}`]);
-    expect(await encodeCarrier(eleven)).toBe("");
-    const big: ChainTurn[] = Array.from({ length: 10 }, () => ["q".repeat(1_000), "a".repeat(2_000)]);
-    // 30 000 chars payload exceeds the 12 000-char cap.
+  it("refuses to encode more than 20 turns or an oversized payload", async () => {
+    const twentyOne: ChainTurn[] = Array.from({ length: 21 }, (_, index) => [`q${index}`, `a${index}`]);
+    expect(await encodeCarrier(twentyOne)).toBe("");
+    const big: ChainTurn[] = Array.from({ length: 20 }, () => ["q".repeat(1_000), "a".repeat(2_000)]);
+    // 60 000 chars payload exceeds the 24 000-char cap.
     expect(await encodeCarrier(big)).toBe("");
   });
 });
