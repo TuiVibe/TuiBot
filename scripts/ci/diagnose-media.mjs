@@ -7,7 +7,13 @@ if (!rawLink) {
 }
 
 const input = new URL(rawLink);
-if (!/(^|\.)facebook\.com$/i.test(input.hostname) || !input.pathname.startsWith("/")) {
+if (!/(^|\.)facebook\.com$/i.test(input.hostname)) {
+  // This supplementary runner-side probe only rebuilds Facebook HTML; other
+  // providers are verified authoritatively by the Worker-side diagnostic.
+  console.log(JSON.stringify({ stage: "runner_skip", reason: "runner_probe_supports_facebook_only", host: input.hostname }));
+  process.exit(0);
+}
+if (!input.pathname.startsWith("/")) {
   throw new Error("DIAGNOSE_LINK must be a public facebook.com link");
 }
 
