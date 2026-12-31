@@ -1,14 +1,17 @@
 name: Build and deploy production
 
 # Single workflow for both validation and deployment.
-# - push to main: validate -> production (after `production` environment approval)
+# - push to main: validate -> production (after `production` environment approval); runs skipped when the push only changes `docs/**` or root `*.md` files
 # - pull_request to main: validate only (production is skipped)
-# - workflow_dispatch: validate -> production (manual redeploy)
+# - workflow_dispatch: validate -> production (manual redeploy, no path filter)
 # Missing reserved Queue resources (tui-bot-jobs, tui-bot-dlq) are created automatically after production approval.
 # Only the upstream repository may run these jobs; forks are skipped.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - docs/**
+      - "*.md"
   pull_request:
     branches: [main]
   workflow_dispatch:
