@@ -2,8 +2,8 @@ import { createExecutionContext } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import worker from "../src/index.ts";
-import { DOWNLOAD_FAILED_TEXT, limitationMessages } from "../src/telegram/client.ts";
-import { AI_REPLY_FAILED_TEXT } from "../src/ai/chat.ts";
+import { downloadErrorText } from "../src/telegram/client.ts";
+import { notice } from "../src/i18n/index.ts";
 import { decodeCarrier, extractCarrier } from "../src/ai/chain.ts";
 import type { AiJob, LinkJob, QueueJob } from "../src/types.ts";
 import { network } from "./network.ts";
@@ -63,7 +63,7 @@ describe("Queue retry handling", () => {
     expect(edits).toEqual([{
       chat_id: CHAT_ID,
       message_id: 777,
-      text: `${DOWNLOAD_FAILED_TEXT}\n${limitationMessages.retry_exhausted}`,
+      text: downloadErrorText("retry_exhausted"),
     }]);
   });
 });
@@ -183,7 +183,7 @@ describe("Queue AI chat job handling", () => {
     await worker.queue!({ messages: [last] } as unknown as MessageBatch<QueueJob>, testEnv, createExecutionContext());
     expect(last.retry).not.toHaveBeenCalled();
     expect(last.ack).toHaveBeenCalledTimes(1);
-    expect(edits).toEqual([{ chat_id: CHAT_ID, message_id: 778, text: AI_REPLY_FAILED_TEXT }]);
+    expect(edits).toEqual([{ chat_id: CHAT_ID, message_id: 778, text: notice("en", "ai_reply_failed") }]);
   });
 
   it("does not retry a rejected API key and reports the failure immediately", async () => {
@@ -199,6 +199,6 @@ describe("Queue AI chat job handling", () => {
     await worker.queue!({ messages: [message] } as unknown as MessageBatch<QueueJob>, testEnv, createExecutionContext());
     expect(message.retry).not.toHaveBeenCalled();
     expect(message.ack).toHaveBeenCalledTimes(1);
-    expect(edits).toEqual([{ chat_id: CHAT_ID, message_id: 778, text: AI_REPLY_FAILED_TEXT }]);
+    expect(edits).toEqual([{ chat_id: CHAT_ID, message_id: 778, text: notice("en", "ai_reply_failed") }]);
   });
 });

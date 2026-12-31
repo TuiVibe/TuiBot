@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { publishPost, sendLoadingPlaceholder, editTopicMessage, deleteTopicMessage } from "../src/telegram/publisher.ts";
+import { notice } from "../src/i18n/index.ts";
 import type { ResolvedMedia } from "../src/types.ts";
 
 const media = (size: number | null): ResolvedMedia => ({ kind: "video", sourceUrl: "https://scontent.xx.fbcdn.net/video.mp4", size, contentType: "video/mp4" });
@@ -84,8 +85,7 @@ describe("Telegram topic publisher", () => {
       message_thread_id: 42,
       reply_parameters: { message_id: 555, allow_sending_without_reply: true },
     });
-    expect(String(payload.text)).toContain("⏳");
-    expect(String(payload.text)).toContain("Đang tải nội dung");
+    expect(String(payload.text)).toBe(notice("en", "loading_content"));
   });
 
   it("edits and deletes loading placeholders with Telegram message ids", async () => {

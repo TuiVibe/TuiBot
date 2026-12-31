@@ -1,0 +1,22 @@
+{
+  "loading_content": "⏳ Đang tải nội dung...",
+  "download_failed": "❌ Không tải được nội dung.",
+  "partial_album": "📸 Bài này có nhiều ảnh/video hơn mức bot có thể gửi; bot đã gửi {count} mục đầu tiên.",
+  "content_sent": "✅ Đã gửi nội dung.",
+  "error_no_media": "Không tìm thấy ảnh/video công khai trong link này. Bot không hỗ trợ nội dung cần đăng nhập hoặc đã hết hạn.",
+  "error_sound_page": "Link TikTok này là trang âm thanh (nhạc nền), không phải bài đăng video/ảnh nên bot không tải được. Hãy gửi link bài video hoặc ảnh cụ thể.",
+  "error_access_denied": "Nội dung yêu cầu quyền truy cập. Bot chỉ xử lý nội dung công khai, không dùng cookie/tài khoản.",
+  "error_truncated": "Nội dung của bài nhiều hơn giới hạn bot có thể gửi.",
+  "error_not_best_quality": "Không lấy được bản video HD phù hợp. Bot không âm thầm chuyển sang SD.",
+  "error_too_large": "Video vượt giới hạn gửi URL trực tiếp 20 MB.",
+  "error_invalid_media": "Nguồn trả media không hợp lệ, không tương thích Telegram hoặc URL đã hết hạn.",
+  "error_telegram_retryable": "Telegram đang giới hạn/lỗi tạm thời. Bot sẽ thử lại có giới hạn.",
+  "error_retry_exhausted": "Không tải được sau các lần thử. Vui lòng thử link khác hoặc nhờ admin kiểm tra trạng thái job.",
+  "error_publication_unknown": "Bot không thể xác nhận Telegram có nhận video hay không, nên không tự gửi lại để tránh trùng.",
+  "error_unexpected_error": "Đã có lỗi khi xử lý link. Vui lòng thử lại sau.",
+  "ai_thinking": "⏳ Đang suy nghĩ...",
+  "ai_not_configured": "⚠️ AI chưa được cấu hình.",
+  "ai_reply_failed": "❌ Không trả lời được. Vui lòng thử lại sau.",
+  "gold_error": "❌ Không lấy được giá vàng. Vui lòng thử lại sau.",
+  "help_text": "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok, Reddit vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nGõ /giavang để xem giá vàng.\nTag tên bot hoặc reply câu trả lời AI của bot để chat với AI.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel."
+}

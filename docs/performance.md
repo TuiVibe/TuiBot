@@ -50,6 +50,8 @@ src/
     facebed.ts, facebook-direct.ts, oginstagram.ts, instagramfix.ts, toinstagram.ts, instagram-session.ts,
     instagram-direct.ts, threads-direct.ts, fzthreads.ts, viewthreads.ts, threads-session.ts,
     tiktok-short.ts, fxtiktok.ts, embedez.ts, fxembed.ts, vxtwitter.ts, twitter-direct.ts, reddit-embed.ts
+  i18n/
+    index.ts            notice()/parseNoticeLanguage()/noticePrefixes() + catalogs locales/*.json (en mặc định, vi)
 ```
 
 Các file trùng chức năng trước đây (`resolver/policy.ts`, `resolver/text.ts`, `resolver/media-url.ts`) đã được gộp vào `lib/` và `sources/` để chỉ còn một bản cài đặt cho mỗi hành vi.
@@ -179,8 +181,15 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 ### 2.16 TikTok short link và thẻ lỗi EmbedEZ
 
 - Link rút gọn TikTok (`vt.tiktok.com`/`vm.tiktok.com` → `www.tiktok.com/t/<code>`) chưa từng được FxTikTok hiểu (`tnktok.com/t/<code>` trả 400 “Invalid vm link”), nên trước đây đi thẳng vào EmbedEZ → nhận thẻ lỗi. `src/resolver/tiktok-short.ts` theo **một** request `redirect: "manual"` (chỉ đọc `Location`, không tải body; tối đa 4 hop) tới URL bài chuẩn `/@user/video/<id>` hoặc `/@user/photo/<id>` rồi mới gọi FxTikTok/EmbedEZ bằng URL đó.
-- Link âm thanh (`/music/<id>`, “âm thanh gốc” chia sẻ từ app) không phải bài đăng: resolver ném `sound_page` **trước khi** gọi dịch vụ ngoài (không tốn request FxTikTok/EmbedEZ và không bị đăng thẻ lỗi); mã này có thông báo riêng trong `limitationMessages` nên bot trả lời thẳng lý do (link là trang âm thanh, không phải bài đăng) thay vì câu `no_media` chung. API TikTok (`/api/music/item_list/`) trả body rỗng với mọi UA nên không thể lấy video từ trang âm thanh.
+- Link âm thanh (`/music/<id>`, “âm thanh gốc” chia sẻ từ app) không phải bài đăng: resolver ném `sound_page` **trước khi** gọi dịch vụ ngoài (không tốn request FxTikTok/EmbedEZ và không bị đăng thẻ lỗi); mã này có thông báo riêng (khoá `error_sound_page` trong `locales/en.json` + `vi.json`) nên bot trả lời thẳng lý do (link là trang âm thanh, không phải bài đăng) thay vì câu `no_media` chung. API TikTok (`/api/music/item_list/`) trả body rỗng với mọi UA nên không thể lấy video từ trang âm thanh.
 - EmbedEZ trả thẻ lỗi “Couldn't load this post” / “Try again in a minute.” kèm ảnh placeholder `/pic/share/og-default-*.png` khi không đọc được bài; resolver cũ đăng luôn ảnh placeholder 20 KB đó như media. Nay `isEmbedEzErrorCard` ném `access_denied` và `isEmbedEzPlaceholder` bỏ mọi URL `embedez.com` không phải `/api/`.
+
+### 2.17 Thông báo đa ngôn ngữ bằng catalog JSON (mặc định tiếng Anh)
+
+- Các thông báo cố định (placeholder đang tải, lỗi tải + dòng lý do theo mã lỗi, placeholder/lỗi AI, lỗi giá vàng, /help) nằm trong `locales/en.json` + `locales/vi.json`, nạp qua `src/i18n/index.ts`. Thêm ngôn ngữ = thêm 1 file JSON nhỏ vào bundle esbuild (vài KB, không thêm request mạng, không thêm biến môi trường runtime ngoài `BOT_LANGUAGE`).
+- Mặc định tiếng Anh khi `BOT_LANGUAGE` trống hoặc không hỗ trợ (`parseNoticeLanguage` không bao giờ ném lỗi nên webhook/job không hỏng vì cấu hình ngôn ngữ). `validate-setup.mjs` chặn giá trị sai trước khi upload; log chỉ in trạng thái, không in giá trị secret.
+- Ngôn ngữ được truyền tường minh (`RuntimeConfig.noticeLanguage` → tham số `language` của các hàm tạo thông báo) thay vì biến toàn cục, an toàn khi nhiều request/job chạy xen kẽ trong cùng isolate.
+- `noticePrefixes()` sinh danh sách tiền tố nhận diện thông báo từ mọi catalog (cộng danh sách legacy tiếng Việt trong `ai/chat.ts` để tin nhắn cũ trước khi đổi ngôn ngữ vẫn bị coi là thông báo, không kích hoạt AI khi reply). Thêm ngôn ngữ không cần sửa logic nhận diện.
 
 ## 3. Giới hạn mạng và Queue cần nhớ
 

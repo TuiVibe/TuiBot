@@ -5,8 +5,8 @@ import worker from "../src/index.ts";
 import { network } from "./network.ts";
 import { testEnv, queuedMessages, queuedAiJobs, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
-import { GOLD_API_URL, GOLD_COMMAND_ERROR_TEXT } from "../src/commands/giavang.ts";
-import { AI_NOT_CONFIGURED_TEXT, AI_THINKING_TEXT } from "../src/ai/chat.ts";
+import { GOLD_API_URL } from "../src/commands/giavang.ts";
+import { notice } from "../src/i18n/index.ts";
 import { decodeCarrier, encodeCarrier, extractCarrier } from "../src/ai/chain.ts";
 import type { Env } from "../src/types.ts";
 
@@ -56,10 +56,27 @@ describe("Telegram webhook enqueue and admin isolation", () => {
       message_thread_id: 77,
       reply_parameters: { message_id: group.message.message_id, allow_sending_without_reply: true },
     });
-    expect(String(payload.text)).toContain("⏳");
-    expect(String(payload.text)).toContain("Đang tải nội dung");
+    expect(payload.text).toBe(notice("en", "loading_content"));
     expect(queuedMessages()).toHaveLength(1);
     expect(queuedMessages()[0]?.loadingMessageId).toBe(777);
+  });
+
+  it("uses the configured BOT_LANGUAGE for the loading placeholder (English by default)", async () => {
+    let payload: Record<string, any> = {};
+    network.use(http.post("https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage", async ({ request }) => {
+      payload = await request.json() as Record<string, any>;
+      return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+    }));
+    const viGroup = groupUpdate(504_810, 78);
+    const viCtx = createExecutionContext();
+    expect((await worker.fetch!(request(viGroup), { ...testEnv, BOT_LANGUAGE: "vi" }, viCtx)).status).toBe(200);
+    await waitOnExecutionContext(viCtx);
+    expect(payload.text).toBe(notice("vi", "loading_content"));
+    const unknownGroup = groupUpdate(504_811, 78);
+    const enCtx = createExecutionContext();
+    expect((await worker.fetch!(request(unknownGroup), { ...testEnv, BOT_LANGUAGE: "xx" }, enCtx)).status).toBe(200);
+    await waitOnExecutionContext(enCtx);
+    expect(payload.text).toBe(notice("en", "loading_content"));
   });
 
   it("still queues the job when the loading reply cannot be sent", async () => {
@@ -97,7 +114,7 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     }));
     expect((await callWebhook(group)).status).toBe(200);
     expect(queuedMessages()).toHaveLength(0);
-    expect(payload.text).toBe("❌ Không tải được nội dung.");
+    expect(payload.text).toBe(notice("en", "download_failed"));
     expect(payload).toMatchObject({
       chat_id: PRIVATE_CHAT_ID,
       message_thread_id: 89,
@@ -382,7 +399,7 @@ describe("Gold price command /giavang", () => {
       }),
     );
     expect((await callWebhook(update)).status).toBe(200);
-    expect(payload.text).toBe(GOLD_COMMAND_ERROR_TEXT);
+    expect(payload.text).toBe(notice("en", "gold_error"));
     expect(payload.reply_parameters).toEqual({
       message_id: update.message.message_id,
       allow_sending_without_reply: true,
@@ -467,7 +484,7 @@ describe("AI chat webhook triggers", () => {
       message_thread_id: 100,
       reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
     });
-    expect(sent[0]!.text).toBe(AI_THINKING_TEXT);
+    expect(sent[0]!.text).toBe(notice("en", "ai_thinking"));
     expect(queuedAiJobs()[0]).toMatchObject({
       kind: "ai",
       chatId: PRIVATE_CHAT_ID,
@@ -576,7 +593,9 @@ describe("AI chat webhook triggers", () => {
     const sent = captureSendMessage();
     const replies: Record<string, unknown>[] = [
       { message_id: 601, photo: [{ file_id: "x" }], caption: "👤 A\n\n📝 nội dung\n\n🔗 https://x", text: undefined },
-      { text: AI_THINKING_TEXT },
+      { text: notice("en", "ai_thinking") },
+      { text: notice("en", "loading_content") },
+      { text: notice("en", "download_failed") },
       { text: "⏳ Đang tải nội dung..." },
       { text: "❌ Không tải được nội dung." },
       { text: "🥇✨ GIÁ VÀNG HÔM NAY ✨🥇\n🕒 12:30 · 31/12/2026" },
@@ -651,6 +670,15 @@ describe("AI chat webhook triggers", () => {
     expect(sent.some((payload) => String(payload.text).includes("GIÁ VÀNG HÔM NAY"))).toBe(true);
   });
 
+  it("uses the Vietnamese thinking placeholder when BOT_LANGUAGE is vi", async () => {
+    const update = groupUpdate(504_800, 107);
+    update.message.text = "@tuibot_test_bot Hôm nay thế nào?";
+    const sent = captureSendMessage();
+    await callWebhookWithEnv(update, { ...testEnv, BOT_LANGUAGE: "vi" });
+    expect(sent.at(-1)?.text).toBe(notice("vi", "ai_thinking"));
+    expect(queuedAiJobs()).toHaveLength(1);
+  });
+
   it("replies that AI is not configured when the feature is disabled, without queueing", async () => {
     const disabledEnv = { ...testEnv, AI_API_KEY: "" } as Env;
     const update = groupUpdate(504_300, 106);
@@ -661,7 +689,7 @@ describe("AI chat webhook triggers", () => {
     expect(sent[0]).toMatchObject({
       chat_id: PRIVATE_CHAT_ID,
       message_thread_id: 106,
-      text: AI_NOT_CONFIGURED_TEXT,
+      text: notice("en", "ai_not_configured"),
       reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
     });
     expect(queuedAiJobs()).toHaveLength(0);
@@ -673,7 +701,7 @@ describe("AI chat webhook triggers", () => {
     expect(queuedAiJobs()).toHaveLength(1);
     expect(queuedAiJobs()[0]).toMatchObject({ chatId: "987654321", prompt: "Chào bot" });
     expect(queuedAiJobs()[0]!.senderName).toBeUndefined();
-    expect(sent[0]).toMatchObject({ chat_id: "987654321", text: AI_THINKING_TEXT });
+    expect(sent[0]).toMatchObject({ chat_id: "987654321", text: notice("en", "ai_thinking") });
 
     const link = privateAdminUpdate(987_654_321, "https://www.facebook.com/share/p/1DemoFbPost/", 504_401);
     await callWebhook(link);
@@ -947,7 +975,7 @@ describe("AI chat webhook triggers", () => {
       imageFileIds: ["large-photo-id-0003"],
     });
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.text).toBe(AI_THINKING_TEXT);
+    expect(sent[0]!.text).toBe(notice("en", "ai_thinking"));
   });
 
   it("reads images from the message a member replies to (another user or another bot) when addressing the bot", async () => {

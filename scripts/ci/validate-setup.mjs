@@ -1,4 +1,4 @@
-import { parseAllowedChats, requiredEnvironment, booleanVariable, RESOURCE_VARIABLES, isResourceIdentifier, normalizeInstagramCookie, normalizeThreadsCookie } from './lib.mjs';
+import { parseAllowedChats, requiredEnvironment, booleanVariable, RESOURCE_VARIABLES, isResourceIdentifier, normalizeInstagramCookie, normalizeThreadsCookie, normalizeNoticeLanguage, SUPPORTED_NOTICE_LANGUAGES, DEFAULT_NOTICE_LANGUAGE } from './lib.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
 const dryRun = process.argv.includes('--dry-run');
@@ -31,6 +31,14 @@ if (dryRun) {
   console.log(`ALLOWED_CHAT_IDS validated: ${allowedChats.length} chat ID(s).`);
   validateSessionCookie('INSTAGRAM_COOKIE', 'Instagram', normalizeInstagramCookie);
   validateSessionCookie('THREADS_COOKIE', 'Threads', normalizeThreadsCookie);
+  // Optional BOT_LANGUAGE: language of the bot's fixed notices (loading
+  // placeholder, errors, AI notices, /help). Blank means English; an
+  // unsupported value fails the deploy without printing the value.
+  const noticeLanguage = normalizeNoticeLanguage(process.env.BOT_LANGUAGE);
+  if (!noticeLanguage) throw new Error(`BOT_LANGUAGE must be one of: ${SUPPORTED_NOTICE_LANGUAGES.join(", ")}`);
+  console.log(noticeLanguage.configured
+    ? 'BOT_LANGUAGE validated; bot notices use the configured language.'
+    : `BOT_LANGUAGE is not set; bot notices use English (${DEFAULT_NOTICE_LANGUAGE}).`);
   booleanVariable(process.env.BROWSER_ENABLED, 'BROWSER_ENABLED');
   if (process.env.BROWSER_ENABLED !== 'false') throw new Error('BROWSER_ENABLED must remain false in the public-only Free build');
   for (const variable of RESOURCE_VARIABLES) {

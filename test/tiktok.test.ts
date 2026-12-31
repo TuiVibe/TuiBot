@@ -4,7 +4,7 @@ import { resolveFxtiktok } from "../src/resolver/fxtiktok.ts";
 import { resolveEmbedEz } from "../src/resolver/embedez.ts";
 import { resolvePost } from "../src/resolver/index.ts";
 import { resolveTikTokShortLink } from "../src/resolver/tiktok-short.ts";
-import { limitationMessages } from "../src/telegram/client.ts";
+import { limitationMessage } from "../src/telegram/client.ts";
 import type { ResolverTrace } from "../src/resolver/index.ts";
 import { resolveMedia } from "../src/media/probe.ts";
 import type { SourceLink } from "../src/types.ts";
@@ -149,8 +149,9 @@ describe("TikTok resolvers", () => {
     });
     expect(called).toBe(false);
     // The Telegram reply names the actual reason instead of the generic no_media text.
-    expect(limitationMessages.sound_page).toContain("âm thanh");
-    expect(limitationMessages.sound_page).not.toBe(limitationMessages.no_media);
+    expect(limitationMessage("sound_page", "vi")).toContain("âm thanh");
+    expect(limitationMessage("sound_page")).not.toContain("âm thanh");
+    expect(limitationMessage("sound_page")).not.toBe(limitationMessage("no_media"));
   });
 
   it("maps failing TikTok short-link redirects to safe errors and leaves direct links untouched", async () => {

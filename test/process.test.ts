@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import { processJob, reportJobFailure, capPostMedia } from "../src/jobs/process.ts";
-import { DOWNLOAD_FAILED_TEXT, limitationMessages, partialAlbumNotice } from "../src/telegram/client.ts";
+import { downloadErrorText, limitationMessage, partialAlbumNotice } from "../src/telegram/client.ts";
 import { MAX_MEDIA_PER_JOB, MAX_MEDIA_PER_POST, perLinkMediaLimit } from "../src/lib/limits.ts";
 import type { LinkJob, ResolvedPost } from "../src/types.ts";
 import { network } from "./network.ts";
@@ -118,7 +118,7 @@ describe("Queue job placeholder replacement", () => {
 
     expect(calls).toEqual([{
       method: "editMessageText",
-      payload: { chat_id: CHAT_ID, message_id: 777, text: `${DOWNLOAD_FAILED_TEXT}\n${limitationMessages.no_media}` },
+      payload: { chat_id: CHAT_ID, message_id: 777, text: `${downloadErrorText("no_media")}` },
     }]);
   });
 
@@ -143,9 +143,10 @@ describe("Queue job placeholder replacement", () => {
 
     expect(calls).toEqual([{
       method: "editMessageText",
-      payload: { chat_id: CHAT_ID, message_id: 777, text: `${DOWNLOAD_FAILED_TEXT}\n${limitationMessages.sound_page}` },
+      payload: { chat_id: CHAT_ID, message_id: 777, text: `${downloadErrorText("sound_page")}` },
     }]);
-    expect(limitationMessages.sound_page).toContain("âm thanh");
+    expect(limitationMessage("sound_page", "vi")).toContain("âm thanh");
+    expect(limitationMessage("sound_page")).not.toContain("âm thanh");
   });
 
   it("reports a failed retry-exhausted job by editing the loading placeholder", async () => {
@@ -157,9 +158,27 @@ describe("Queue job placeholder replacement", () => {
     await reportJobFailure(testEnv, job(), "retry_exhausted");
     expect(calls).toEqual([{
       method: "editMessageText",
-      payload: { chat_id: CHAT_ID, message_id: 777, text: `${DOWNLOAD_FAILED_TEXT}\n${limitationMessages.retry_exhausted}` },
+      payload: { chat_id: CHAT_ID, message_id: 777, text: `${downloadErrorText("retry_exhausted")}` },
     }]);
   });
+  it("uses the Vietnamese notices when BOT_LANGUAGE is vi", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    network.use(
+      http.get("https://www.facebook.com/share/p/1DemoFbPost/", () => HttpResponse.html("<title>Log into Facebook</title>")),
+      http.get("https://facebed.com/share/p/1DemoFbPost/", () => HttpResponse.html("<title>Log into Facebook</title>")),
+      http.post(`https://api.telegram.org/bot${TOKEN}/editMessageText`, async ({ request }) => {
+        calls.push({ method: "editMessageText", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+      }),
+    );
+    await processJob({ ...testEnv, BOT_LANGUAGE: "vi" }, job());
+    expect(calls).toEqual([{
+      method: "editMessageText",
+      payload: { chat_id: CHAT_ID, message_id: 777, text: downloadErrorText("no_media", "vi") },
+    }]);
+    expect(calls[0]!.payload.text).toContain("Không tìm thấy ảnh/video");
+  });
+
 });
 
 describe("Album caps (partial albums are sent with a notice, never as an error)", () => {

@@ -4,12 +4,11 @@ import { perLinkMediaLimit } from "./lib/limits.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
 import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./lib/user-agent.ts";
 import { parseTelegramCommand } from "./commands/command.ts";
-import { fetchGoldPriceMessage, GOLD_COMMAND_ERROR_TEXT, GOLD_COMMAND_NAME } from "./commands/giavang.ts";
+import { fetchGoldPriceMessage, GOLD_COMMAND_NAME } from "./commands/giavang.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure, capPostMedia } from "./jobs/process.ts";
 import { chatCompletion } from "./ai/ai-client.ts";
 import {
-  AI_NOT_CONFIGURED_TEXT,
   buildMessages,
   handleAiJob,
   isAiBlocked,
@@ -18,7 +17,8 @@ import {
   reportAiFailure,
   startAiReply,
 } from "./ai/chat.ts";
-import { DOWNLOAD_FAILED_TEXT, telegramJson } from "./telegram/client.ts";
+import { notice, type NoticeLanguage } from "./i18n/index.ts";
+import { telegramJson } from "./telegram/client.ts";
 import type { AiJob, Env, LinkJob, QueueJob, SourceLink } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
 import { editTopicMessage, editTopicRichMessage, deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
@@ -99,8 +99,9 @@ async function handleAiQueueMessage(env: Env, message: Message<QueueJob>, job: A
     message.ack();
     return;
   }
+  const config = runtimeConfig(env);
   try {
-    await handleAiJob(env, runtimeConfig(env).ai, job);
+    await handleAiJob(env, config.ai, job);
     message.ack();
   } catch (error) {
     if (error instanceof OperationError && error.retryable && message.attempts < MAX_AI_QUEUE_ATTEMPTS) {
@@ -110,7 +111,7 @@ async function handleAiQueueMessage(env: Env, message: Message<QueueJob>, job: A
     }
     const code = error instanceof OperationError && error.code === "ai_disabled" ? "ai_disabled" : safePublicError(error);
     if (code !== "ai_disabled") console.error("AI job failed", code);
-    await reportAiFailure(env, job, code).catch(() => undefined);
+    await reportAiFailure(env, job, code, config.noticeLanguage).catch(() => undefined);
     message.ack();
   }
 }
@@ -502,11 +503,11 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
   if (message.chat.type === "private") {
     const command = parseTelegramCommand(message.text);
     if (command?.name === GOLD_COMMAND_NAME) {
-      scheduleGoldReply(env, message, ctx);
+      scheduleGoldReply(env, message, config.noticeLanguage, ctx);
       return new Response("OK");
     }
     if (command && (command.name === "start" || command.name === "help")) {
-      await adminCommand(env, message, command.name, config.adminUserId);
+      await adminCommand(env, message, command.name, config.adminUserId, config.noticeLanguage);
       return new Response("OK");
     }
     if (command?.name === "aiquote") {
@@ -533,7 +534,7 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
     return new Response("OK");
   }
   if (command?.name === GOLD_COMMAND_NAME) {
-    scheduleGoldReply(env, message, ctx);
+    scheduleGoldReply(env, message, config.noticeLanguage, ctx);
     return new Response("OK");
   }
   const links = extractSocialLinks(message);
@@ -541,7 +542,7 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
   if (!links.length) {
     // A social link that is not supported must not silently disappear.
     if (hasSocialUrl(message)) {
-      await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, DOWNLOAD_FAILED_TEXT).catch(() => undefined);
+      await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, notice(config.noticeLanguage, "download_failed")).catch(() => undefined);
       return new Response("OK");
     }
     if (!command && message.from && !message.from.is_bot) {
@@ -549,7 +550,7 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
     }
     return new Response("OK");
   }
-  const loadingMessageId = await sendLoadingPlaceholder(env.TELEGRAM_BOT_TOKEN, topic, message.message_id);
+  const loadingMessageId = await sendLoadingPlaceholder(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, fetch, config.noticeLanguage);
   const job: LinkJob = {
     id: crypto.randomUUID(), chatId: String(message.chat.id), messageId: message.message_id,
     threadId: message.message_thread_id ?? null, updateId: update.update_id, links, loadingMessageId,
@@ -571,17 +572,17 @@ async function maybeAiReply(env: Env, config: RuntimeConfig, message: TelegramMe
   if (message.chat.type !== "private" && !isBotAddressed(message, ai)) return;
   if (!ai.enabled) {
     const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
-    const task = sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, AI_NOT_CONFIGURED_TEXT).catch(() => undefined);
+    const task = sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, notice(config.noticeLanguage, "ai_not_configured")).catch(() => undefined);
     if (ctx) ctx.waitUntil(task);
     else await task;
     return;
   }
-  await startAiReply(env, ai, message, updateId);
+  await startAiReply(env, ai, message, updateId, config.noticeLanguage);
 }
 
 /** Run the gold-price reply in the background so the webhook returns immediately. */
-function scheduleGoldReply(env: Env, message: TelegramMessage, ctx?: ExecutionContext): void {
-  const task = replyGoldPrices(env, message).catch((error) => {
+function scheduleGoldReply(env: Env, message: TelegramMessage, language: NoticeLanguage, ctx?: ExecutionContext): void {
+  const task = replyGoldPrices(env, message, language).catch((error) => {
     console.error("Gold price reply failed", safePublicError(error));
   });
   if (ctx) ctx.waitUntil(task);
@@ -589,27 +590,23 @@ function scheduleGoldReply(env: Env, message: TelegramMessage, ctx?: ExecutionCo
 }
 
 /** Reply to the command message (same topic) with decorated gold prices; any user may invoke it. */
-async function replyGoldPrices(env: Env, message: TelegramMessage): Promise<void> {
+async function replyGoldPrices(env: Env, message: TelegramMessage, language: NoticeLanguage): Promise<void> {
   let text: string;
   try {
     text = await fetchGoldPriceMessage();
   } catch (error) {
     console.error("Gold price command failed", error instanceof OperationError ? error.code : safePublicError(error));
-    text = GOLD_COMMAND_ERROR_TEXT;
+    text = notice(language, "gold_error");
   }
   const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
   await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, text).catch(() => undefined);
 }
 
-async function adminCommand(env: Env, message: TelegramMessage, command: string, adminId: number): Promise<void> {
+async function adminCommand(env: Env, message: TelegramMessage, command: string, adminId: number, language: NoticeLanguage): Promise<void> {
   if (!isAdmin(message, adminId)) return;
   if (command === "start" || command === "help") {
     const topic = { chatId: String(message.chat.id), threadId: null };
-    await sendTopicMessage(
-      env.TELEGRAM_BOT_TOKEN,
-      topic,
-      "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nGõ /giavang để xem giá vàng.\nTag tên bot hoặc reply câu trả lời AI của bot để chat với AI.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel.",
-    );
+    await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, notice(language, "help_text"));
   }
 }
 

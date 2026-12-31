@@ -85,6 +85,7 @@ jobs:
       AI_BLOCKED_USER_IDS: ${{ vars.AI_BLOCKED_USER_IDS || '' }}
       INSTAGRAM_COOKIE: ${{ secrets.INSTAGRAM_COOKIE }}
       THREADS_COOKIE: ${{ secrets.THREADS_COOKIE }}
+      BOT_LANGUAGE: ${{ secrets.BOT_LANGUAGE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -131,6 +132,7 @@ jobs:
             ${{ secrets.AI_API_KEY != '' && 'AI_API_KEY' || '' }}
             ${{ secrets.INSTAGRAM_COOKIE != '' && 'INSTAGRAM_COOKIE' || '' }}
             ${{ secrets.THREADS_COOKIE != '' && 'THREADS_COOKIE' || '' }}
+            ${{ secrets.BOT_LANGUAGE != '' && 'BOT_LANGUAGE' || '' }}
           vars: |
             BROWSER_ENABLED
         env:

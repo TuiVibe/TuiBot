@@ -334,6 +334,60 @@ test("User-Agent strings live in one Worker module and the CI mirror matches it"
   assert.match(diagnoseMedia, /PUBLIC_BOT_UA/);
 });
 
+test("BOT_LANGUAGE mirrors the locales catalogs and validate-setup accepts en/vi only", async () => {
+  const { DEFAULT_NOTICE_LANGUAGE, SUPPORTED_NOTICE_LANGUAGES, normalizeNoticeLanguage } = await import("../scripts/ci/lib.mjs");
+  assert.equal(DEFAULT_NOTICE_LANGUAGE, "en");
+  assert.deepEqual(SUPPORTED_NOTICE_LANGUAGES, ["en", "vi"]);
+  const localeFiles = readdirSync(join(root, "locales")).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5)).sort();
+  assert.deepEqual([...SUPPORTED_NOTICE_LANGUAGES].sort(), localeFiles);
+  const en = JSON.parse(readFileSync(join(root, "locales/en.json"), "utf8"));
+  const enKeys = Object.keys(en).sort();
+  assert.ok(enKeys.length >= 15, "translation catalogs are expected to cover every bot notice");
+  const i18nSource = readFileSync(join(root, "src/i18n/index.ts"), "utf8");
+  for (const language of SUPPORTED_NOTICE_LANGUAGES) {
+    const catalog = JSON.parse(readFileSync(join(root, "locales", `${language}.json`), "utf8"));
+    assert.deepEqual(Object.keys(catalog).sort(), enKeys, `${language}.json keys must match en.json`);
+    for (const key of enKeys) {
+      assert.equal(typeof catalog[key], "string");
+      assert.ok(catalog[key].length > 0);
+      const placeholders = (text) => [...text.matchAll(/\{([a-z]+)\}/g)].map((match) => match[1]).sort();
+      assert.deepEqual(placeholders(catalog[key]), placeholders(en[key]), `${language}:${key} placeholders must match en.json`);
+    }
+    assert.match(i18nSource, new RegExp(`import ${language} from "\\.\\./\\.\\./locales/${language}\\.json"`), `src/i18n/index.ts must import locales/${language}.json`);
+    assert.match(i18nSource, new RegExp(`${language}:`));
+  }
+  assert.deepEqual(normalizeNoticeLanguage(""), { language: "en", configured: false });
+  assert.deepEqual(normalizeNoticeLanguage("vi"), { language: "vi", configured: true });
+  assert.equal(normalizeNoticeLanguage("fr"), null);
+
+  const run = (botLanguage) => spawnSync(process.execPath, ["scripts/ci/validate-setup.mjs"], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      ...secretsForTest,
+      BROWSER_ENABLED: "false",
+      JOBS_QUEUE_ID: jobsId,
+      DLQ_QUEUE_ID: dlqId,
+      GITHUB_ENV: "",
+      GITHUB_OUTPUT: "",
+      ...(botLanguage === undefined ? {} : { BOT_LANGUAGE: botLanguage }),
+    },
+  });
+  const unset = run(undefined);
+  assert.equal(unset.status, 0, unset.stderr);
+  assert.match(unset.stdout, /BOT_LANGUAGE is not set; bot notices use English \(en\)\./);
+  for (const code of ["en", "vi", " VI "]) {
+    const result = run(code);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /BOT_LANGUAGE validated; bot notices use the configured language\./);
+    assert.equal(result.stdout.includes(`BOT_LANGUAGE=${code.trim()}`), false);
+  }
+  const invalid = run("klingon");
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /BOT_LANGUAGE must be one of: en, vi/);
+});
+
 test("Dependabot version updates stay weekly on Saturday", () => {
   const dependabot = readFileSync(join(root, ".github/dependabot.yml"), "utf8");
   assert.match(dependabot, /interval: weekly/);

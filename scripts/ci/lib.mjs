@@ -11,6 +11,11 @@ export const TELEGRAM_BOT_UA = "TelegramBot (like TwitterBot)";
 export const PUBLIC_BOT_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
 export const SHORT_BOT_UA = "TuiBot/1.0";
 export const DESKTOP_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+// Notice language for the bot's fixed messages (loading placeholder, error
+// texts, AI thinking/error notices, /help). Mirror of DEFAULT_NOTICE_LANGUAGE
+// and the catalogs in src/i18n/index.ts + locales/*.json.
+export const DEFAULT_NOTICE_LANGUAGE = "en";
+export const SUPPORTED_NOTICE_LANGUAGES = ["en", "vi"];
 export const TEST_JOBS_QUEUE_ID = "22222222222222222222222222222222";
 export const TEST_DLQ_QUEUE_ID = "33333333333333333333333333333333";
 
@@ -174,6 +179,18 @@ export function normalizeInstagramCookie(input, nowSeconds = Math.floor(Date.now
 
 export function normalizeThreadsCookie(input, nowSeconds = Math.floor(Date.now() / 1000)) {
   return normalizeSessionCookie(input, { domains: ["threads.com", "threads.net"], nowSeconds });
+}
+
+/**
+ * Normalize the optional BOT_LANGUAGE value. Returns { language, configured }
+ * (English, configured: false, when unset) or null for an unsupported value.
+ * Never prints the input.
+ */
+export function normalizeNoticeLanguage(input = "") {
+  const code = String(input).trim().toLowerCase();
+  if (!code) return { language: DEFAULT_NOTICE_LANGUAGE, configured: false };
+  if (!SUPPORTED_NOTICE_LANGUAGES.includes(code)) return null;
+  return { language: code, configured: true };
 }
 
 function cookiePairsFromJson(text, nowSeconds, domains) {

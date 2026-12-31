@@ -1,4 +1,5 @@
 import type { Env } from "./types.ts";
+import { parseNoticeLanguage, type NoticeLanguage } from "./i18n/index.ts";
 import {
   DEFAULT_AI_SYSTEM_PROMPT,
   botIdFromToken,
@@ -15,6 +16,8 @@ export interface RuntimeConfig {
   instagramCookie: string | null;
   /** Normalized one-line `Cookie` header for Threads, or null when not configured/invalid. */
   threadsCookie: string | null;
+  /** Language of the bot's fixed notices (loading/error/placeholder texts); English by default. */
+  noticeLanguage: NoticeLanguage;
 }
 
 export function runtimeConfig(env: Env): RuntimeConfig {
@@ -34,6 +37,7 @@ export function runtimeConfig(env: Env): RuntimeConfig {
     ai: aiRuntimeConfig(env),
     instagramCookie: parseInstagramCookie(env.INSTAGRAM_COOKIE),
     threadsCookie: parseThreadsCookie(env.THREADS_COOKIE),
+    noticeLanguage: parseNoticeLanguage(env.BOT_LANGUAGE),
   };
 }
 

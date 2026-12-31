@@ -4,9 +4,6 @@ import { parseBlockedUserIds, parseAiBaseUrl, runtimeConfig } from "../src/confi
 import {
   AI_INLINE_CONTEXT_HEADER,
   AI_INLINE_PROMPT_HEADER,
-  AI_NOT_CONFIGURED_TEXT,
-  AI_REPLY_FAILED_TEXT,
-  AI_THINKING_TEXT,
   DEFAULT_AI_SYSTEM_PROMPT,
   botIdFromToken,
   buildMessages,
@@ -27,6 +24,8 @@ import { AI_MAX_RESPONSE_CHARS, chatCompletion } from "../src/ai/ai-client.ts";
 import { AI_RICH_MARKDOWN_MAX_CHARS, messageBodyText, quoteText, richMessageMarkdown, richTextToText, sanitizeRichMarkdown, stripBotOpening } from "../src/ai/rich.ts";
 import { decodeCarrier, encodeCarrier, extractCarrier, stripZeroWidth } from "../src/ai/chain.ts";
 import { OperationError } from "../src/lib/util.ts";
+import { notice } from "../src/i18n/index.ts";
+import { downloadErrorText } from "../src/telegram/client.ts";
 import type { TelegramMessage } from "../src/links.ts";
 import type { AiJob, Env } from "../src/types.ts";
 import { network } from "./network.ts";
@@ -268,11 +267,18 @@ describe("AI trigger detection", () => {
       { photo: [{ file_id: "x" }], text: undefined, caption: "👤 A\n\n📝 nội dung\n\n🔗 https://x" },
       { video: { file_id: "v" }, text: undefined },
       { document: { file_id: "d" }, text: undefined },
-      { text: "⏳ Đang tải nội dung..." },
-      { text: AI_THINKING_TEXT },
-      { text: "❌ Không tải được nội dung.\nVideo vượt giới hạn gửi URL trực tiếp 20 MB." },
-      { text: AI_NOT_CONFIGURED_TEXT },
-      { text: AI_REPLY_FAILED_TEXT },
+      { text: notice("en", "loading_content") },
+      { text: notice("en", "ai_thinking") },
+      { text: downloadErrorText("too_large") },
+      { text: notice("en", "ai_not_configured") },
+      { text: notice("en", "ai_reply_failed") },
+      { text: notice("en", "content_sent") },
+      { text: notice("en", "partial_album", { count: 3 }) },
+      { text: notice("vi", "loading_content") },
+      { text: notice("vi", "ai_thinking") },
+      { text: downloadErrorText("too_large", "vi") },
+      { text: notice("vi", "ai_not_configured") },
+      { text: notice("vi", "ai_reply_failed") },
       { text: "🥇✨ GIÁ VÀNG HÔM NAY ✨🥇\n🕒 12:30 · 31/12/2026" },
       { text: "TuiBot gửi ảnh/video công khai Facebook..." },
       { text: "Đã gửi nội dung." },
@@ -357,6 +363,12 @@ describe("AI trigger detection", () => {
       .toBeUndefined();
   });
 
+    // The same notice rejection holds for the default English catalog.
+    expect(extractReplyContext(message({ text: "tiếp", reply_to_message: botAnswer({ text: undefined }), quote: { text: notice("en", "loading_content") } }), "999"))
+      .toBeUndefined();
+    expect(extractReplyContext(message({ text: "tiếp", reply_to_message: botAnswer({ text: undefined }), quote: { text: notice("en", "download_failed") } }), "999"))
+      .toBeUndefined();
+
   it("serializes rich text primitives defensively", () => {
     expect(richTextToText("thường")).toBe("thường");
     expect(richTextToText(["a", { type: "bold", text: "b" }, { type: "code", text: "c" }, { type: "url", text: "d", url: "https://x.test" }]))
@@ -431,7 +443,7 @@ describe("AI trigger detection", () => {
 
   it("prefers rich message blocks over a stale placeholder text left on the edited message", () => {
     const stale = botAnswer({
-      text: AI_THINKING_TEXT,
+      text: notice("en", "ai_thinking"),
       rich_message: { blocks: [{ type: "paragraph", text: "Hôm nay nắng 30 độ." }] },
     });
     expect(messageBodyText(stale)).toBe("Hôm nay nắng 30 độ.");
@@ -440,7 +452,7 @@ describe("AI trigger detection", () => {
       .toBe("Hôm nay nắng 30 độ.");
     // A text-only answer still uses its text; a placeholder without rich content stays rejected.
     expect(messageBodyText(botAnswer())).toBe("Hôm nay trời nắng, 30 độ.");
-    expect(isAiAnswerMessage(botAnswer({ text: AI_THINKING_TEXT }), "999")).toBe(false);
+    expect(isAiAnswerMessage(botAnswer({ text: notice("en", "ai_thinking") }), "999")).toBe(false);
   });
 
   it("summarizes quote/reply metadata safely for the admin /aiquote command", () => {
@@ -560,7 +572,7 @@ describe("AI webhook start and queue consumer", () => {
       chat_id: "-1001234567890",
       reply_parameters: { message_id: 500, allow_sending_without_reply: true },
     });
-    expect(placeholder.text).toBe(AI_THINKING_TEXT);
+    expect(placeholder.text).toBe(notice("en", "ai_thinking"));
     expect(queuedAiJobs()).toHaveLength(1);
     expect(queuedAiJobs()[0]).toMatchObject({
       kind: "ai",
@@ -572,6 +584,16 @@ describe("AI webhook start and queue consumer", () => {
       senderName: "An",
       replyContext: "Hôm nay trời nắng, 30 độ.",
     });
+  });
+
+  it("uses the Vietnamese thinking placeholder when the notice language is vi", async () => {
+    let placeholder: Record<string, any> = {};
+    network.use(http.post(sendUrl, async ({ request }) => {
+      placeholder = await request.json() as Record<string, any>;
+      return HttpResponse.json({ ok: true, result: { message_id: 888 } });
+    }));
+    await startAiReply(testEnv, runtimeConfig(testEnv).ai, message({ reply_to_message: botAnswer() }), 14, "vi");
+    expect(placeholder.text).toBe(notice("vi", "ai_thinking"));
   });
 
   it("deletes the placeholder and rethrows when the Queue rejects the AI job", async () => {
@@ -730,7 +752,9 @@ describe("AI webhook start and queue consumer", () => {
     }));
     await reportAiFailure(testEnv, aiJob(), "upstream_http_error");
     await reportAiFailure(testEnv, aiJob(), "ai_disabled");
-    expect(texts).toEqual([AI_REPLY_FAILED_TEXT, AI_NOT_CONFIGURED_TEXT]);
+    expect(texts).toEqual([notice("en", "ai_reply_failed"), notice("en", "ai_not_configured")]);
+    await reportAiFailure(testEnv, aiJob(), "ai_disabled", "vi");
+    expect(texts.at(-1)).toBe(notice("vi", "ai_not_configured"));
 
     const disabled: Env = { ...testEnv, AI_API_KEY: "" };
     await expect(handleAiJob(disabled, runtimeConfig(disabled).ai, aiJob()))

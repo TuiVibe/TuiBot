@@ -5,7 +5,6 @@ import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
 
 export const GOLD_COMMAND_NAME = "giavang";
 export const GOLD_API_URL = "https://www.vang.today/api/prices";
-export const GOLD_COMMAND_ERROR_TEXT = "❌ Không lấy được giá vàng. Vui lòng thử lại sau.";
 
 const GOLD_API_MAX_BYTES = 200_000;
 const GOLD_API_TIMEOUT_MS = 8_000;

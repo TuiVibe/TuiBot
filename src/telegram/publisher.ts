@@ -1,10 +1,10 @@
+import { DEFAULT_NOTICE_LANGUAGE, notice, type NoticeLanguage } from "../i18n/index.ts";
 import { OperationError } from "../lib/util.ts";
 import type { TelegramMessage } from "../links.ts";
 import type { ResolvedMedia, Topic } from "../types.ts";
 import { telegramJson, topicFields } from "./client.ts";
 import { publicationFields, type PublishOptions } from "./presentation.ts";
 
-export const LOADING_MESSAGE_TEXT = "⏳ Đang tải nội dung...";
 // Telegram must fetch remote media before returning the message ids; observed
 // album sends take ~15s and can take longer for larger albums.
 const MEDIA_SEND_TIMEOUT_MS = 90_000;
@@ -56,8 +56,9 @@ export async function sendLoadingPlaceholder(
   topic: Topic,
   replyToMessageId: number,
   fetcher: typeof fetch = fetch,
+  language: NoticeLanguage = DEFAULT_NOTICE_LANGUAGE,
 ): Promise<number | undefined> {
-  return sendLoadingReply(token, topic, replyToMessageId, LOADING_MESSAGE_TEXT, fetcher);
+  return sendLoadingReply(token, topic, replyToMessageId, notice(language, "loading_content"), fetcher);
 }
 
 export async function editTopicMessage(token: string, chatId: string, messageId: number, text: string, fetcher: typeof fetch = fetch): Promise<TelegramMessage | undefined> {

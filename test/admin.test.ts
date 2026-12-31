@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import worker from "../src/index.ts";
 import { network } from "./network.ts";
 import { testEnv, IncomingRequest, resetQueueMock } from "./test-env.ts";
+import { notice } from "../src/i18n/index.ts";
 
 async function run(message: unknown) {
   const context = createExecutionContext();
@@ -46,7 +47,7 @@ describe("Admin command scope", () => {
       update_id: 800_003,
       message: { message_id: 4, chat: { id: 123456789, type: "private" }, from: { id: 123456789 }, text: "/help", date: 1_767_000_000 },
     })).status).toBe(200);
-    expect(reply).toContain("không database");
+    expect(reply).toBe(notice("en", "help_text"));
     expect(reply).not.toContain("test-webhook-secret");
   });
 

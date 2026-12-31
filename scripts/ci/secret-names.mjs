@@ -8,3 +8,6 @@ for (const name of REQUIRED_SECRETS) console.log(name);
 // header string, Cookie-Editor JSON or Netscape cookies.txt; operator-set).
 // Optional Threads login-required fallback secret: THREADS_COOKIE (same three
 // formats, for threads.com/threads.net cookies).
+// Optional BOT_LANGUAGE secret: language of the bot's fixed notices (loading
+// placeholder, errors, AI notices, /help): en (default) or vi. Translation
+// files live in locales/ (see locales/README.md).

@@ -1,4 +1,5 @@
 import type { TelegramMessage } from "../links.ts";
+import { DEFAULT_NOTICE_LANGUAGE, notice, type NoticeKey, type NoticeLanguage } from "../i18n/index.ts";
 import { OperationError, delay } from "../lib/util.ts";
 
 export interface TelegramCallResponse {
@@ -77,23 +78,32 @@ export function topicFields(topic: { chatId: string; threadId: number | null }):
   return topic.threadId === null ? { chat_id: topic.chatId } : { chat_id: topic.chatId, message_thread_id: topic.threadId };
 }
 
-export const DOWNLOAD_FAILED_TEXT = "❌ Không tải được nội dung.";
+/** Error code -> translation key of its user-facing reason line. */
+const LIMITATION_KEYS: Record<string, NoticeKey> = {
+  no_media: "error_no_media",
+  sound_page: "error_sound_page",
+  access_denied: "error_access_denied",
+  truncated: "error_truncated",
+  not_best_quality: "error_not_best_quality",
+  too_large: "error_too_large",
+  invalid_media: "error_invalid_media",
+  telegram_retryable: "error_telegram_retryable",
+  retry_exhausted: "error_retry_exhausted",
+  publication_unknown: "error_publication_unknown",
+  unexpected_error: "error_unexpected_error",
+};
 
-/** Short notice posted before a capped or partially exposed album (never an error). */
-export function partialAlbumNotice(mediaCount: number): string {
-  return `📸 Bài này có nhiều ảnh/video hơn mức bot có thể gửi; bot đã gửi ${mediaCount} mục đầu tiên.`;
+/** User-facing reason line for an error code (unknown codes use the generic "unexpected error" line). */
+export function limitationMessage(code: string, language: NoticeLanguage = DEFAULT_NOTICE_LANGUAGE): string {
+  return notice(language, LIMITATION_KEYS[code] ?? "error_unexpected_error");
 }
 
-export const limitationMessages: Record<string, string> = {
-  no_media: "Không tìm thấy ảnh/video công khai trong link này. Bot không hỗ trợ nội dung cần đăng nhập hoặc đã hết hạn.",
-  sound_page: "Link TikTok này là trang âm thanh (nhạc nền), không phải bài đăng video/ảnh nên bot không tải được. Hãy gửi link bài video hoặc ảnh cụ thể.",
-  access_denied: "Nội dung yêu cầu quyền truy cập. Bot chỉ xử lý nội dung công khai, không dùng cookie/tài khoản.",
-  truncated: "Nội dung của bài nhiều hơn giới hạn bot có thể gửi.",
-  not_best_quality: "Không lấy được bản video HD phù hợp. Bot không âm thầm chuyển sang SD.",
-  too_large: "Video vượt giới hạn gửi URL trực tiếp 20 MB.",
-  invalid_media: "Nguồn trả media không hợp lệ, không tương thích Telegram hoặc URL đã hết hạn.",
-  telegram_retryable: "Telegram đang giới hạn/lỗi tạm thời. Bot sẽ thử lại có giới hạn.",
-  retry_exhausted: "Không tải được sau các lần thử. Vui lòng thử link khác hoặc nhờ admin kiểm tra trạng thái job.",
-  publication_unknown: "Bot không thể xác nhận Telegram có nhận video hay không, nên không tự gửi lại để tránh trùng.",
-  unexpected_error: "Đã có lỗi khi xử lý link. Vui lòng thử lại sau.",
-};
+/** Full failure reply: the ❌ header line plus the reason line, in the selected language. */
+export function downloadErrorText(code: string, language: NoticeLanguage = DEFAULT_NOTICE_LANGUAGE): string {
+  return `${notice(language, "download_failed")}\n${limitationMessage(code, language)}`;
+}
+
+/** Short notice posted before a capped or partially exposed album (never an error). */
+export function partialAlbumNotice(mediaCount: number, language: NoticeLanguage = DEFAULT_NOTICE_LANGUAGE): string {
+  return notice(language, "partial_album", { count: mediaCount });
+}
