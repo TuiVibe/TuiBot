@@ -52,6 +52,13 @@ describe("Facebed, CDN media limits and stories", () => {
     expect(empty.description).toBeUndefined();
   });
 
+  it("strips Facebook platform suffixes from Facebed titles", async () => {
+    mockEmbed(imageMeta(1, "12 lượt xem · 34 cảm xúc | Public Author on Reels"));
+    expect((await resolveFacebed(photo, "https://facebed.com")).author).toBe("Public Author");
+    mockEmbed(imageMeta(1, "Public Author | Facebook"));
+    expect((await resolveFacebed(photo, "https://facebed.com")).author).toBe("Public Author");
+  });
+
   it("decodes Facebed HTML entities in author and post content", async () => {
     mockEmbed(`${imageMeta(1, "Demo Author")}<meta property="og:description" content="Demo caption">`);
     const post = await resolveFacebed(photo, "https://facebed.com");

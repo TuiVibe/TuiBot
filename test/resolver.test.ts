@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseOpenGraph } from "../src/lib/html.ts";
+import { facebookAuthorFromTitle } from "../src/sources/metadata.ts";
 import { pickHighestVideoCandidate } from "../src/sources/video-policy.ts";
 import { validateFacebookMediaUrl, validateMediaUrl } from "../src/sources/media-url.ts";
 import { stripLeadingStats, stripTrailingStats } from "../src/lib/text.ts";
@@ -54,5 +55,16 @@ describe("Resolver and source quality policy", () => {
     const meta = parseOpenGraph('<meta property="og:description" content="Demo caption"><meta property="og:title" content="Tom &amp; Jerry &quot;Show&quot; &#39;now&#39;">');
     expect(meta.get("og:description")?.[0]).toBe("Demo caption");
     expect(meta.get("og:title")?.[0]).toBe("Tom & Jerry \"Show\" 'now'");
+  });
+
+  it("parses Facebook authors without platform suffixes like on Reels or on Watch", () => {
+    expect(facebookAuthorFromTitle("Public Author | Facebook")).toBe("Public Author");
+    expect(facebookAuthorFromTitle("12 lượt xem · 34 cảm xúc | 見本著者 on Reels")).toBe("見本著者");
+    expect(facebookAuthorFromTitle("15 reactions · Demo caption | Demo Author")).toBe("Demo Author");
+    expect(facebookAuthorFromTitle("Demo Author on Reels")).toBe("Demo Author");
+    expect(facebookAuthorFromTitle("Demo Author on Watch")).toBe("Demo Author");
+    expect(facebookAuthorFromTitle("Demo Author on Reels | Facebook")).toBe("Demo Author");
+    expect(facebookAuthorFromTitle("  ")).toBeUndefined();
+    expect(facebookAuthorFromTitle(undefined)).toBeUndefined();
   });
 });

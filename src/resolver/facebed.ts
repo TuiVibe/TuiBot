@@ -3,7 +3,7 @@ import { parseOpenGraph } from "../lib/html.ts";
 import { isUnavailableNotice } from "../lib/text.ts";
 import { OperationError } from "../lib/util.ts";
 import { validateFacebookMediaUrl } from "../sources/media-url.ts";
-import { ogImageValues, ogVideoValues } from "../sources/metadata.ts";
+import { ogImageValues, facebookAuthorFromTitle, ogVideoValues } from "../sources/metadata.ts";
 import { fetchHtmlPage } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
@@ -54,7 +54,7 @@ export async function resolveFacebed(link: SourceLink, origin: string, timeoutMs
     }
   }
   if (!media.length) throw new OperationError("Facebed did not expose public media for this URL", "no_media", false);
-  const title = (metadata.get("og:title")?.[0] || "").trim();
+  const title = facebookAuthorFromTitle(metadata.get("og:title")?.[0]);
   const allMetadataText = [...metadata.values()].flat().join("\n");
   const truncated = !videoUrls.length
     && imageUrls.length >= 4

@@ -40,6 +40,7 @@ Do not duplicate these behaviors — import from the canonical module:
 | Fetch HTML with timeout/redirect/host checks, same-origin URL | `fetchHtmlPage`, `urlOnOrigin`, `TELEGRAM_BOT_UA`, `PUBLIC_BOT_UA` in `src/sources/shared.ts` |
 | Parse Open Graph `<meta>` tags / HTML entities | `parseOpenGraph`, `firstMeta`, `metaDimension`, `decodeHtmlEntities`, `attribute` in `src/lib/html.ts` |
 | Collect OG video/image values across keys | `ogVideoValues`, `ogImageValues`, `collectMeta` in `src/sources/metadata.ts` |
+| Facebook author from `og:title` (strips `| Facebook`, `on Reels`, `on Watch`) | `facebookAuthorFromTitle` in `src/sources/metadata.ts` — never read `og:title` directly as the author |
 | Extract embedded JSON from HTML, check objects | `balancedObject`, `jsonStringLiteral`, `isObject`, `positiveInt` in `src/lib/json.ts` |
 | Clean text/captions, strip stats lines, detect unavailable notices | `cleanText`, `cleanCaptionText`, `stripLeadingStats`, `stripTrailingStats`, `isUnavailableNotice`, `isInstagramUnavailable`, `stripSuffix` in `src/lib/text.ts` (`cleanText` also drops U+FFFC object-replacement placeholders Facebook/Threads put where an inline object was — Telegram renders U+FFFC as boxed “OBJ”; never bypass `cleanText` for post text) |
 | Hostname matching | `normalizeHost`, `hostIs`, `hostInSet` in `src/lib/host.ts` |

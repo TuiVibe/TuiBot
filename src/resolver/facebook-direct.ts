@@ -4,6 +4,7 @@ import { parseOpenGraph, type JsonObject } from "../lib/html.ts";
 import { balancedObject, jsonStringLiteral, positiveInt } from "../lib/json.ts";
 import { cleanCaptionText, isUnavailableNotice } from "../lib/text.ts";
 import { validateFacebookMediaUrl } from "../sources/media-url.ts";
+import { facebookAuthorFromTitle } from "../sources/metadata.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const FACEBOOK_PUBLIC_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
@@ -49,7 +50,7 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
   const page = await fetchPublicHtml(source, timeoutMs);
   const metadata = parseOpenGraph(page.html);
   const scope = postScope(page.html, link, metadata, page.finalUrl);
-  const author = parseFacebookAuthor(metadata.get("og:title")?.[0]);
+  const author = facebookAuthorFromTitle(metadata.get("og:title")?.[0]);
   const ogDescription = cleanCaptionText(metadata.get("og:description")?.[0]);
   // Prefer the story's own message text from the JSON payload (full post text)
   // over og:description, which can be shortened for longer posts.
@@ -159,7 +160,7 @@ export async function inspectFacebookDirect(link: SourceLink, timeoutMs = 20_000
     previewCount: preview.length,
     mediaHosts: [...new Set(media.map((item) => new URL(item.url).hostname))],
     media: media.slice(0, 10).map((item) => ({ kind: item.kind, url: item.url, host: new URL(item.url).hostname })),
-    author: parseFacebookAuthor(metadata.get("og:title")?.[0]) ?? null,
+    author: facebookAuthorFromTitle(metadata.get("og:title")?.[0]) ?? null,
   };
 }
 
@@ -184,16 +185,6 @@ async function fetchPublicHtml(url: URL, timeoutMs: number): Promise<PublicPage>
   }
   const html = await readTextBounded(response, MAX_HTML_BYTES);
   return { html, finalUrl };
-}
-
-/** Extract the public author name from Facebook's og:title. */
-function parseFacebookAuthor(value: string | undefined): string | undefined {
-  const title = cleanCaptionText(value);
-  if (!title) return undefined;
-  const withoutSuffix = title.replace(/\s*\|\s*Facebook\s*$/i, "");
-  const parts = withoutSuffix.split(/\s+\|\s+/).map((part) => cleanCaptionText(part)).filter((part): part is string => Boolean(part));
-  if (!parts.length) return undefined;
-  return parts[parts.length - 1];
 }
 
 function previewMediaFromMetadata(metadata: Map<string, string[]>): MediaCandidate[] {

@@ -208,6 +208,25 @@ describe("Facebook direct public fallback", () => {
     ]);
   });
 
+  it("strips the 'on Reels' platform suffix from reel authors", async () => {
+    const canonical = "https://www.facebook.com/reel/4000000000000003/";
+    const hd = "https://video.demo10-1.fna.fbcdn.net/o1/reel-hd.mp4";
+    const sd = "https://video.demo7-1.fna.fbcdn.net/o1/reel-sd.mp4";
+    const html = [
+      '<meta property="og:title" content="12 lượt xem · 34 cảm xúc | 見本著者 on Reels">',
+      '<meta property="og:description" content="Demo reel caption">',
+      `<meta property="og:url" content="https://www.facebook.com/6000000000000001/videos/reel-slug/4000000000000003/">`,
+      `<script type="application/json">${JSON.stringify({
+        video: { browser_native_sd_url: sd, browser_native_hd_url: hd, id: "4000000000000003" },
+      })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect({ originalUrl: canonical, canonicalUrl: canonical, kind: "reel", provider: "facebook", position: 0 });
+    expect(post.author).toBe("見本著者");
+    expect(post.description).toBe("Demo reel caption");
+    expect(post.media[0]).toMatchObject({ url: hd, kind: "video" });
+  });
+
   it("filters related videos on a share/r link using og:url's video id", async () => {
     const canonical = "https://www.facebook.com/share/r/1DemoFbReel/";
     const mainId = "4000000000000002";

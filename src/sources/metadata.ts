@@ -1,3 +1,5 @@
+import { cleanCaptionText } from "../lib/text.ts";
+
 /** Collect non-empty metadata values for the given keys, preserving key order. */
 export function collectMeta(metadata: Map<string, string[]>, keys: readonly string[]): string[] {
   const values: string[] = [];
@@ -17,4 +19,21 @@ export function ogVideoValues(metadata: Map<string, string[]>, extraKeys: readon
 /** Standard Open Graph image fields. */
 export function ogImageValues(metadata: Map<string, string[]>, extraKeys: readonly string[] = []): string[] {
   return collectMeta(metadata, ["og:image", ...extraKeys]);
+}
+
+/**
+ * Author name from a Facebook `og:title`. Real titles look like
+ * `Author | Facebook`, `12 reactions | text | Author` or, for short videos,
+ * `4K views · 4K reactions | Author on Reels` — the platform suffix
+ * (`Facebook`, `on Reels`, `on Watch`) is never part of the name.
+ */
+export function facebookAuthorFromTitle(value: string | undefined): string | undefined {
+  const title = cleanCaptionText(value);
+  if (!title) return undefined;
+  const withoutSite = title.replace(/\s*\|\s*Facebook\s*$/i, "");
+  const parts = withoutSite
+    .split(/\s+\|\s+/)
+    .map((part) => cleanCaptionText(part.replace(/\s+on\s+(?:Reels|Watch|Facebook)\s*$/i, "")))
+    .filter((part): part is string => Boolean(part));
+  return parts.length ? parts[parts.length - 1] : undefined;
 }
