@@ -363,7 +363,7 @@ describe("TikTok resolvers", () => {
 
     network.resetHandlers();
     network.use(http.get(canonical, () => new HttpResponse(null, { status: 503, headers: { "retry-after": "0" } })));
-    await expect(resolveTikTokPage(link)).rejects.toMatchObject({ code: "no_media", retryable: true });
+    await expect(resolveTikTokPage(link)).rejects.toMatchObject({ code: "upstream_http_error", retryable: true });
 
     network.resetHandlers();
     network.use(http.get(canonical, () => HttpResponse.redirect("https://evil.example/@demo_clip/video/1", 302)));
