@@ -165,6 +165,41 @@ describe("X/Twitter resolver chain", () => {
     ]);
   });
 
+  it("tries the vxTwitter mirror when the primary vxTwitter host rate-limits the Worker", async () => {
+    const videoUrl = "https://video.twimg.com/amplify_video/1234567890/vid/avc1/720x1280/demo.mp4";
+    const ageHtml = [
+      '<meta property="og:title" content="Demo Author (@demo_author) on X">',
+      '<meta name="rating" content="adult">',
+      '<meta property="og:description" content="Age-restricted adult content. To view this media, you’ll need to log in to X.">',
+      '<meta property="og:image" content="https://pbs.twimg.com/profile_images/1/demo_400x400.jpg">',
+      '<script>metadata:{status:"unavailable",reason:"sensitiveMedia"}</script>',
+    ].join("");
+    const vxJson = {
+      tweetID: ID,
+      text: "Demo caption",
+      user_name: "Demo Author",
+      user_screen_name: "demo_author",
+      hasMedia: true,
+      mediaURLs: [videoUrl],
+      media_extended: [{ type: "video", url: videoUrl, size: { width: 720, height: 1280 } }],
+    };
+    network.use(
+      http.get(`https://x.com/demo_author/status/${ID}`, () => HttpResponse.html(ageHtml)),
+      http.get(`https://api.fxtwitter.com/2/status/${ID}`, () => HttpResponse.json({ code: 404, status: { type: "tombstone" } })),
+      http.get(`https://api.vxtwitter.com/i/status/${ID}`, () => new HttpResponse(null, { status: 429 })),
+      http.get(`https://api.fixvx.com/i/status/${ID}`, () => HttpResponse.json(vxJson)),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(link(ID), "https://facebed.com", trace);
+    expect(post.media).toEqual([{ url: videoUrl, kind: "video", sourceField: "twitter_video", width: 720, height: 1280 }]);
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}:${entry.code ?? ""}`)).toEqual([
+      "twitter_direct:false:access_denied",
+      "fxembed:false:no_media",
+      "vxtwitter:false:upstream_http_error",
+      "vxtwitter_mirror:true:",
+    ]);
+  });
+
   it("uses FxEmbed for multi-photo posts and skips vxTwitter once FxEmbed succeeds", async () => {
     let vxCalled = false;
     const previewHtml = [

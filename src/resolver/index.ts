@@ -14,7 +14,7 @@ import { resolveFxtiktok } from "./fxtiktok.ts";
 import { resolveEmbedEz } from "./embedez.ts";
 import { resolveFxEmbed } from "./fxembed.ts";
 import { resolveTwitterDirect } from "./twitter-direct.ts";
-import { resolveVxTwitter } from "./vxtwitter.ts";
+import { VXTWITTER_MIRROR_ORIGIN, resolveVxTwitter } from "./vxtwitter.ts";
 
 export interface ResolverTraceEntry {
   resolver: string;
@@ -125,6 +125,7 @@ async function resolveTwitterWithFallback(link: SourceLink, trace?: ResolverTrac
   for (const attempt of [
     { name: "fxembed", run: () => resolveFxEmbed(link) },
     { name: "vxtwitter", run: () => resolveVxTwitter(link) },
+    { name: "vxtwitter_mirror", run: () => resolveVxTwitter(link, VXTWITTER_MIRROR_ORIGIN) },
   ]) {
     try {
       const post = await attempt.run();

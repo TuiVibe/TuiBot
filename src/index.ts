@@ -413,7 +413,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "threads.com", "www.threads.com", "fzthreads.com", "viewthreads.com",
   "tiktok.com", "www.tiktok.com", "tnktok.com", "tiktokez.com", "embedez.com",
   "x.com", "www.x.com", "api.x.com", "cdn.syndication.twimg.com", "abs.twimg.com",
-  "api.fxtwitter.com", "api.vxtwitter.com", "pbs.twimg.com", "video.twimg.com",
+  "api.fxtwitter.com", "api.vxtwitter.com", "api.fixvx.com", "pbs.twimg.com", "video.twimg.com",
   "vang.today", "www.vang.today",
 ]);
 

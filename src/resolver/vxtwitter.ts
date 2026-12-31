@@ -12,6 +12,8 @@ import { validateTwitterMediaUrl } from "../sources/media-url.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export const VXTWITTER_API_ORIGIN = "https://api.vxtwitter.com";
+/** Same vxTwitter API on its alternate domain (useful when one host rate-limits Cloudflare egress). */
+export const VXTWITTER_MIRROR_ORIGIN = "https://api.fixvx.com";
 
 interface VxMediaSize {
   width?: number;
@@ -49,7 +51,7 @@ export async function resolveVxTwitter(
   const response = await fetchWithBudget(endpoint, {
     headers: { accept: "application/json", "user-agent": "TuiBot/1.0" },
     redirect: "follow",
-  }, { timeoutMs, retries: 1 });
+  }, { timeoutMs, retries: 0 });
   if (response.status === 401 || response.status === 403) {
     await response.body?.cancel().catch(() => {});
     throw new OperationError("vxTwitter refused the request", "access_denied", false);
