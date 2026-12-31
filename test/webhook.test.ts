@@ -202,7 +202,7 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     network.use(http.post("https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage", async ({ request }) => {
       const payload = await request.json() as { chat_id: string; text: string };
       expect(payload.chat_id).toBe("123456789");
-      expect(payload.text).toContain("không database");
+      expect(payload.text).toBe(notice("en", "help_text"));
       expect(payload.text).not.toContain("test-webhook-secret");
       return HttpResponse.json({ ok: true, result: { message_id: 1 } });
     }));
