@@ -331,7 +331,7 @@ describe("Text-only posts", () => {
         `<meta property="og:description" content="${LONG_TEXT}">`,
         `<meta property="og:url" content="${url}">`,
         `<script type="application/json">${JSON.stringify({ story: { post_id: "3000000000000009", attachments: [] } })}</script>`,
-      ].join("")),
+      ].join(""))),
       http.all(/https:\/\/scontent\.xx\.fbcdn\.net\//, () => { throw new Error("No media probe must run for a text-only post"); }),
       http.post(`https://api.telegram.org/bot${TOKEN}/sendMessage`, async ({ request }) => {
         calls.push({ method: "sendMessage", payload: await request.json() as Record<string, any> });
@@ -367,7 +367,7 @@ describe("Text-only posts", () => {
         '<meta property="og:title" content="Public Author | Facebook">',
         `<meta property="og:url" content="${url}">`,
         `<script type="application/json">${JSON.stringify({ story: { post_id: "3000000000000010", message: { text: huge }, attachments: [] } })}</script>`,
-      ].join("")),
+      ].join(""))),
       http.post(`https://api.telegram.org/bot${TOKEN}/sendMessage`, async ({ request }) => {
         calls.push({ method: "sendMessage", payload: await request.json() as Record<string, any> });
         return HttpResponse.json({ ok: true, result: { message_id: 1004 } });
