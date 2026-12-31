@@ -11,6 +11,7 @@ TuiBot downloads photos and videos from public **Facebook, Instagram, Threads an
 Whenever a user sends a supported public link in an allowed Telegram forum group, TuiBot downloads the media and posts it as a reply in the same topic.
 
 - It immediately replies `⏳ Đang tải nội dung...`, then sends the photo(s)/video(s) with a caption when metadata is available (`👤 author`, `📝 post text up to 100 characters`, `🔗 source link`), and removes the loading message.
+- Albums with more photos than the bot's limit (20 photos per post; 20 media items per message shared across its up-to-3 links) are capped: the bot posts a short note (`📸 Bài này có nhiều ảnh/video hơn mức bot có thể gửi; bot đã gửi N mục đầu tiên.`) and sends the first N items instead of failing the link.
 - On failure it shows `❌ Không tải được nội dung.` with a short reason.
 - Public content only (no login/cookies); video is sent by URL only up to 20 MiB. No database, no dedupe: reposting a link or a Telegram/Queue retry can publish the media again. Admin commands are private `/start` and `/help` only.
 - Runtime is **TypeScript + Cloudflare Workers Free + Queues**. Tests, provisioning, deploy and webhook setup all run in **GitHub Actions**; no local build is needed.
@@ -69,7 +70,7 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
 
 To allow another group later: update `ALLOWED_CHAT_IDS` (comma-separated; no dot separator) and redeploy. A removed group's queued job is ignored instead of posting outside the allowlist.
 
-Keep repository variables `ALLOW_PARTIAL=false` and `BROWSER_ENABLED=false` (Settings → Secrets and variables → Actions → Variables); the public-only Free build rejects `BROWSER_ENABLED=true`. Add the optional variable `AI_BLOCKED_USER_IDS` (positive Telegram user IDs, comma-separated, e.g. `123456789,987654321`) to make those users ignored for every AI trigger — they can still download media and use `/giavang`. Do not create Queue ID variables: deployment discovers the reserved resources (Worker `tui-bot`, Queues `tui-bot-jobs` and `tui-bot-dlq`) and passes their IDs between steps. Create a GitHub **Environment** named `production` with at least one **required reviewer** — the `production` job waits for this approval.
+Keep the repository variable `BROWSER_ENABLED=false` (Settings → Secrets and variables → Actions → Variables); the public-only Free build rejects `BROWSER_ENABLED=true`. Add the optional variable `AI_BLOCKED_USER_IDS` (positive Telegram user IDs, comma-separated, e.g. `123456789,987654321`) to make those users ignored for every AI trigger — they can still download media and use `/giavang`. Do not create Queue ID variables: deployment discovers the reserved resources (Worker `tui-bot`, Queues `tui-bot-jobs` and `tui-bot-dlq`) and passes their IDs between steps. Create a GitHub **Environment** named `production` with at least one **required reviewer** — the `production` job waits for this approval.
 
 ## Deploy with GitHub Actions
 

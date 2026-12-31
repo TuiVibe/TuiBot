@@ -79,10 +79,15 @@ export function topicFields(topic: { chatId: string; threadId: number | null }):
 
 export const DOWNLOAD_FAILED_TEXT = "❌ Không tải được nội dung.";
 
+/** Short notice posted before a capped or partially exposed album (never an error). */
+export function partialAlbumNotice(mediaCount: number): string {
+  return `📸 Bài này có nhiều ảnh/video hơn mức bot có thể gửi; bot đã gửi ${mediaCount} mục đầu tiên.`;
+}
+
 export const limitationMessages: Record<string, string> = {
   no_media: "Không tìm thấy ảnh/video công khai trong link này. Bot không hỗ trợ nội dung cần đăng nhập hoặc đã hết hạn.",
   access_denied: "Nội dung yêu cầu quyền truy cập. Bot chỉ xử lý nội dung công khai, không dùng cookie/tài khoản.",
-  truncated: "Bài này có nhiều ảnh hơn giới hạn dịch vụ trả về nên bot không gửi album bị thiếu như thể đã đủ.",
+  truncated: "Nội dung của bài nhiều hơn giới hạn bot có thể gửi.",
   not_best_quality: "Không lấy được bản video HD phù hợp. Bot không âm thầm chuyển sang SD.",
   too_large: "Video vượt giới hạn gửi URL trực tiếp 20 MB.",
   invalid_media: "Nguồn trả media không hợp lệ, không tương thích Telegram hoặc URL đã hết hạn.",

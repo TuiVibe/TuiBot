@@ -74,7 +74,6 @@ jobs:
       TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
       TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
       ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
-      ALLOW_PARTIAL: ${{ vars.ALLOW_PARTIAL || 'false' }}
       BROWSER_ENABLED: false
       JOBS_QUEUE_ID: ${{ vars.JOBS_QUEUE_ID }}
       DLQ_QUEUE_ID: ${{ vars.DLQ_QUEUE_ID }}
@@ -129,7 +128,6 @@ jobs:
             ALLOWED_CHAT_IDS
             ${{ secrets.AI_API_KEY != '' && 'AI_API_KEY' || '' }}
           vars: |
-            ALLOW_PARTIAL
             BROWSER_ENABLED
         env:
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/tuibot-version-upload.ndjson

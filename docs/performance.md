@@ -36,6 +36,7 @@ src/
     text.ts             cleanText/Caption, lọc thống kê, thông báo unavailable
     host.ts             normalizeHost, hostIs, hostInSet
     concurrency.ts      mapLimit (chạy việc độc lập có giới hạn, giữ thứ tự)
+    limits.ts           MAX_MEDIA_PER_POST / MAX_MEDIA_PER_JOB và perLinkMediaLimit cho album lớn
   sources/              tiện ích dùng chung cho các nguồn/resolver
     metadata.ts         ogVideoValues / ogImageValues / collectMeta
     shared.ts           fetchHtmlPage, urlOnOrigin, probeRangeEndpoint, mediaKindFor
@@ -59,6 +60,8 @@ Trước đây `resolveMedia` lặp `for (const candidate of candidates) await p
 Đã sửa: chuẩn hoá/dedup URL trước, sau đó dùng `mapLimit(..., 4, ...)` để probe tối đa **4 ảnh song song** và vẫn ghép kết quả đúng thứ tự gốc. Kết quả gửi Telegram vẫn theo đúng thứ tự album.
 
 **Không làm:** tăng concurrency tuỳ ý. Workers Free có giới hạn số subrequest mỗi invocation; album lớn + nhiều lần thử lại có thể vượt ngân sách. Giữ hằng số `IMAGE_PROBE_CONCURRENCY` nhỏ (hiện là 4) và luôn dedup URL trước khi probe.
+
+**Giới hạn album lớn thay vì báo lỗi `truncated`:** `MAX_MEDIA_PER_POST = 20` và `MAX_MEDIA_PER_JOB = 20` (`src/lib/limits.ts`) được áp **trước** `resolveMedia` (không probe ảnh sẽ không gửi) và chia đều cho các link trong một job (1 link → 20, 2 link → 10 mỗi link, 3 link → 6 mỗi link). Với 20 ảnh: ~2 fetch HTML + 20 HEAD + 2 `sendMediaGroup` + 1 xoá placeholder + 1 thông báo ≈ 26 subrequest (kể cả đường GET Range khi HEAD lỗi ≈ 46 < 50). Album vượt giới hạn hoặc nguồn chỉ trả về một phần được gửi kèm thông báo ngắn `partialAlbumNotice` thay vì lỗi `❌ Không tải được nội dung.`; `facebook-direct.ts` bỏ qua trang `media/set` khi trang chính đã có ≥ 20 ảnh.
 
 ### 2.2 Probe video HD/SD vẫn phải tuần tự
 

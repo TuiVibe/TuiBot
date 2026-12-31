@@ -1,4 +1,5 @@
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
+import { MAX_MEDIA_PER_POST } from "../lib/limits.ts";
 import { parseOpenGraph, type JsonObject } from "../lib/html.ts";
 import { balancedObject, jsonStringLiteral, positiveInt } from "../lib/json.ts";
 import { cleanCaptionText, isUnavailableNotice } from "../lib/text.ts";
@@ -62,7 +63,10 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
     let photos = album.nodes;
     let completeness: "complete" | "truncated" = photos.length >= album.count ? "complete" : "truncated";
 
-    if (photos.length < album.count && album.token) {
+    // Only walk the secondary media-set page when the main page has too few
+    // photos: once the album already fills the per-post cap, any extra photos
+    // would never be published, so the extra fetch would waste budget.
+    if (photos.length < album.count && album.token && photos.length < MAX_MEDIA_PER_POST) {
       const complete = await fetchMediaSet(album, album.token, timeoutMs);
       if (complete) {
         photos = complete;

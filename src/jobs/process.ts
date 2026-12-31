@@ -1,11 +1,12 @@
 import { OperationError, safePublicError } from "../lib/util.ts";
-import type { Env, LinkJob, SourceLink } from "../types.ts";
+import { perLinkMediaLimit } from "../lib/limits.ts";
+import type { Env, LinkJob, ResolvedPost, SourceLink } from "../types.ts";
 import { runtimeConfig, type RuntimeConfig } from "../config.ts";
 import { resolvePost } from "../resolver/index.ts";
 import { resolveMedia } from "../media/probe.ts";
 import { deleteTopicMessage, editTopicMessage, publishPost, sendTopicMessage } from "../telegram/publisher.ts";
 import { captionForPost } from "../telegram/presentation.ts";
-import { DOWNLOAD_FAILED_TEXT, limitationMessages } from "../telegram/client.ts";
+import { DOWNLOAD_FAILED_TEXT, limitationMessages, partialAlbumNotice } from "../telegram/client.ts";
 
 type LinkResult = { status: "published" } | { status: "failed"; code: string };
 
@@ -22,8 +23,11 @@ export async function processJob(env: Env, job: LinkJob): Promise<void> {
   let attemptedAny = false;
   let publishedAny = false;
   const failures: string[] = [];
+  // All links of one job share the media allowance so probing and publishing
+  // stays inside the Workers Free subrequest budget.
+  const mediaLimit = perLinkMediaLimit(job.links.length);
   for (const link of [...job.links].sort((a, b) => a.position - b.position)) {
-    const result = await processLink(env, config, job, link, !attemptedAny);
+    const result = await processLink(env, config, job, link, mediaLimit, !attemptedAny);
     if (result.status === "published") publishedAny = true;
     else failures.push(result.code);
     attemptedAny = true;
@@ -40,16 +44,19 @@ export async function processJob(env: Env, job: LinkJob): Promise<void> {
   }
 }
 
-async function processLink(env: Env, config: RuntimeConfig, job: LinkJob, link: SourceLink, canRetry: boolean): Promise<LinkResult> {
+async function processLink(env: Env, config: RuntimeConfig, job: LinkJob, link: SourceLink, mediaLimit: number, canRetry: boolean): Promise<LinkResult> {
   const topic = { chatId: job.chatId, threadId: job.threadId };
   try {
-    const post = await resolvePost(link, config.facebedOrigin);
-    if (post.completeness === "truncated") {
-      if (!config.allowPartial) throw new OperationError("The resolver exposes only a partial album", "truncated", false);
-      await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limitationMessages.truncated!);
+    const resolved = await resolvePost(link, config.facebedOrigin);
+    // Albums with too many photos (or only partly exposed by the source) are
+    // capped before probing so no subrequest is spent on media that will not
+    // be sent. A short notice explains the trimmed album; it is never an error.
+    const limited = capPostMedia(resolved, mediaLimit);
+    if (limited.notice) {
+      await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limited.notice).catch(() => undefined);
     }
-    const media = await resolveMedia(post);
-    await publishPost(env.TELEGRAM_BOT_TOKEN, topic, media, fetch, { caption: captionForPost(post), replyToMessageId: job.messageId });
+    const media = await resolveMedia(limited.post);
+    await publishPost(env.TELEGRAM_BOT_TOKEN, topic, media, fetch, { caption: captionForPost(limited.post), replyToMessageId: job.messageId });
     return { status: "published" };
   } catch (error) {
     if (error instanceof OperationError && error.code === "publication_unknown") {
@@ -61,6 +68,19 @@ async function processLink(env: Env, config: RuntimeConfig, job: LinkJob, link: 
     }
     return { status: "failed", code: safePublicError(error) };
   }
+}
+
+/**
+ * Cap the resolved media to `limit` items and return the notice to post when
+ * the album was capped or the source only exposed part of it. The bot never
+ * fails a job just because an album has too many photos.
+ */
+export function capPostMedia(post: ResolvedPost, limit: number): { post: ResolvedPost; notice?: string } {
+  const capped = post.media.length > limit;
+  const media = capped ? post.media.slice(0, limit) : post.media;
+  if (!capped && post.completeness !== "truncated") return { post };
+  if (!media.length) return { post };
+  return { post: { ...post, media }, notice: partialAlbumNotice(media.length) };
 }
 
 export async function reportJobFailure(env: Env, job: LinkJob, code: string): Promise<void> {

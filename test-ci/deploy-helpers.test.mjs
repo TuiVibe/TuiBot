@@ -27,7 +27,6 @@ function validation({ missingIds = false, invalidId = false } = {}) {
       PATH: process.env.PATH,
       ...secretsForTest,
       BROWSER_ENABLED: "false",
-      ALLOW_PARTIAL: "false",
       JOBS_QUEUE_ID: invalidId ? "not-a-cloudflare-id" : missingIds ? "" : jobsId,
       DLQ_QUEUE_ID: missingIds ? "" : dlqId,
       GITHUB_ENV: "",

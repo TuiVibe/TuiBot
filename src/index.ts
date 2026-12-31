@@ -1,11 +1,12 @@
 import { isAdmin, runtimeConfig, type RuntimeConfig } from "./config.ts";
 import { normalizeHost } from "./lib/host.ts";
+import { perLinkMediaLimit } from "./lib/limits.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
 import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./sources/shared.ts";
 import { parseTelegramCommand } from "./commands/command.ts";
 import { fetchGoldPriceMessage, GOLD_COMMAND_ERROR_TEXT, GOLD_COMMAND_NAME } from "./commands/giavang.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
-import { processJob, reportJobFailure } from "./jobs/process.ts";
+import { processJob, reportJobFailure, capPostMedia } from "./jobs/process.ts";
 import { chatCompletion } from "./ai/ai-client.ts";
 import {
   AI_NOT_CONFIGURED_TEXT,
@@ -302,16 +303,23 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
   let resolved: Record<string, unknown>;
   let post: Awaited<ReturnType<typeof resolvePost>> | null = null;
   try {
-    post = await resolvePost(link, runtimeConfig(env).facebedOrigin, trace);
+    const resolvedPost = await resolvePost(link, runtimeConfig(env).facebedOrigin, trace);
+    // Mirror production: oversized or partly exposed albums are capped before
+    // probing so the diagnostic reports the real publish count (and stays in
+    // the Workers Free subrequest budget).
+    const capped = capPostMedia(resolvedPost, perLinkMediaLimit(1));
+    const cappedPost = capped.post;
+    post = cappedPost;
     resolved = {
       ok: true,
-      completeness: post.completeness,
-      canonicalResolved: post.link.canonicalUrl,
-      kindResolved: post.link.kind,
-      mediaCount: post.media.length,
-      author: post.author ?? null,
-      description: post.description ? post.description.slice(0, 120) : null,
-      media: post.media.slice(0, 10).map((item) => ({ kind: item.kind, url: item.url, host: new URL(item.url).hostname })),
+      completeness: cappedPost.completeness,
+      partial: Boolean(capped.notice),
+      canonicalResolved: cappedPost.link.canonicalUrl,
+      kindResolved: cappedPost.link.kind,
+      mediaCount: cappedPost.media.length,
+      author: cappedPost.author ?? null,
+      description: cappedPost.description ? cappedPost.description.slice(0, 120) : null,
+      media: cappedPost.media.slice(0, 10).map((item) => ({ kind: item.kind, url: item.url, host: new URL(item.url).hostname })),
       trace,
     };
   } catch (error) {

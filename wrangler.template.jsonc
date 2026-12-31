@@ -24,7 +24,6 @@
   },
   "vars": {
     "FACEBED_BASE_URL": "https://facebed.com",
-    "ALLOW_PARTIAL": "false",
     "BROWSER_ENABLED": "false"
   }
 }

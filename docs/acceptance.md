@@ -3,7 +3,7 @@
 Use a disposable Telegram **forum** group. CI's Queue/HTTP calls are simulated on the GitHub runner; they do not prove a live Cloudflare deployment can extract or send Facebook media. This build has **no D1/KV database and no dedupe**.
 
 - [ ] The required GitHub secrets (including `ALLOWED_CHAT_IDS`; optional `CLOUDFLARE_WORKER_URL` when a custom origin is used) were entered through GitHub UI, without credential leakage in logs.
-- [ ] Repository variables keep `ALLOW_PARTIAL=false` and `BROWSER_ENABLED=false`; optional `AI_BLOCKED_USER_IDS` lists ignored user IDs (comma-separated, positive).
+- [ ] Repository variable keeps `BROWSER_ENABLED=false`; optional `AI_BLOCKED_USER_IDS` lists ignored user IDs (comma-separated, positive).
 - [ ] AI chat secrets: `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` (all three required) and optional `AI_SYSTEM_PROMPT`. With any missing, the deploy log prints `AI feature is not activated: missing GitHub secret(s): …` in English and the bot replies `⚠️ AI chưa được cấu hình.`; with all three, the log prints `AI feature is enabled.`. No AI endpoint/model/key appears in the repository.
 - [ ] Protected **Build and deploy production** run completed after required reviewer approval; missing reserved Queue resources were created automatically (or existing ones reused).
 - [ ] Re-running that workflow finds the same Queue IDs and does not duplicate resources.
@@ -62,7 +62,8 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 - [ ] `/status`, `/retry`, `/cancel` do not return job data or enqueue work; only `/start` and `/help` answer the configured private admin.
 - [ ] `/help` works only for the configured numeric Telegram user in a private chat and reveals no bot/webhook/admin secret.
 - [ ] Another Telegram user does not receive admin access, even if their group `sender_chat` claims an identity or they are a Telegram group admin.
-- [ ] More than four images with the Facebed `contains 4+ images` marker are recovered completely by the direct public HTML fallback where possible, or rejected/marked partial according to `ALLOW_PARTIAL`.
+- [ ] More than four images with the Facebed `contains 4+ images` marker are recovered completely by the direct public HTML fallback where possible; otherwise the exposed photos are sent with the partial-album notice instead of an error.
+- [ ] A Facebook album with more than 20 photos is capped instead of failing: the bot posts the partial-album notice and sends the first 20 photos in two 10-photo media groups; only 20 media URLs are probed and the secondary media-set page is skipped once the main page already exposes 20 photos; a message with 2–3 links shares the 20-item job allowance (10 / 6 photos per link).
 - [ ] Expired/public-unavailable story produces a clear limitation. No secret DTSG/cookie/private GraphQL fallback exists.
 - [ ] Two fresh, public **story photo and video** links are verified before public stories are declared supported rather than experimental.
 - [ ] Video >50 MiB and video lacking a validated direct-URL/MP4 path are rejected before an unsafe download or ambiguous multipart publish.

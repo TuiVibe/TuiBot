@@ -72,6 +72,7 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 - **Never fetch the same URL twice** within one processing run if data is already available: reuse downloaded HTML/JSON, `all_subattachments`, `data.media`; in diagnostics reuse the already-probed `resolveMedia` result for `publishPost`.
 - **Fetch secondary pages only when needed:** `media/set`, carousel `?img_index=N`, `/m/<code>/<n>`, `/images/<code>/<n>` only when the main page is missing/incomplete; stop early when items run out; extra paging pages use `retries: 0` (first page `retries: 1`).
 - **Workers Free budget:** at most 50 subrequests per invocation. Large albums (10–15+ photos), repeated probes/retries and multiple links per job can hit the cap — always count requests when adding a step and avoid unnecessary ones.
+- **Album cap instead of a truncation error:** media is capped before probing (`MAX_MEDIA_PER_POST = 20` per link, `MAX_MEDIA_PER_JOB = 20` shared across the job's links — `src/lib/limits.ts`, `capPostMedia` in `src/jobs/process.ts`). An oversized or only partially exposed album is published up to the cap with a short topic notice (`partialAlbumNotice`) — never fail a link with `truncated` and never reintroduce `ALLOW_PARTIAL`. Capping before `resolveMedia` keeps probes inside the 50-subrequest budget; `facebook-direct.ts` also skips the secondary `media/set` fetch once the main page already exposes `MAX_MEDIA_PER_POST` photos.
 
 ### Concurrency and ordering
 
@@ -143,7 +144,7 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 - `src/index.ts` — health, secret-protected `/diag/facebook` and `/diag/ai`, authenticated Telegram webhook (links, `/giavang`, AI triggers), Queue consumer (media jobs and `kind: "ai"` jobs).
 - `src/config.ts`, `src/links.ts`, `src/types.ts` — env/allowlist parsing, social URL recognition/canonicalization, shared types.
 - `src/jobs/process.ts` — one Queue job: links → resolvers → media probe → Telegram publish (no D1/claim/outcome).
-- `src/lib/` — dependency-free helpers: `util.ts`, `html.ts`, `json.ts`, `text.ts`, `host.ts`, `concurrency.ts`.
+- `src/lib/` — dependency-free helpers: `util.ts`, `html.ts`, `json.ts`, `text.ts`, `host.ts`, `concurrency.ts`, `limits.ts`.
 - `src/sources/` — shared resolver infrastructure: `metadata.ts`, `shared.ts`, `media-url.ts`, `video-policy.ts`.
 - `src/resolver/` — provider resolvers and `index.ts` fallback chains. X/Twitter chain: `twitter-direct.ts` (public x.com crawler HTML; complete only for a single-photo post; throws for age-restricted `sensitiveMedia`, video/GIF thumbnails, `jf.x.com` composite previews and quoted/replied posts) -> `fxembed.ts` -> `vxtwitter.ts` (fallback that still returns age-restricted posts FxEmbed tombstones). Direct X errors must not poison `chooseError` unless they are a non-retryable `access_denied`.
 - `src/media/probe.ts` — media type/size validation, bounded-concurrency photo probes and HD→SD video selection.

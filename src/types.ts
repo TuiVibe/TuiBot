@@ -5,7 +5,6 @@ export interface Env {
   TELEGRAM_ADMIN_ID: string;
   ALLOWED_CHAT_IDS: string;
   FACEBED_BASE_URL?: string;
-  ALLOW_PARTIAL?: string;
   BROWSER_ENABLED?: string;
   AI_API_KEY?: string;
   AI_BASE_URL?: string;

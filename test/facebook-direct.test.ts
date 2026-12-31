@@ -354,4 +354,20 @@ describe("Facebook direct public fallback", () => {
     network.use(http.get(canonical, () => HttpResponse.html(html)));
     await expect(resolveFacebookDirect(groupLink("55", "555"))).rejects.toMatchObject({ code: "no_media" });
   });
+
+  it("skips the secondary media-set page once the main page already exposes the per-post cap", async () => {
+    const canonical = "https://www.facebook.com/groups/123/posts/456/";
+    let mediaSetCalled = false;
+    network.use(
+      http.get(canonical, () => HttpResponse.html(albumHtml(34, Array.from({ length: 20 }, (_, position) => position + 1), "pcb.BIG"))),
+      http.get("https://www.facebook.com/media/set/?set=pcb.BIG&type=1", () => {
+        mediaSetCalled = true;
+        return HttpResponse.html(mediaSetHtml(34));
+      }),
+    );
+    const post = await resolveFacebookDirect(groupLink());
+    expect(mediaSetCalled).toBe(false);
+    expect(post.media).toHaveLength(20);
+    expect(post.completeness).toBe("truncated");
+  });
 });

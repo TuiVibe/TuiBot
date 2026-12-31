@@ -11,6 +11,7 @@ TuiBot tải ảnh và video từ link công khai của **Facebook, Instagram, T
 Mỗi khi user nhắn link công khai được hỗ trợ trong group forum Telegram thuộc allowlist, TuiBot tải media về và đăng lại vào đúng topic, reply đúng tin nhắn chứa link.
 
 - Bot trả lời ngay `⏳ Đang tải nội dung...`, sau đó gửi ảnh/video kèm caption khi có metadata (`👤 người đăng`, `📝 nội dung tối đa 100 ký tự`, `🔗 link gốc`), rồi xoá tin nhắn đang tải.
+- Album có nhiều ảnh hơn giới hạn (tối đa 20 ảnh mỗi bài; tổng 20 mục cho cả tin nhắn có tối đa 3 link) sẽ được cắt bớt: bot gửi các mục đầu tiên kèm ghi chú ngắn (`📸 Bài này có nhiều ảnh/video hơn mức bot có thể gửi; bot đã gửi N mục đầu tiên.`) thay vì báo lỗi.
 - Nếu lỗi, bot hiện `❌ Không tải được nội dung.` kèm lý do ngắn.
 - Chỉ nội dung công khai (không đăng nhập/cookie); video chỉ gửi bằng URL tới 20 MiB. Không có database, không chống trùng: đăng lại link hoặc Telegram/Queue retry có thể gửi media lần nữa. Lệnh admin chỉ `/start`, `/help` trong chat riêng.
 - Runtime là **TypeScript + Cloudflare Workers Free + Queues**. Test, tạo tài nguyên, deploy và set webhook đều chạy trên **GitHub Actions**; không cần build local.
@@ -69,7 +70,7 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
 
 Muốn thêm group sau này: sửa `ALLOWED_CHAT_IDS` (cách nhau dấu phẩy, **không** dùng dấu chấm) rồi deploy lại. Group bị xoá khỏi allowlist sẽ bị bỏ qua nếu còn job trong Queue, không đăng ra ngoài allowlist.
 
-Giữ repository variables `ALLOW_PARTIAL=false` và `BROWSER_ENABLED=false` (Settings → Secrets and variables → Actions → Variables); bản Free public-only từ chối `BROWSER_ENABLED=true`. Thêm biến tùy chọn `AI_BLOCKED_USER_IDS` (các user ID Telegram dương, cách nhau dấu phẩy, ví dụ `123456789,987654321`) để bỏ qua hoàn toàn các user đó với mọi kích hoạt AI — họ vẫn tải media và dùng `/giavang` bình thường. Không tạo biến Queue ID: deploy tự tìm các tài nguyên cố định (Worker `tui-bot`, Queue `tui-bot-jobs` và `tui-bot-dlq`) và chuyền ID giữa các bước. Tạo GitHub **Environment** tên `production` với ít nhất một **required reviewer** — job `production` chờ cổng duyệt này.
+Giữ repository variable `BROWSER_ENABLED=false` (Settings → Secrets and variables → Actions → Variables); bản Free public-only từ chối `BROWSER_ENABLED=true`. Thêm biến tùy chọn `AI_BLOCKED_USER_IDS` (các user ID Telegram dương, cách nhau dấu phẩy, ví dụ `123456789,987654321`) để bỏ qua hoàn toàn các user đó với mọi kích hoạt AI — họ vẫn tải media và dùng `/giavang` bình thường. Không tạo biến Queue ID: deploy tự tìm các tài nguyên cố định (Worker `tui-bot`, Queue `tui-bot-jobs` và `tui-bot-dlq`) và chuyền ID giữa các bước. Tạo GitHub **Environment** tên `production` với ít nhất một **required reviewer** — job `production` chờ cổng duyệt này.
 
 ## Deploy bằng GitHub Actions
 

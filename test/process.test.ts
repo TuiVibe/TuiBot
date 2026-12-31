@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
-import { processJob, reportJobFailure } from "../src/jobs/process.ts";
-import { DOWNLOAD_FAILED_TEXT, limitationMessages } from "../src/telegram/client.ts";
-import type { LinkJob } from "../src/types.ts";
+import { processJob, reportJobFailure, capPostMedia } from "../src/jobs/process.ts";
+import { DOWNLOAD_FAILED_TEXT, limitationMessages, partialAlbumNotice } from "../src/telegram/client.ts";
+import { MAX_MEDIA_PER_JOB, MAX_MEDIA_PER_POST, perLinkMediaLimit } from "../src/lib/limits.ts";
+import type { LinkJob, ResolvedPost } from "../src/types.ts";
 import { network } from "./network.ts";
 import { testEnv } from "./test-env.ts";
 
@@ -133,5 +134,187 @@ describe("Queue job placeholder replacement", () => {
       method: "editMessageText",
       payload: { chat_id: CHAT_ID, message_id: 777, text: `${DOWNLOAD_FAILED_TEXT}\n${limitationMessages.retry_exhausted}` },
     }]);
+  });
+});
+
+describe("Album caps (partial albums are sent with a notice, never as an error)", () => {
+  function fbImageUrl(name: string): string {
+    return `https://scontent.xx.fbcdn.net/v/${name}.jpg?stp=dst-jpg_tt6&cstp=mx1366x2048&ctp=s1366x2048&oh=sig`;
+  }
+
+  function photoNode(id: string, index: number): object {
+    return {
+      deduplication_key: `dedup-${id}`,
+      media: {
+        __typename: "Photo",
+        is_playable: false,
+        image: { height: 640, width: 960, uri: fbImageUrl(`thumb-${index}`) },
+        viewer_image: { height: 2048, width: 1366, uri: fbImageUrl(`full-${index}`) },
+        id,
+      },
+    };
+  }
+
+  function albumHtml(count: number, nodeIndexes: number[], token?: string): string {
+    return [
+      '<meta property="og:title" content="Public Author">',
+      '<meta property="og:description" content="A public caption">',
+      `<script type="application/json">${JSON.stringify({
+        data: {
+          attachments: [{
+            ...(token ? { mediaset_token: token } : {}),
+            all_subattachments: { count, nodes: nodeIndexes.map((index) => photoNode(`100${index}`, index)) },
+          }],
+        },
+      })}</script>`,
+    ].join("");
+  }
+
+  function imageProbe() {
+    const requested: string[] = [];
+    const handler = http.all(/https:\/\/scontent\.xx\.fbcdn\.net\/v\/full-\d+\.jpg/, ({ request }) => {
+      expect(request.method).toBe("HEAD");
+      requested.push(new URL(request.url).pathname);
+      return new HttpResponse(null, { status: 200, headers: { "content-type": "image/jpeg", "content-length": "4096" } });
+    });
+    return { requested, handler };
+  }
+
+  function captureTelegram(calls: { method: string; payload: Record<string, any> }[]) {
+    return [
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendMessage`, async ({ request }) => {
+        calls.push({ method: "sendMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: { message_id: 1002 } });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendMediaGroup`, async ({ request }) => {
+        const payload = await request.json() as Record<string, any>;
+        calls.push({ method: "sendMediaGroup", payload });
+        return HttpResponse.json({ ok: true, result: (payload.media as unknown[]).map((_, index) => ({ message_id: 1010 + index })) });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/deleteMessage`, async ({ request }) => {
+        calls.push({ method: "deleteMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: true });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/editMessageText`, async ({ request }) => {
+        calls.push({ method: "editMessageText", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+      }),
+    ];
+  }
+
+  it("caps a Facebook album larger than the per-post limit and sends the first 20 photos with a notice", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const probes = imageProbe();
+    let mediaSetCalled = false;
+    network.use(
+      http.get(SOURCE, () => HttpResponse.html(albumHtml(34, Array.from({ length: 25 }, (_, position) => position + 1), "pcb.BIG"))),
+      http.get("https://www.facebook.com/media/set/?set=pcb.BIG&type=1", () => { mediaSetCalled = true; return HttpResponse.html("<html></html>"); }),
+      http.get("https://facebed.com/share/p/1DemoFbPost/", () => new HttpResponse(null, { status: 404 })),
+      probes.handler,
+      ...captureTelegram(calls),
+    );
+
+    await processJob(testEnv, job());
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "sendMediaGroup", "sendMediaGroup", "deleteMessage"]);
+    expect(calls[0]!.payload).toMatchObject({
+      chat_id: CHAT_ID,
+      message_thread_id: 42,
+      text: partialAlbumNotice(MAX_MEDIA_PER_POST),
+    });
+    expect(probes.requested).toHaveLength(MAX_MEDIA_PER_POST);
+    expect(probes.requested[0]).toBe("/v/full-1.jpg");
+    expect(probes.requested).not.toContain("/v/full-21.jpg");
+    expect(mediaSetCalled).toBe(false);
+    const groups = calls.filter((call) => call.method === "sendMediaGroup");
+    expect(groups.map((call) => (call.payload.media as unknown[]).length)).toEqual([10, 10]);
+    expect(groups[0]!.payload.reply_parameters).toEqual({ message_id: 555, allow_sending_without_reply: true });
+    expect(groups[0]!.payload.media[0]).toMatchObject({ type: "photo", media: fbImageUrl("full-1") });
+    expect(groups[0]!.payload.media[0].caption).toContain("👤 Public Author");
+    expect(groups[0]!.payload.media[1].caption).toBeUndefined();
+    expect(groups[1]!.payload.media[9]).toMatchObject({ type: "photo", media: fbImageUrl("full-20") });
+    expect(calls[3]!.payload).toEqual({ chat_id: CHAT_ID, message_id: 777 });
+  });
+
+  it("sends the photos a truncated album exposes with a notice instead of failing", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const probes = imageProbe();
+    network.use(
+      http.get(SOURCE, () => HttpResponse.html(albumHtml(9, [1, 2]))),
+      http.get("https://facebed.com/share/p/1DemoFbPost/", () => new HttpResponse(null, { status: 404 })),
+      probes.handler,
+      ...captureTelegram(calls),
+    );
+
+    await processJob(testEnv, job());
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "sendMediaGroup", "deleteMessage"]);
+    expect(calls[0]!.payload.text).toBe(partialAlbumNotice(2));
+    expect(probes.requested).toHaveLength(2);
+    expect(calls[1]!.payload.media).toHaveLength(2);
+  });
+
+  it("shares the job media allowance across the links of one message", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const probes = imageProbe();
+    const second = "https://www.facebook.com/share/p/1DemoFbPost2/";
+    network.use(
+      http.get(SOURCE, () => HttpResponse.html(albumHtml(12, Array.from({ length: 12 }, (_, position) => position + 1)))),
+      http.get(second, () => HttpResponse.html(albumHtml(12, Array.from({ length: 12 }, (_, position) => position + 1)))),
+      probes.handler,
+      ...captureTelegram(calls),
+    );
+
+    await processJob(testEnv, job({
+      links: [
+        { originalUrl: SOURCE, canonicalUrl: SOURCE, kind: "photo_post", provider: "facebook", position: 0 },
+        { originalUrl: second, canonicalUrl: second, kind: "photo_post", provider: "facebook", position: 1 },
+      ],
+    }));
+
+    const perLink = perLinkMediaLimit(2);
+    expect(perLink).toBe(10);
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "sendMediaGroup", "sendMessage", "sendMediaGroup", "deleteMessage"]);
+    expect(calls[0]!.payload.text).toBe(partialAlbumNotice(perLink));
+    expect(calls[2]!.payload.text).toBe(partialAlbumNotice(perLink));
+    expect((calls[1]!.payload.media as unknown[]).length).toBe(perLink);
+    expect((calls[3]!.payload.media as unknown[]).length).toBe(perLink);
+    expect(probes.requested).toHaveLength(perLink * 2);
+  });
+
+  it("caps media candidates and produces a notice only when capped or truncated", () => {
+    const link = { originalUrl: SOURCE, canonicalUrl: SOURCE, kind: "photo_post" as const, provider: "facebook" as const, position: 0 };
+    const media = Array.from({ length: MAX_MEDIA_PER_POST + 5 }, (_, index) => ({
+      url: fbImageUrl(`full-${index + 1}`),
+      kind: "image" as const,
+      sourceField: "og:image" as const,
+    }));
+    const base: ResolvedPost = { link, media, completeness: "complete" };
+
+    const under = capPostMedia({ ...base, media: media.slice(0, 3) }, MAX_MEDIA_PER_POST);
+    expect(under.notice).toBeUndefined();
+    expect(under.post.media).toHaveLength(3);
+
+    const atLimit = capPostMedia({ ...base, media: media.slice(0, MAX_MEDIA_PER_POST) }, MAX_MEDIA_PER_POST);
+    expect(atLimit.notice).toBeUndefined();
+    expect(atLimit.post.media).toHaveLength(MAX_MEDIA_PER_POST);
+
+    const over = capPostMedia(base, MAX_MEDIA_PER_POST);
+    expect(over.post.media).toHaveLength(MAX_MEDIA_PER_POST);
+    expect(over.notice).toBe(partialAlbumNotice(MAX_MEDIA_PER_POST));
+
+    const truncated = capPostMedia({ ...base, media: media.slice(0, 2), completeness: "truncated" }, MAX_MEDIA_PER_POST);
+    expect(truncated.post.media).toHaveLength(2);
+    expect(truncated.notice).toBe(partialAlbumNotice(2));
+  });
+
+  it("derives the per-link allowance from the shared job budget", () => {
+    expect(MAX_MEDIA_PER_POST).toBe(20);
+    expect(MAX_MEDIA_PER_JOB).toBe(20);
+    expect(perLinkMediaLimit(1)).toBe(20);
+    expect(perLinkMediaLimit(2)).toBe(10);
+    expect(perLinkMediaLimit(3)).toBe(6);
+    expect(perLinkMediaLimit(4)).toBe(5);
+    expect(perLinkMediaLimit(50)).toBe(1);
   });
 });

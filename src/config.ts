@@ -9,7 +9,6 @@ import {
 export interface RuntimeConfig {
   allowedChats: ReadonlySet<string>;
   adminUserId: number;
-  allowPartial: boolean;
   facebedOrigin: string;
   ai: AiRuntimeConfig;
 }
@@ -27,7 +26,6 @@ export function runtimeConfig(env: Env): RuntimeConfig {
   return {
     allowedChats: parseChatIds(env.ALLOWED_CHAT_IDS),
     adminUserId,
-    allowPartial: env.ALLOW_PARTIAL === "true",
     facebedOrigin: new URL(env.FACEBED_BASE_URL || "https://facebed.com").origin,
     ai: aiRuntimeConfig(env),
   };
