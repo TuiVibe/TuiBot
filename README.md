@@ -1,50 +1,59 @@
 # TuiBot
 
-TuiBot reads supported public **Facebook, Instagram, Threads and TikTok** links from allowed Telegram forum groups, resolves photos/videos through ordered public resolver fallbacks, and publishes media into the **same Telegram topic** using `message_thread_id`. Existing X/Twitter support through FxEmbed remains available.
+TuiBot downloads photos and videos from public **Facebook, Instagram, Threads and TikTok** links posted in allowed Telegram forum groups, and publishes the media into the **same topic**, replying to the link message. Existing X/Twitter support through FxEmbed remains available as an extra.
 
-Runtime: **TypeScript + Cloudflare Workers Free + Queues**. There is **no D1/KV database**. Installation, tests, build, provisioning, deployment and webhook setup run **entirely in GitHub Actions**. You do not need Node, npm, Wrangler or a local build on your computer.
+- **Tiếng Việt:** [docs/README.vi.md](docs/README.vi.md)
+- **Performance and module rules:** [docs/performance.md](docs/performance.md), [AGENTS.md](AGENTS.md)
+- **Live acceptance checklist:** [docs/acceptance.md](docs/acceptance.md)
 
-## What is supported
+## What it does
 
-- **Facebook:** `facebook.com/share/<short-code>/`, `facebook.com/share/p/...`, `share/r/...`, `share/v/...`, public posts, reels, `/watch/?v=...`, `story.php?story_fbid=<pfbid...|numeric>&id=<owner>` (tracking `post_id`/`ref` removed, no trailing slash on `.php` routes), group permalink/post links (`/groups/<gid>/permalink/<post>/`, `/groups/<gid>/posts/<post>/`), group feed links (`/groups/<gid>/?multi_permalinks=<post>`), all canonicalized to `/posts/`. Resolver order: **direct public Facebook HTML → Facebed**. The direct scraper fetches the public page with the transparent `TuiBot/1.0` UA (no cookies/login): it parses `all_subattachments` scoped to the main post's id (so albums from embedded/related posts are ignored) and follows the public `media/set` page + full-resolution CDN variant when a photo album exceeds the HTML's first five nodes; it extracts native progressive video MP4 URLs from `browser_native_hd_url`/`browser_native_sd_url` matched to the requested reel/video id or the main post's video attachment while ignoring unrelated videos, and uses Facebook's public `og:image` (upgraded to full resolution using `cstp`/`ctp`) for single-photo, removed or restricted posts (dropping the unavailable notice from captions). Facebed is used only when direct scraping fails or the album is truncated. Video probing tries HD first, uses it when it fits Telegram's 20 MiB direct-URL limit, otherwise tries SD; if neither fits, the clear `too_large` error is reported.
-- **Instagram:** `instagram.com/p/<code>/`, `/reel/<code>/`, `/tv/<code>/`, `instagram.com/<user>/p/<code>/` and `/stories/<user>/<id>/`. Resolver order: **direct public Instagram HTML → OGInstagram → InstagramFix**. The direct scraper only accepts a confirmed single FEED photo from the public page's Open Graph metadata (`og:image` whose `efg` tag is `FEED`); `CAROUSEL_ITEM` and `CLIPS` previews expose only one thumbnail/cover, so they fall back to OGInstagram (caption/stats cleaned, carousel pages `/p/<code>/?img_index=N` up to 20 items) and then InstagramFix (including public direct `/images/<code>/<n>` endpoints when its embed page is login-restricted).
-- **Threads:** `threads.com/@<user>/post/<code>`, `threads.net/@<user>/post/<code>`, `/t/<code>` and `/share/<code>`. Resolver order: **direct public Threads HTML → FzThreads (`fzthreads.com`, then `l.fzthreads.com`) → ViewThreads**. The direct scraper parses the post's JSON payload (`data.media`) and extracts image, video and carousel candidates (largest image candidate, MP4 video versions) with the post caption/author. When Threads serves a geo-blocked/login/error page without media data, FzThreads is tried next; ViewThreads is last-resort (often only the first image).
-- **TikTok:** `tiktok.com/@<user>/video/<id>`, `/@<user>/photo/<id>`, `/t/<code>`, `/v/<id>.html` and `vm.tiktok.com`/`vt.tiktok.com` short links. Fallback order: **FxTikTok (`tnktok.com`) → EmbedEZ (`tiktokez.com`)**. FxTikTok returns Telegram-compatible H.264 MP4 under 20 MiB for videos and photo-slideshow images; EmbedEZ domain-swap is the fallback. EmbedEZ does not support Facebook, Instagram or Threads.
-- **X/Twitter (existing):** `x.com/<user>/status/<id>`, `twitter.com/<user>/status/<id>`, `/i/web/status/<id>`, including `/photo/1` and `/video/1` suffixes, via the FxTwitter/FxEmbed API v2. BetterTwitFix is Twitter/X-focused and is not needed for the four requested providers.
-- A message can contain up to three distinct links in `text`/`caption` or a `text_link` entity.
-- Up to 10 photos per Facebed result; Facebed's `contains 4+ images` marker (in `og:site_name` or other metadata) now marks an album truncated, and the direct fallback can recover the complete album when the public Facebook page exposes it. Telegram media groups are sent in batches of 10. OGInstagram/InstagramFix enumeration is capped at 20 media items per post, FzThreads at 20, and TikTok slideshow pages at 50.
-- Where available, the resolver's author and post text become a concise friendly caption: `👤 <author>`, `📝 <post text>` (post text is limited to 100 characters before an optional `...`), and `🔗 <source link>` at the end. HTML entities in metadata are decoded before display. Missing metadata is omitted rather than replaced by placeholder text. Photo albums caption the first item; video captions use Telegram's 1024-character limit while retaining the source link. InstagramFix currently often exposes an author handle but no description; that section is omitted when empty.
-- Photo/video replies use the original link message's ID while keeping the correct forum topic. `allow_sending_without_reply` lets publishing finish normally if that original comment has since been deleted, rather than fabricating a reply to another comment.
-- On a valid group link, the bot immediately replies with `⏳ Đang tải nội dung...`; once media is ready, the actual media is sent as a reply to the original comment and the loading placeholder is deleted. If loading fails, the placeholder is edited into the error `❌ Không tải được nội dung.` with details. If Queue retries are exhausted (`max_retries: 3`), the last delivery also edits the placeholder into the error instead of leaving it loading. If the loading reply itself could not be sent, the media job still runs without it. A link on a Facebook, Instagram, Threads, TikTok or X/Twitter host that is not supported or cannot be resolved gets an immediate `❌ Không tải được nội dung.` reply instead of silence.
-- Public story links on Facebook or Instagram are accepted **best-effort** when the resolver exposes actual image/video metadata. Story support still needs a real public, unexpired sample for acceptance.
-- Private admin: `/start` and `/help` only. `/status`, `/retry` and `/cancel` are removed because no job history is stored.
+- When a member posts a supported public link in an allowlisted forum group, the bot immediately replies `⏳ Đang tải nội dung...`, then sends the photo(s)/video(s) as a reply to that same message in the same topic.
+- Caption when metadata is available: `👤 <author>`, `📝 <post text up to 100 characters>...`, `🔗 <source link>`. Missing parts are omitted.
+- Success deletes the loading placeholder. Failure edits it (or replies) with `❌ Không tải được nội dung.` plus a short reason. If the source comment was deleted, media is still sent normally instead of creating a fake reply.
+- Runtime: **TypeScript + Cloudflare Workers Free + Cloudflare Queues**. There is **no D1/KV database**, no job history, no dedupe and no exactly-once delivery: the same Telegram/Queue retry or a repost can publish the same media again.
+- Everything — install, tests, build, provisioning, deployment and webhook setup — runs in **GitHub Actions**. No local Node/npm/Wrangler/build is required.
 
-### Intentional limits
+### Supported links and resolver order
 
-- **No dedupe and no exactly-once delivery.** There is no database, cache or other storage of processed links/jobs. The same Telegram update delivered twice, a post retried by Telegram, or a Queue retry can publish media again. Telegram and Cloudflare Queue are at-least-once; do not use this build where duplicates are unacceptable.
-- If a Queue job contains several links and media was already attempted for an earlier link, a later retryable error is reported in the topic instead of retrying the whole job. This limits (but cannot eliminate) duplicate media.
-- A malformed or unavailable link reports a limitation in its topic. Facebed, OGInstagram, InstagramFix, FzThreads, ViewThreads, FxTikTok, EmbedEZ and FxEmbed are non-SLA third-party network dependencies.
-- **No Facebook/Instagram/Threads/TikTok/X login, cookies, `fb_dtsg` or private GraphQL endpoints.** No bypass for private/friends-only, age-restricted, CAPTCHA, private chats or expired stories. Services that redirect to a login wall are treated as unavailable; the Facebook direct fallback only reads publicly served HTML and never supplies authentication.
-- Facebed only exposes four `og:image` entries for larger albums. By default a detected partial album is **not sent** unless the direct public Facebook fallback recovers the complete album. `ALLOW_PARTIAL=true` allows a partial album only after a clear warning has been posted in the same topic. InstagramFix may expose fewer carousel items than the original post. OGInstagram, FzThreads and FxTikTok are also third-party services with per-request and per-gallery limits.
-- A video is sent to Telegram by direct URL only when its HEAD probe reports **20 MiB or less**, with a compatible MIME type. A known video up to 50 MiB is prevalidated. Large multipart streaming is **disabled in this first version**: unknown lengths and videos above 20 MiB produce an explicit limit rather than RAM buffering or ambiguous duplicate retries.
-- There is no FFmpeg/DASH transcode/merge on Workers Free. No promise that every public URL, album over four images, Instagram/Threads/TikTok carousel item or best-possible original video will be available.
+| Provider | Accepted URLs (public) | Resolver order (first success wins) |
+| --- | --- | --- |
+| **Facebook** | `/share/<code>/`, `/share/p/...`, `/share/r/...`, `/share/v/...`, posts, reels, `/watch/?v=...`, `story.php?story_fbid=<pfbid or numeric>&id=<owner>`, `/groups/<gid>/permalink/<post>/`, `/groups/<gid>/posts/<post>/`, `/groups/<gid>/?multi_permalinks=<post>` | Direct public HTML → Facebed |
+| **Instagram** | `/p/<code>/`, `/reel/<code>/`, `/tv/<code>/`, `/<user>/p/<code>/`, `/stories/<user>/<id>/` | Direct public single photo → OGInstagram → InstagramFix |
+| **Threads** | `/@<user>/post/<code>`, `/t/<code>`, `/share/<code>` | Direct public JSON → FzThreads → `l.fzthreads.com` → ViewThreads |
+| **TikTok** | `/@<user>/video/<id>`, `/@<user>/photo/<id>`, `/t/<code>`, `/v/<id>.html`, `vm.tiktok.com` / `vt.tiktok.com` | FxTikTok → EmbedEZ |
+| **X/Twitter (extra)** | `/status/<id>`, `/i/web/status/<id>`, `/photo/1`, `/video/1` | FxEmbed API v2 |
 
-## One-time GitHub configuration
+- Up to 3 distinct links per message.
+- Facebook direct scraping reads only public HTML (`TuiBot/1.0` UA, no cookies/login), scopes albums/videos to the main post id, and recovers complete albums through the public `media/set` page. Facebed is only the fallback.
+- Instagram direct accepts only a confirmed single FEED photo; carousels/reels fall back to OGInstagram/InstagramFix. Threads and TikTok fallback services are third-party public resolvers.
+- **Limits:** no login/cookie/private GraphQL/CAPTCHA bypass; removed or restricted posts may only expose a public `og:image` preview. Video is sent by direct URL only when its probed size is **≤ 20 MiB** (HD tried before SD); videos above 20 MiB and unknown-length large videos are rejected with a clear limit message. There is no FFmpeg/DASH transcode/merge, no multipart upload above the URL limit, and no SLA for third-party resolvers.
+- Admin commands are private `/start` and `/help` only. There is no `/status`, `/retry` or `/cancel` because no job state is stored.
 
-### 1. Add exactly these six repository secrets
+## One-time setup
 
-Go to **Settings → Secrets and variables → Actions → Secrets**:
+### 1. Prepare Telegram
 
-| Name | Required value |
+1. Create the bot with **@BotFather** and copy its token.
+2. Add the bot to your Telegram **forum group** and allow it to send messages/media. Either disable **Group Privacy** (`/setprivacy`), or make the bot an administrator with permission to read and send messages. Remove/re-add the bot if group permissions look stale.
+3. Note your numeric **admin user ID** (not a username or group ID) and each allowed group's chat ID (negative numeric ID such as `-1001234567890`).
+
+### 2. Add six repository secrets
+
+In GitHub: **Settings → Secrets and variables → Actions → Secrets → New repository secret**. Enter each of these exactly:
+
+| Secret | Value to enter |
 | --- | --- |
-| `CLOUDFLARE_API_TOKEN` | A dedicated token authorized to the Cloudflare account with **Workers Scripts Edit and Queues Edit**; not a global key. D1 Edit is no longer needed. |
-| `CLOUDFLARE_ACCOUNT_ID` | The numeric/alphanumeric Cloudflare account identifier |
-| `TELEGRAM_BOT_TOKEN` | Token created by BotFather |
-| `TELEGRAM_WEBHOOK_SECRET` | Independently generated random secret, 1–256 characters from `A-Z a-z 0-9 _ -`, **not** the bot token |
-| `TELEGRAM_ADMIN_ID` | Your positive numeric Telegram **user ID**, not a username, display name, group ID or `sender_chat.id` |
-| `ALLOWED_CHAT_IDS` | Comma-separated numeric IDs of allowed Telegram groups/supergroups, e.g. `-1001234567890,-1009876543210`; spaces/newlines around commas, trailing commas and duplicates are ignored (1–200 IDs); kept as a GitHub and Cloudflare secret |
+| `CLOUDFLARE_API_TOKEN` | Dedicated Cloudflare API token with **Workers Scripts: Edit** and **Queues: Edit** (D1 Edit is not needed). Do not use a global API key. |
+| `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID (Workers & Pages overview / dashboard URL). |
+| `TELEGRAM_BOT_TOKEN` | Bot token from BotFather. |
+| `TELEGRAM_WEBHOOK_SECRET` | Your own random password: 1–256 characters from `A-Z a-z 0-9 _ -`. **Not** the bot token. Telegram does not issue this; you generate it. |
+| `TELEGRAM_ADMIN_ID` | Your positive numeric Telegram **user ID** (not a username, group ID or `sender_chat.id`). |
+| `ALLOWED_CHAT_IDS` | One or more allowed group/supergroup IDs, comma-separated, e.g. `-1001234567890,-1009876543210`. 1–200 IDs. Spaces/newlines around commas, trailing commas and duplicates are ignored; every ID must be a valid negative numeric Telegram chat ID. |
 
-`TELEGRAM_WEBHOOK_SECRET` is **your own independently generated password**, not a value Telegram issues. In Windows PowerShell, generate 32 cryptographically random bytes and convert them to a 43-character Base64URL secret:
+All six are **Secrets** — never put them in workflow YAML, variables or commits.
+
+Generate `TELEGRAM_WEBHOOK_SECRET` in Windows PowerShell:
 
 ```powershell
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -54,87 +63,66 @@ $rng.Dispose()
 [Convert]::ToBase64String($bytes).TrimEnd("=").Replace("+", "-").Replace("/", "_")
 ```
 
-Run this locally and paste the result only into the GitHub Actions secret. This is secret generation, not a local build/test. Do not reuse the printed public example or your bot token. A new random value can be created later for rotation; run a protected deployment afterward so the Worker and webhook stay in sync.
+Optional: set secrets with GitHub CLI instead of the web UI (interactive prompt; the value is not stored in shell history):
 
-### 2. Add deployment variables
+```bash
+gh secret set CLOUDFLARE_API_TOKEN --repo <owner>/<repo>
+gh secret set CLOUDFLARE_ACCOUNT_ID --repo <owner>/<repo>
+gh secret set TELEGRAM_BOT_TOKEN --repo <owner>/<repo>
+gh secret set TELEGRAM_WEBHOOK_SECRET --repo <owner>/<repo>
+gh secret set TELEGRAM_ADMIN_ID --repo <owner>/<repo>
+gh secret set ALLOWED_CHAT_IDS --repo <owner>/<repo>
+```
 
-In the **Variables** tab, set `ALLOW_PARTIAL=false`. Leave `BROWSER_ENABLED=false` as is: it is explicitly disabled by CI. Do **not** put `ALLOWED_CHAT_IDS` here—it is one of the protected secrets above.
+To allow another group later: update `ALLOWED_CHAT_IDS` (comma-separated; no dot separator) and redeploy. A removed group's queued job is ignored instead of posting outside the allowlist.
 
-Queue-ID variables are optional. Each deployment discovers reserved Queues in the configured Cloudflare account and forwards their IDs through `GITHUB_ENV`; Bootstrap does not require write access to GitHub repository variables. Optional `CLOUDFLARE_WORKER_URL` is the only origin override; it must be an existing custom HTTPS origin for the same worker. Omit it to use `https://tui-bot.<your-account-subdomain>.workers.dev`.
+### 3. Add variables and set the production approval gate
 
-For the standard workers.dev URL, the Cloudflare account must already have a workers.dev subdomain. Bootstrap reads the verified subdomain via Cloudflare API; it never guesses yours. If no subdomain exists, create one at the Workers/workers.dev page in Cloudflare Dashboard, then rerun Bootstrap.
+- In **Settings → Secrets and variables → Actions → Variables**, set `ALLOW_PARTIAL=false`. Leave `BROWSER_ENABLED=false` — the public-only Free build rejects `true`. Optional `CLOUDFLARE_WORKER_URL` overrides the worker origin with an existing custom HTTPS origin for the same Worker.
+- Do **not** create Queue ID variables manually: deployment discovers reserved Cloudflare resources and forwards their IDs between steps. Reserved names: Worker `tui-bot`, Queues `tui-bot-jobs` and `tui-bot-dlq`. An old D1 database is no longer bound or migrated and can be removed separately in Cloudflare if unused.
+- Create a GitHub **Environment** named `production` and add at least one **required reviewer**. This approval is the deployment gate and must not be skipped. The workflows need only `contents: read`; no personal PAT or repository-variable write access is required.
+- For the default `https://tui-bot.<account-subdomain>.workers.dev` URL, the Cloudflare account must already have a workers.dev subdomain (create one in the Cloudflare dashboard if missing).
 
-Reserved Cloudflare resources: Worker `tui-bot`, Queues `tui-bot-jobs` and `tui-bot-dlq`. These names are located/created idempotently in the configured account. A configured resource ID that does not match the reserved resource aborts setup; credentials and existing resources are not automatically deleted. An old D1 database such as `tui-bot` from the earlier build is no longer bound or migrated; it is not deleted automatically and may be removed manually in Cloudflare after you decide not to keep its history.
+## Deploy with GitHub Actions
 
-### 3. Protect production and configure Telegram
+There is no local build/deploy step. Push the reviewed code to **`main`** and drive everything from GitHub Actions (or `gh` CLI).
 
-- Create GitHub Environment **`production`** and add a required reviewer. This approval is the deployment gate; it is not optional.
-- The workflow needs only GitHub `contents:read`, not a personal PAT or write access to repository variables. Cloudflare Queue IDs are read through the configured Cloudflare API token and forwarded between workflow steps.
-- Create the Telegram bot in BotFather, add it to the forum group and allow it to post media/messages. Either disable **Group Privacy** with `/setprivacy` so ordinary member URLs are visible, or make the bot an administrator with permission to read/send messages; remove/re-add the bot if an existing group configuration is stale.
-- Save your numeric admin user ID and the group's chat ID from Telegram messages you control. Private admin commands only work when the sender/user/private chat are all the configured ID; group admin status does not grant TuiBot admin access.
+### First deployment (Bootstrap)
 
-## Start the bot without local tools
+1. Push code to `main` and wait for **Validate TuiBot on GitHub Actions** to pass (pinned packages, TypeScript check, Workers Vitest, workflow rehearsals, Wrangler dry-run; unit tests mock all outbound network and need no production secrets).
+2. Open **Actions → Bootstrap TuiBot from GitHub → Run workflow**, select branch `main`, run it. This first run is the only one meant to create missing reserved Queue resources.
+3. Open the run and **approve the protected `production` environment** when prompted.
+4. The pipeline validates secret formats and checks the Telegram bot with `getMe`, locates/creates `tui-bot-jobs` and `tui-bot-dlq`, generates `wrangler.generated.json`, uploads a not-yet-live Worker version with its secrets, activates that exact version at 100%, deploys the workers.dev route, checks `/healthz`, registers `https://…/telegram/webhook` with `allowed_updates=["message"]`, and checks `getWebhookInfo`.
+5. After the workflow is green, post a supported public link in an allowlisted forum group. It should reply with the loading placeholder, then media in the same topic replying to the link, then remove the placeholder.
 
-1. Commit/push the reviewed code to **`main`** (the working history in this project intentionally uses no separate branch).
-2. Wait for **Validate TuiBot on GitHub Actions** to pass. It installs pinned packages, type-checks, tests in the Workers runtime and performs a Wrangler dry-run. No actual Facebook or Telegram credentials are required for unit tests and outbound network is mocked.
-3. Run **Actions → Bootstrap TuiBot from GitHub → Run workflow** from `main`.
-4. Approve the protected `production` deployment. The pipeline validates secret names/format and bot authentication first; then discovers/provisions reserved Queues, passes their non-secret IDs between steps, generates `wrangler.generated.json`, uploads a non-live version, maps secrets and activates the returned version ID using `versions deploy <version_id>@100% -y`.
-5. It obtains the verified URL, waits briefly for `/healthz`, sets `https://…/telegram/webhook` with `allowed_updates=["message"]`, then checks `getWebhookInfo`.
-6. Post a supported public link in the test group. Media must appear in that original topic, not an unassociated group message. Repeating the same link is intentionally processed again; this build has no dedupe.
+### Subsequent updates and manual deploys
 
-The standard **Build and deploy production** workflow on `main` only locates existing resources; it does not create arbitrary resources. The one-time **Bootstrap** workflow explicitly permits creation. Concurrent production updates are serialized, never cancelled midway. All third-party Actions are pinned by reviewed commit hashes; Dependabot proposes updates instead of silently moving action revisions.
+- Push any reviewed change to **`main`**. **Validate TuiBot on GitHub Actions** runs, then **Build and deploy production** runs automatically on push and waits for the `production` environment approval. On push it only locates existing Queue resources.
+- To redeploy without a code change: **Actions → Build and deploy production → Run workflow** on `main` (keep the `provision` input enabled — it is required for manual dispatch and also lets the run create missing reserved Queue resources), then approve.
+- Production runs are serialized (`concurrency: tuibot-production`) and never cancelled midway. All third-party Actions are pinned to reviewed commit hashes; Dependabot proposes updates.
 
-## Live checks and support boundary
+## Verify, operate and troubleshoot
 
-Unit tests on a GitHub runner simulate Queue and external HTTP. They are **not** evidence that Facebook/Facebed accepts requests from Cloudflare. Use `docs/acceptance.md` to verify a real deployment in the test group:
+- **Check CI/deploy with CLI:** `gh run list`, `gh run view <run-id> --log`, or `gh run watch <run-id>`.
+- **Diagnose a link in production:** run **Actions → Read-only production diagnostics → Run workflow** with the optional `facebook_link` input. It reports Telegram webhook status, calls the secret-protected `/diag/facebook` route on the deployed Worker, runs the Worker's `resolveMedia` + silent self-cleaning `publishPost` check, and performs supplementary runner-side media checks.
+- **Rotate a secret/token/admin ID:** change the GitHub secret and redeploy with approval. Revoke a compromised bot token in BotFather. Secrets never belong in workflow YAML.
+- **Rollback:** use Cloudflare Dashboard deployment/version rollback for `tui-bot`, then verify `/healthz` and `getWebhookInfo`.
+- **Limits/duplicates:** no dedupe and no exactly-once. Re-posting a link or a Telegram/Queue redelivery can send the same media again. Queue retries (`wrangler.template.jsonc`) only re-run jobs that have not sent media yet. Each job can process up to three links.
+- **Performance rules:** read [docs/performance.md](docs/performance.md) and [AGENTS.md](AGENTS.md). Minification is enabled in `wrangler.template.jsonc`; image probes use bounded concurrency 4; Telegram remote-media sends allow 90 s with a single attempt; the webhook never resolves media.
+- **Acceptance evidence:** follow [docs/acceptance.md](docs/acceptance.md) for real-group checks; unit tests on a GitHub runner simulate HTTP and do not prove live third-party availability.
 
-- Photo share `https://www.facebook.com/share/p/1DemoFbPost/` resolves three JPEGs and sends an album into the original thread. Confirm in Facebook that the original album actually contains those images.
-- Reel share `https://www.facebook.com/share/r/1DemoFbReel/` resolves a current, valid MP4, with visible/audible playback and the best accessible candidate Facebed provides. Caches and signed URLs expire; repeat a live source check rather than assuming the original probe's bytes are permanent.
-- **Instagram:** post/reel published through OGInstagram with InstagramFix fallback. Confirm OGInstagram carousel items and caption, InstagramFix fallback for a login-restricted embed, and failure replies for unavailable/private links.
-- **Threads:** public image, video and mixed video galleries through FzThreads; ViewThreads only as last-resort fallback. Confirm media order, caption without engagement-stat lines, and reply/topic routing.
-- **TikTok:** a public video and a public photo slideshow through FxTikTok, with EmbedEZ fallback. Confirm MP4 playback, slideshow image order, and `too_large`/unavailable failure replies.
-- **X/Twitter:** a public photo tweet and a public video tweet resolve through the FxEmbed API, publish the photos/video and include the source link. Confirm the selected video is the highest compatible MP4 exposed by FxEmbed.
-- Repeated webhook/update and same-link reposts can produce duplicate media by design; observe the original topic routing for more than one topic. Do not report this build as duplicate-free.
-- Supply a public, unexpired sample story to validate story behavior. Do not claim story support verified without it.
-- Review Cloudflare request/CPU/subrequest/Queue usage and Facebed errors before opening more groups. Free quotas are finite, not an uptime guarantee.
+## Implementation map
 
-## Operations
+- `src/index.ts` — health, secret-protected `/diag/facebook`, authenticated Telegram webhook, Queue consumer.
+- `src/config.ts`, `src/links.ts`, `src/types.ts` — env/allowlist parsing, social URL recognition/canonicalization, shared types.
+- `src/jobs/process.ts` — one Queue job: links → resolvers → media probe → Telegram publish (no D1/claim/outcome).
+- `src/lib/` — dependency-free helpers: `util.ts`, `html.ts`, `json.ts`, `text.ts`, `host.ts`, `concurrency.ts`.
+- `src/sources/` — shared resolver infrastructure: `metadata.ts`, `shared.ts`, `media-url.ts`, `video-policy.ts`.
+- `src/resolver/` — provider resolvers and `index.ts` fallback chains.
+- `src/media/probe.ts` — media type/size validation, bounded-concurrency photo probes and HD→SD video selection.
+- `src/telegram/` — `client.ts`, `presentation.ts` (caption/reply fields), `publisher.ts` (placeholder, replies, albums/videos, edit/delete).
+- `scripts/ci/`, `.github/workflows/` — GitHub-only validation, resource discovery, deploy, webhook verification and diagnostics.
+- `test/`, `test-ci/` — Workers Vitest and deployment rehearsal tests with mocked network/Queues.
+- [docs/performance.md](docs/performance.md) — performance bottlenecks, module grouping and regression rules; [docs/acceptance.md](docs/acceptance.md) — live checks.
 
-- **Rotate a token/secret/admin ID:** replace its value in GitHub secrets and approve a production deployment. Do not insert secrets in workflow YAML. Revoke the old bot token in BotFather if compromised.
-- **Diagnose one Facebook link:** run the `Read-only production diagnostics` workflow with `facebook_link`; it reports Telegram status, direct HTML/Facebed/Telegram checks and calls the secret-protected `/diag/facebook` Worker route which shows exactly what the deployed Worker resolves (test media is sent silently to the allowlisted group and deleted immediately).
-- **No job operations:** there is no stored job ID, `/status`, `/retry` or `/cancel`. Re-post a link to process it again (duplicates possible). Queue retries are controlled by Cloudflare Queue consumer configuration in `wrangler.template.jsonc` and the Worker only retries a job when processing has not sent any media yet.
-- **Rollback:** use Cloudflare Dashboard's deployment/version rollback for `tui-bot`, then validate origin and `getWebhookInfo`. There are no D1 migrations in this build.
-- **Change an allowlist:** modify `ALLOWED_CHAT_IDS` (comma-separated negative group IDs, e.g. `-1001234567890,-1009876543210`) and redeploy. A removed group's queued job is ignored instead of posting to an unallowed destination.
-- **Change concurrency:** inspect queue consumer parameters in `wrangler.template.jsonc`; measured Free CPU/subrequest budgets matter more than raw throughput. Image probes use bounded concurrency (4) and Wrangler minification is enabled; see `docs/performance.md` for bottleneck details and rules to avoid regressions.
-
-## Implementation references
-
-- `src/index.ts`: authenticated webhook, Queue consumer, scoped private `/start`/`/help`, secret-protected `/diag/facebook`.
-- `src/config.ts`, `src/links.ts`, `src/types.ts`: runtime config parsing, social URL detection/canonicalization, shared types.
-- `src/jobs/process.ts`: direct Queue job processing; no job storage, claims, outcomes or cron cleanup.
-- `src/lib/`: dependency-free helpers (`util.ts` errors/timeouts/bounded reads/HMAC cache, `html.ts` one-pass Open Graph parser, `json.ts` JSON extraction, `text.ts` caption/stats helpers, `host.ts` hostname matching, `concurrency.ts` bounded `mapLimit`).
-- `src/sources/`: shared resolver infrastructure (`metadata.ts` OG key helpers, `shared.ts` HTML fetch/range probe/UA, `media-url.ts` CDN validation, `video-policy.ts` HD→SD order).
-- `src/resolver/facebed.ts`, `src/resolver/facebook-direct.ts`, `src/resolver/oginstagram.ts`, `src/resolver/instagramfix.ts`, `src/resolver/instagram-direct.ts`, `src/resolver/threads-direct.ts`, `src/resolver/fzthreads.ts`, `src/resolver/viewthreads.ts`, `src/resolver/fxtiktok.ts`, `src/resolver/embedez.ts`, `src/resolver/fxembed.ts`, `src/resolver/index.ts`: provider-specific public resolution and fallback order, CDN hostname validation, media-type probing, stats cleanup and explicit HD candidate order `hd_src_no_ratelimit → hd_src → sd_src_no_ratelimit → sd_src` where those fields are actually present. DOM/userscript-only access is deliberately excluded.
-- `src/media/probe.ts`, `src/telegram/client.ts`, `src/telegram/presentation.ts`, `src/telegram/publisher.ts`: type/size checks (bounded-concurrency image probes, ordered HD/SD video probe) and topic-preserving Telegram requests.
-- `docs/performance.md`: performance bottleneck review, module grouping rationale, minification and rules to avoid reintroducing slow paths.
-- `scripts/ci`, `.github/workflows`: GitHub-only validation, idempotent Queue resources, verified version activation, subdomain resolution and Telegram webhook registration.
-- `test`: Workers-runtime tests with mocked outbound fetch and Queue mocks; no real media sends in CI.
-
-The included GNU GPL license governs this repository. Facebed is used over its public HTTP embed protocol, not copied into this Worker. The strategy of preferring video HD fields is an independent, small compatibility policy; the browser userscript's DOM/GM/session internals are not bundled.
-
-## Important operational sources
-
-- [Telegram Bot API](https://core.telegram.org/bots/api)
-- [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
-- [Queues pricing/limits](https://developers.cloudflare.com/queues/platform/pricing/)
-- [Facebed](https://facebed.com/) and its [source](https://github.com/facebed/facebed)
-- [InstagramFix](https://instagramfix.com/) and [InstaFix source](https://github.com/Wikidepia/InstaFix)
-- [OGInstagram](https://oginstagram.com/) and [source](https://github.com/seirenkr/OGInstagram)
-- [FzThreads](https://fzthreads.com/) and [source](https://github.com/AvianJay/fzthreads)
-- [ViewThreads](https://www.viewthreads.com/)
-- [FxTikTok](https://tnktok.com/) and [source](https://github.com/okdargy/fxtiktok)
-- [EmbedEZ](https://embedez.com/) and [coverage](https://embedez.com/coverage)
-- [FxEmbed documentation](https://docs.fxembed.com/) and [FxEmbed source](https://github.com/FxEmbed/FxEmbed)
-- [BetterTwitFix source](https://github.com/dylanpdx/BetterTwitFix) (Twitter/X-only, not used for the four-provider request)
-- [Wrangler deployment commands](https://developers.cloudflare.com/workers/wrangler/commands/)
-- [Wrangler Action](https://github.com/cloudflare/wrangler-action)
+The GNU GPL license in this repository applies. Third-party public resolvers (Facebed, OGInstagram, InstagramFix, FzThreads, ViewThreads, FxTikTok, EmbedEZ, FxEmbed) are used over their public HTTP/embed protocols, not copied into this Worker.
