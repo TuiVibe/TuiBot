@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   diagnose:
+    if: github.repository == 'TuiVibe/TuiBot'
     runs-on: ubuntu-latest
     environment: production
     steps:

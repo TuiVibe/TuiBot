@@ -85,11 +85,11 @@ To allow another group later: update `ALLOWED_CHAT_IDS` (comma-separated; no dot
 
 ## Deploy with GitHub Actions
 
-There is no local build/deploy step. Push the reviewed code to **`main`** and drive everything from GitHub Actions (or `gh` CLI).
+There is no local build/deploy step. Push the reviewed code to **`main`** and drive everything from GitHub Actions (or `gh` CLI). The single workflow `.github/workflows/deploy.yml` (**Build and deploy production**) contains both the `validate` job and the `production` job. Jobs only run when `github.repository == 'TuiVibe/TuiBot'`, so forks are skipped.
 
 ### First deployment (create missing resources if needed)
 
-1. Push code to `main` and wait for **Validate TuiBot on GitHub Actions** to pass (pinned packages, TypeScript check, Workers Vitest, workflow rehearsals, Wrangler dry-run; unit tests mock all outbound network and need no production secrets).
+1. Push code to `main`; the **Build and deploy production** workflow runs its `validate` job first (pinned packages, TypeScript check, Workers Vitest, workflow rehearsals, Wrangler dry-run; unit tests mock all outbound network and need no production secrets).
 2. Open **Actions → Build and deploy production → Run workflow** on `main`, keep `provision` enabled (`true`, the default), and run it. This manual run is the initial deployment: it can create missing reserved Queue resources (`tui-bot-jobs`, `tui-bot-dlq`). A push-triggered deploy only uses existing resources. From the CLI: `gh workflow run deploy.yml -f provision=true`.
 3. Open the run and **approve the protected `production` environment** when prompted.
 4. The pipeline validates secret formats and checks the Telegram bot with `getMe`, locates/creates `tui-bot-jobs` and `tui-bot-dlq`, generates `wrangler.generated.json`, uploads a not-yet-live Worker version with its secrets, activates that exact version at 100%, deploys the workers.dev route, checks `/healthz`, registers `https://…/telegram/webhook` with `allowed_updates=["message"]`, and checks `getWebhookInfo`.
@@ -97,9 +97,9 @@ There is no local build/deploy step. Push the reviewed code to **`main`** and dr
 
 ### Subsequent updates and manual deploys
 
-- Push any reviewed change to **`main`**. **Validate TuiBot on GitHub Actions** runs, then **Build and deploy production** runs automatically on push and waits for the `production` environment approval. On push it only locates existing Queue resources.
+- Push any reviewed change to **`main`**. The **Build and deploy production** workflow runs the `validate` job, then the `production` job starts and waits for the `production` environment approval. On push it only locates existing Queue resources. Pull requests run only the `validate` job.
 - To redeploy without a code change: **Actions → Build and deploy production → Run workflow** on `main` (toggle `provision` on only when you need to create missing reserved Queue resources; with it off the run only locates existing resources), then approve.
-- Production runs are serialized (`concurrency: tuibot-production`) and never cancelled midway. All third-party Actions are pinned to reviewed commit hashes; Dependabot proposes updates.
+- Production runs are serialized (`concurrency: tuibot-production`) and never cancelled midway; PR validation uses its own `tuibot-pr-*` concurrency group. All third-party Actions are pinned to reviewed commit hashes. Dependabot version updates are scheduled **weekly on Saturday** (Asia/Ho_Chi_Minh) for the upstream `TuiVibe/TuiBot` repository only — do not enable Dependabot in forks.
 
 ## Verify, operate and troubleshoot
 

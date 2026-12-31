@@ -1,7 +1,14 @@
 name: Build and deploy production
 
+# Single workflow for both validation and deployment.
+# - push to main: validate -> production (after `production` environment approval)
+# - pull_request to main: validate only (production is skipped)
+# - workflow_dispatch: validate -> production (provision defaults to true for first deploy)
+# Only the upstream repository may run these jobs; forks are skipped.
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -15,17 +22,49 @@ permissions:
   contents: read
 
 concurrency:
-  group: tuibot-production
+  group: ${{ github.event_name == 'pull_request' && format('tuibot-pr-{0}', github.ref) || 'tuibot-production' }}
   cancel-in-progress: false
 
 jobs:
   validate:
-    uses: ./.github/workflows/validate.yml
-    secrets: inherit
+    if: github.repository == 'TuiVibe/TuiBot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/ci/validate-setup.mjs --dry-run
+      - run: node scripts/ci/wrangler-config.mjs --test
+      - run: npm run check
+      - name: Run Workers Vitest
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test -- --reporter=default --reporter=github-actions 2>&1 | tee "${RUNNER_TEMP}/vitest.log"
+      - name: Report runtime test errors as annotations
+        if: failure()
+        run: node scripts/ci/report-test-failure.mjs "${RUNNER_TEMP}/vitest.log"
+      - name: Run deployment workflow rehearsals
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:ci 2>&1 | tee "${RUNNER_TEMP}/deployment-rehearsal.log"
+      - name: Report deployment rehearsal failures
+        if: failure()
+        run: node scripts/ci/report-test-failure.mjs "${RUNNER_TEMP}/deployment-rehearsal.log"
+      - run: node --check scripts/ci/diagnose-production.mjs
+      - run: node --check scripts/ci/diagnose-media.mjs
+      - run: node --check scripts/ci/diagnose-worker.mjs
+      - run: node --check scripts/ci/set-webhook.mjs
+      - run: bash -n scripts/ci/verify-health.sh
+      - run: ./node_modules/.bin/wrangler deploy --dry-run --config wrangler.generated.json
 
   production:
     needs: validate
-    if: needs.validate.result == 'success' && github.ref == 'refs/heads/main'
+    if: needs.validate.result == 'success' && github.repository == 'TuiVibe/TuiBot' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment: production
     env:

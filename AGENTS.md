@@ -106,7 +106,7 @@ Nguyên tắc gốc: **đo đúng đường production, giảm subrequest/CPU v�
 
 ## 3. Quy trình kiểm chứng
 
-- Dự án chạy **GitHub Actions là nơi build/test/deploy chính**; không dựa vào build/test local. Quy trình chuẩn: commit → push `main` → theo dõi **Validate TuiBot on GitHub Actions** → duyệt/chờ **Build and deploy production**.
+- Dự án chạy **GitHub Actions là nơi build/test/deploy chính**; không dựa vào build/test local. Quy trình chuẩn: commit → push `main` → workflow **Build and deploy production** (`deploy.yml`) chạy job `validate` → duyệt/chờ job `production`. Pull request chỉ chạy `validate`; mọi job có guard `github.repository == 'TuiVibe/TuiBot'`.
 - Có thể dùng `gh run list`, `gh run view <id> --log`, `gh run watch <id>` và `gh secret set`/`gh` CLI cho thao tác GitHub; không đọc/in/copy credential.
 - Thay đổi hành vi phải có test mới/cập nhật trong `test/` (mocked network/Queue) hoặc `test-ci/` (rehearsal workflow) tương ứng; không xoá test để né lỗi.
 - Sau khi sửa resolver/link, chạy valid link thật qua `diagnose.yml` khi có thể (test media tự xoá), và cập nhật `docs/acceptance.md`/README nếu hành vi hoặc cấu hình thay đổi.

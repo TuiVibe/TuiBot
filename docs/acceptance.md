@@ -5,6 +5,8 @@ Use a disposable Telegram **forum** group. CI's Queue/HTTP calls are simulated o
 - [ ] The six required GitHub secrets, including `ALLOWED_CHAT_IDS`, were entered through GitHub UI, without credential leakage in logs.
 - [ ] Protected manual **Build and deploy production** run with `provision=true` completed after required reviewer approval.
 - [ ] Re-running that workflow finds the same Queue IDs and does not duplicate resources.
+- [ ] `validate.yml` is gone; the `validate` job runs inside `deploy.yml` for pushes and PRs, and `production` runs only from `main`.
+- [ ] Jobs are skipped on forks (`github.repository == 'TuiVibe/TuiBot'`); Dependabot updates are enabled only on `TuiVibe/TuiBot` and scheduled weekly on Saturday (Asia/Ho_Chi_Minh).
 - [ ] `https://tui-bot.<account-subdomain>.workers.dev/healthz` (or verified custom origin) returns exactly `{"status":"ok"}`.
 - [ ] The Telegram `getWebhookInfo` URL is the chosen worker origin + `/telegram/webhook`, and `allowed_updates` contains only `message`.
 - [ ] The bot can read normal member messages and send photos/video in the original test forum topic.

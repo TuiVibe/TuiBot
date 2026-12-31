@@ -109,7 +109,7 @@ Các chỗ dedup URL ảnh/media từng dùng `media.some(item => item.url === u
 
 ### 2.11 Minify bundle
 
-`wrangler.template.jsonc` bật `"minify": true`; Wrangler sẽ minify bundle trước khi upload (và `wrangler deploy --dry-run` trong Validate xác nhận bundle hợp lệ). Bundle nhỏ hơn giúp giảm thời gian tải/parse script khi cold start, không thay đổi hành vi runtime. `scripts/ci/wrangler-config.mjs` sinh `wrangler.generated.json` từ template nên thuộc tính này đi theo bản deploy.
+`wrangler.template.jsonc` bật `"minify": true`; Wrangler sẽ minify bundle trước khi upload (và `wrangler deploy --dry-run` trong job `validate` của `deploy.yml` xác nhận bundle hợp lệ). Bundle nhỏ hơn giúp giảm thời gian tải/parse script khi cold start, không thay đổi hành vi runtime. `scripts/ci/wrangler-config.mjs` sinh `wrangler.generated.json` từ template nên thuộc tính này đi theo bản deploy.
 
 Không có bước build/transpile thủ công nào khác: Wrangler tự bundle TypeScript, `npm run check` chỉ typecheck, không thêm `tsc` emit hay watcher vào CI.
 

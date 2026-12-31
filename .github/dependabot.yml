@@ -1,10 +1,18 @@
+# Dependabot configuration for the upstream repository TuiVibe/TuiBot only.
+# Forks do not inherit these updates: Dependabot must not be enabled in forks,
+# and all workflows are additionally guarded by github.repository == 'TuiVibe/TuiBot'.
+# Version updates are checked once a week on Saturday (Asia/Ho_Chi_Minh, UTC+7).
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+      day: saturday
+      timezone: Asia/Ho_Chi_Minh
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+      day: saturday
+      timezone: Asia/Ho_Chi_Minh
