@@ -9,9 +9,11 @@ import { processJob, reportJobFailure } from "./jobs/process.ts";
 import { chatCompletion } from "./ai/ai-client.ts";
 import {
   AI_NOT_CONFIGURED_TEXT,
+  buildMessages,
   handleAiJob,
   isAiBlocked,
   isBotAddressed,
+  quoteDebugSummary,
   reportAiFailure,
   startAiReply,
 } from "./ai/chat.ts";
@@ -117,11 +119,14 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
   }
   const raw = await readTextBounded(request, 1_000).catch(() => "");
   let send = false;
+  let contextCheck = false;
   try {
-    const body = raw ? JSON.parse(raw) as { send?: unknown } : {};
+    const body = raw ? JSON.parse(raw) as { send?: unknown; contextCheck?: unknown } : {};
     send = body?.send === true;
+    contextCheck = body?.contextCheck === true;
   } catch {
     send = false;
+    contextCheck = false;
   }
   const config = runtimeConfig(env);
   const ai = config.ai;
@@ -148,9 +153,36 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
     botUsername: ai.botUsername,
     botIdConfigured: ai.botId !== null,
   };
+  if (contextCheck) {
+    // Synthetic context-following probe: does the configured model actually use
+    // a quoted previous answer? Reports only whether the marker word appeared.
+    const endpoint = { apiKey: ai.apiKey, baseUrl: ai.baseUrl, model: ai.model };
+    const marker = /PINEAPPLE/i;
+    const seed = "The magic codeword is PINEAPPLE 7401.";
+    const question = "What is the magic codeword? Reply with the codeword only.";
+    let assistantFirst = false;
+    let inlineContext = false;
+    try {
+      const legacy = await chatCompletion(endpoint, [
+        { role: "system", content: ai.systemPrompt },
+        { role: "assistant", content: seed },
+        { role: "user", content: question },
+      ]);
+      assistantFirst = marker.test(legacy.content);
+    } catch {
+      assistantFirst = false;
+    }
+    try {
+      const inline = await chatCompletion(endpoint, buildMessages(ai.systemPrompt, question, "An", seed));
+      inlineContext = marker.test(inline.content);
+    } catch {
+      inlineContext = false;
+    }
+    payload.contextCheck = { assistantFirst, inlineContext };
+  }
   if (send) {
     // Optional Telegram check: send a silent placeholder, edit it into the rich
-    // markdown answer, then delete it. Reports only a safe ok/code pair.
+    // markdown answer, then delete it. Reports only safe shape metadata.
     const chatId = [...config.allowedChats][0];
     if (!chatId) {
       payload.telegramRich = { ok: false, reason: "no_allowed_chat" };
@@ -159,8 +191,13 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
       try {
         messageId = await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, { chatId, threadId: null }, "TuiBot AI rich diagnostic (auto-delete)").catch(() => undefined);
         if (messageId === undefined) throw new OperationError("Telegram placeholder failed", "telegram_retryable", true);
-        await editTopicRichMessage(env.TELEGRAM_BOT_TOKEN, chatId, messageId, sanitizeRichMarkdown(result.content));
+        const edited = await editTopicRichMessage(env.TELEGRAM_BOT_TOKEN, chatId, messageId, sanitizeRichMarkdown(result.content));
         payload.telegramRich = { ok: true };
+        payload.telegramMessage = {
+          textPresent: typeof edited?.text === "string",
+          textLen: typeof edited?.text === "string" ? edited.text.length : 0,
+          richBlocks: Array.isArray(edited?.rich_message?.blocks) ? edited.rich_message.blocks.length : 0,
+        };
       } catch (error) {
         const code = error instanceof OperationError ? error.code : safePublicError(error);
         payload.telegramRich = { ok: false, code };
@@ -373,6 +410,15 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
     }
     if (command && (command.name === "start" || command.name === "help")) {
       await adminCommand(env, message, command.name, config.adminUserId);
+      return new Response("OK");
+    }
+    if (command?.name === "aiquote") {
+      // Admin-only troubleshooting: safe metadata (lengths/flags/block types,
+      // never text) about the message this command replies to or quotes.
+      if (isAdmin(message, config.adminUserId)) {
+        const topic = { chatId: String(message.chat.id), threadId: null };
+        await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, quoteDebugSummary(message, config.ai)).catch(() => undefined);
+      }
       return new Response("OK");
     }
     if (!command && !hasSocialUrl(message) && message.from && !message.from.is_bot) {

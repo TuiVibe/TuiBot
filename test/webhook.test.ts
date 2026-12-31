@@ -637,6 +637,65 @@ describe("AI chat webhook triggers", () => {
     expect(queuedMessages()).toHaveLength(0);
   });
 
+  it("probes whether the configured model follows a quoted previous answer", async () => {
+    network.use(http.post(aiApiUrl, async ({ request }) => {
+      const body = await request.json() as { messages: { role: string; content: string }[] };
+      const hasAssistant = body.messages.some((item) => item.role === "assistant");
+      const contextInUser = body.messages.some((item) => item.role === "user" && item.content.includes("PINEAPPLE"));
+      const content = hasAssistant || contextInUser ? "PINEAPPLE 7401" : "I don't know";
+      return HttpResponse.json({ choices: [{ message: { content } }] });
+    }));
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/ai", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+      body: JSON.stringify({ contextCheck: true }),
+    }), testEnv, ctx);
+    const payload = await response.json() as Record<string, unknown>;
+    await waitOnExecutionContext(ctx);
+    expect(payload.ok).toBe(true);
+    expect(payload.contextCheck).toEqual({ assistantFirst: true, inlineContext: true });
+    expect(JSON.stringify(payload)).not.toContain("PINEAPPLE");
+  });
+
+  it("describes reply/quote metadata for the private admin /aiquote command without leaking text", async () => {
+    const update = privateAdminUpdate(123456789, "/aiquote", 504_500);
+    Object.assign(update.message, {
+      reply_to_message: {
+        message_id: 700,
+        date: 1_767_000_000,
+        chat: { id: 123456789, type: "private" },
+        from: { id: 999, is_bot: true },
+        rich_message: { blocks: [{ type: "heading", size: 2, text: "Thời tiết" }, { type: "paragraph", text: "Hôm nay nắng đẹp." }] },
+      },
+    });
+    const sent = captureSendMessage();
+    await callWebhook(update);
+    expect(queuedAiJobs()).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    const summary = JSON.parse(String(sent[0]!.text)) as Record<string, any>;
+    expect(summary.botUsernameSet).toBe(true);
+    expect(summary.reply).toMatchObject({ fromIsBot: true, textLen: 0, richBlocks: 2, hasMedia: false });
+    expect(summary.reply.richBlockTypes).toEqual(["heading", "paragraph"]);
+    expect(summary.recognizedAsAiAnswer).toBe(true);
+    expect(summary.contextLen).toBe("## Thời tiết\n\nHôm nay nắng đẹp.".length);
+    expect(String(sent[0]!.text)).not.toContain("Thời tiết");
+    expect(String(sent[0]!.text)).not.toContain("nắng");
+
+    // Non-admin private users never get the debug output.
+    const other = privateAdminUpdate(987_654_322, "/aiquote", 504_501);
+    await callWebhook(other);
+    expect(sent).toHaveLength(1);
+
+    // The admin without a replied-to message still gets a safe summary.
+    const bare = privateAdminUpdate(123456789, "/aiquote", 504_502);
+    await callWebhook(bare);
+    expect(sent).toHaveLength(2);
+    const bareSummary = JSON.parse(String(sent[1]!.text)) as Record<string, any>;
+    expect(bareSummary.reply).toBeNull();
+    expect(bareSummary.recognizedAsAiAnswer).toBe(false);
+  });
+
   it("protects and reports the AI diagnostic route", async () => {
     const noSecret = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/ai", {
       method: "POST", headers: { "content-type": "application/json" }, body: "{}",

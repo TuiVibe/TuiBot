@@ -176,14 +176,16 @@ export function quoteText(quote: TextQuote | undefined): string {
 }
 
 /**
- * Readable body of a message the bot may have sent: plain `text` first, then
- * its rich message blocks, then (when Telegram omitted the rich body) the
- * quoted part supplied on the replying message.
+ * Readable body of a message the bot may have sent. Rich message blocks win
+ * over `text`: an edited placeholder can keep its old plain `text` next to the
+ * new rich content, so reading `text` first would lose the actual answer. Plain
+ * `text` is used for text-only answers, and the quote supplied on the replying
+ * message is the last resort when Telegram omitted the replied body.
  */
 export function messageBodyText(message: TelegramMessage, quote?: TextQuote): string {
-  const text = message.text?.trim();
-  if (text) return text;
   const rich = richMessageMarkdown(message.rich_message);
   if (rich) return rich;
+  const text = message.text?.trim();
+  if (text) return text;
   return quoteText(quote);
 }

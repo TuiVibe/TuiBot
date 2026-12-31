@@ -1,4 +1,5 @@
 import { OperationError } from "../lib/util.ts";
+import type { TelegramMessage } from "../links.ts";
 import type { ResolvedMedia, Topic } from "../types.ts";
 import { telegramJson, topicFields } from "./client.ts";
 import { publicationFields, type PublishOptions } from "./presentation.ts";
@@ -68,9 +69,10 @@ export async function editTopicMessage(token: string, chatId: string, messageId:
   await telegramJson(token, "editMessageText", { chat_id: chatId, message_id: messageId, text }, { fetcher });
 }
 
-/** Edit a message into Telegram Rich Markdown content (used for AI answers). */
-export async function editTopicRichMessage(token: string, chatId: string, messageId: number, markdown: string, fetcher: typeof fetch = fetch): Promise<void> {
-  await telegramJson(token, "editMessageText", { chat_id: chatId, message_id: messageId, rich_message: { markdown } }, { fetcher });
+/** Edit a message into Telegram Rich Markdown content (used for AI answers); returns the edited Message for diagnostics. */
+export async function editTopicRichMessage(token: string, chatId: string, messageId: number, markdown: string, fetcher: typeof fetch = fetch): Promise<TelegramMessage | undefined> {
+  const result = await telegramJson(token, "editMessageText", { chat_id: chatId, message_id: messageId, rich_message: { markdown } }, { fetcher });
+  return result[0];
 }
 
 /** Send a new Telegram Rich Markdown reply to the source message (AI answers). */

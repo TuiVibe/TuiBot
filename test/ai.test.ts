@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { parseBlockedUserIds, parseAiBaseUrl, runtimeConfig } from "../src/config.ts";
 import {
+  AI_INLINE_CONTEXT_HEADER,
+  AI_INLINE_PROMPT_HEADER,
   AI_NOT_CONFIGURED_TEXT,
   AI_REPLY_FAILED_TEXT,
   AI_THINKING_TEXT,
@@ -15,6 +17,7 @@ import {
   isAiBlocked,
   isBotAddressed,
   normalizeBotUsername,
+  quoteDebugSummary,
   reportAiFailure,
   startAiReply,
   stripBotMention,
@@ -383,16 +386,66 @@ describe("AI trigger detection", () => {
     expect(isAiBlocked(message({ from: undefined }), blocked)).toBe(false);
   });
 
-  it("builds system + optional assistant context + user turn with the sender name", () => {
+  it("puts the replied-to bot answer inline in the user turn (no leading assistant message)", () => {
     expect(buildMessages("sys", "câu hỏi", "An", "câu trả lời trước")).toEqual([
       { role: "system", content: "sys" },
-      { role: "assistant", content: "câu trả lời trước" },
-      { role: "user", content: "An: câu hỏi" },
+      {
+        role: "user",
+        content: `${AI_INLINE_CONTEXT_HEADER}\n"""\ncâu trả lời trước\n"""\n\n${AI_INLINE_PROMPT_HEADER}\nAn: câu hỏi`,
+      },
     ]);
     expect(buildMessages("sys", "câu hỏi", undefined, undefined)).toEqual([
       { role: "system", content: "sys" },
       { role: "user", content: "câu hỏi" },
     ]);
+    const inline = buildMessages("sys", "Thế còn Hà Nội?", "An", "## Thời tiết\n\nHôm nay **nắng**.");
+    expect(inline).toHaveLength(2);
+    expect(inline.every((message) => message.role !== "assistant")).toBe(true);
+    expect(inline[1]!.content).toContain("## Thời tiết");
+    expect(inline[1]!.content).toContain("Thế còn Hà Nội?");
+    expect(inline[1]!.content.indexOf("## Thời tiết")).toBeLessThan(inline[1]!.content.indexOf("Thế còn Hà Nội?"));
+  });
+
+  it("prefers rich message blocks over a stale placeholder text left on the edited message", () => {
+    const stale = botAnswer({
+      text: AI_THINKING_TEXT,
+      rich_message: { blocks: [{ type: "paragraph", text: "Hôm nay nắng 30 độ." }] },
+    });
+    expect(messageBodyText(stale)).toBe("Hôm nay nắng 30 độ.");
+    expect(isAiAnswerMessage(stale, "999")).toBe(true);
+    expect(extractReplyContext(message({ text: "Còn Huế?", reply_to_message: stale }), "999"))
+      .toBe("Hôm nay nắng 30 độ.");
+    // A text-only answer still uses its text; a placeholder without rich content stays rejected.
+    expect(messageBodyText(botAnswer())).toBe("Hôm nay trời nắng, 30 độ.");
+    expect(isAiAnswerMessage(botAnswer({ text: AI_THINKING_TEXT }), "999")).toBe(false);
+  });
+
+  it("summarizes quote/reply metadata safely for the admin /aiquote command", () => {
+    const rich = botAnswer({ text: undefined, rich_message: { blocks: [{ type: "heading", size: 2, text: "Thời tiết" }, { type: "paragraph", text: "Nắng." }] } });
+    const summary = JSON.parse(quoteDebugSummary(message({ text: "Còn Huế?", reply_to_message: rich }), { botId: null, botUsername: "tuibot_test_bot" }));
+    expect(summary).toEqual({
+      botUsernameSet: true,
+      botIdSet: false,
+      reply: {
+        fromIsBot: true,
+        fromMatchesBotId: null,
+        textLen: 0,
+        richBlocks: 2,
+        richBlockTypes: ["heading", "paragraph"],
+        captionLen: 0,
+        hasMedia: false,
+      },
+      quote: null,
+      recognizedAsAiAnswer: true,
+      contextLen: "## Thời tiết\n\nNắng.".length,
+    });
+    const serialized = JSON.stringify(summary);
+    expect(serialized).not.toContain("Thời tiết");
+    expect(serialized).not.toContain("Nắng");
+    const none = JSON.parse(quoteDebugSummary(message(), { botId: null, botUsername: null }));
+    expect(none.reply).toBeNull();
+    expect(none.recognizedAsAiAnswer).toBe(false);
+    expect(none.contextLen).toBe(0);
   });
 });
 

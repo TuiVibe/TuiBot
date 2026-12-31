@@ -148,9 +148,15 @@ function senderNameFor(message: TelegramMessage): string | undefined {
   return name ? clip(name, 64) : undefined;
 }
 
+export const AI_INLINE_CONTEXT_HEADER = "The user is replying to your previous answer. The previous answer (quoted context) is:";
+export const AI_INLINE_PROMPT_HEADER = "New message from the user:";
+
 /**
- * Messages for the chat completion: system prompt, the bot answer being
- * replied to (assistant) and the new user turn. There is no stored history.
+ * Messages for the chat completion. The replied-to bot answer is embedded in
+ * the user turn as a clearly labelled context block instead of a leading
+ * `assistant` message: some OpenAI-compatible endpoints ignore or reject an
+ * assistant message that is not preceded by a user turn. There is no stored
+ * history, so this one quoted answer is the whole context.
  */
 export function buildMessages(
   systemPrompt: string,
@@ -158,10 +164,14 @@ export function buildMessages(
   senderName: string | undefined,
   replyContext: string | undefined,
 ): AiChatMessage[] {
-  const messages: AiChatMessage[] = [{ role: "system", content: systemPrompt }];
-  if (replyContext) messages.push({ role: "assistant", content: replyContext });
-  messages.push({ role: "user", content: senderName ? `${senderName}: ${prompt}` : prompt });
-  return messages;
+  const current = senderName ? `${senderName}: ${prompt}` : prompt;
+  const content = replyContext
+    ? `${AI_INLINE_CONTEXT_HEADER}\n"""\n${replyContext}\n"""\n\n${AI_INLINE_PROMPT_HEADER}\n${current}`
+    : current;
+  return [
+    { role: "system", content: systemPrompt },
+    { role: "user", content },
+  ];
 }
 
 /**
@@ -249,4 +259,33 @@ async function deliverPlainText(env: Env, job: AiJob, text: string): Promise<voi
 
 export async function reportAiFailure(env: Env, job: AiJob, code: string): Promise<void> {
   await deliverPlainText(env, job, code === "ai_disabled" ? AI_NOT_CONFIGURED_TEXT : AI_REPLY_FAILED_TEXT);
+}
+
+/**
+ * Safe metadata summary (lengths, flags, block types — never message text) of
+ * the message a replying message points at. Used by the admin-only `/aiquote`
+ * private command to diagnose quote/reply context issues on real updates.
+ */
+export function quoteDebugSummary(message: TelegramMessage, ai: Pick<AiRuntimeConfig, "botId" | "botUsername">): string {
+  const reply = message.reply_to_message;
+  const quote = message.quote;
+  const blockTypes = [...new Set((reply?.rich_message?.blocks ?? [])
+    .map((block) => (block && typeof block === "object" && typeof block.type === "string" ? block.type : ""))
+    .filter(Boolean))].slice(0, 12);
+  return JSON.stringify({
+    botUsernameSet: Boolean(ai.botUsername),
+    botIdSet: ai.botId !== null,
+    reply: reply ? {
+      fromIsBot: reply.from?.is_bot === true,
+      fromMatchesBotId: ai.botId ? String(reply.from?.id) === ai.botId : null,
+      textLen: reply.text?.length ?? 0,
+      richBlocks: reply.rich_message?.blocks?.length ?? 0,
+      richBlockTypes: blockTypes,
+      captionLen: reply.caption?.length ?? 0,
+      hasMedia: hasMedia(reply),
+    } : null,
+    quote: quote ? { textLen: quote.text?.length ?? 0, richTexts: quote.rich_texts?.length ?? 0 } : null,
+    recognizedAsAiAnswer: reply ? isAiAnswerMessage(reply, ai.botId, quote) : false,
+    contextLen: extractReplyContext(message, ai.botId)?.length ?? 0,
+  });
 }
