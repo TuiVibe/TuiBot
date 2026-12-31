@@ -4,6 +4,12 @@ import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts
 import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
 
 export const GOLD_COMMAND_NAME = "giavang";
+/**
+ * Failure reply for `/giavang`. The gold-price command is always Vietnamese
+ * (the board labels are Vietnamese too); it is intentionally NOT part of the
+ * `locales/` notice catalog, so `BOT_LANGUAGE` never changes it.
+ */
+export const GOLD_ERROR_TEXT = "❌ Không lấy được giá vàng. Vui lòng thử lại sau.";
 export const GOLD_API_URL = "https://www.vang.today/api/prices";
 
 const GOLD_API_MAX_BYTES = 200_000;

@@ -4,7 +4,7 @@ import { perLinkMediaLimit } from "./lib/limits.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
 import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./lib/user-agent.ts";
 import { parseTelegramCommand } from "./commands/command.ts";
-import { fetchGoldPriceMessage, GOLD_COMMAND_NAME } from "./commands/giavang.ts";
+import { fetchGoldPriceMessage, GOLD_COMMAND_NAME, GOLD_ERROR_TEXT } from "./commands/giavang.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure, capPostMedia } from "./jobs/process.ts";
 import { chatCompletion } from "./ai/ai-client.ts";
@@ -503,7 +503,7 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
   if (message.chat.type === "private") {
     const command = parseTelegramCommand(message.text);
     if (command?.name === GOLD_COMMAND_NAME) {
-      scheduleGoldReply(env, message, config.noticeLanguage, ctx);
+      scheduleGoldReply(env, message, ctx);
       return new Response("OK");
     }
     if (command && (command.name === "start" || command.name === "help")) {
@@ -581,8 +581,8 @@ async function maybeAiReply(env: Env, config: RuntimeConfig, message: TelegramMe
 }
 
 /** Run the gold-price reply in the background so the webhook returns immediately. */
-function scheduleGoldReply(env: Env, message: TelegramMessage, language: NoticeLanguage, ctx?: ExecutionContext): void {
-  const task = replyGoldPrices(env, message, language).catch((error) => {
+function scheduleGoldReply(env: Env, message: TelegramMessage, ctx?: ExecutionContext): void {
+  const task = replyGoldPrices(env, message).catch((error) => {
     console.error("Gold price reply failed", safePublicError(error));
   });
   if (ctx) ctx.waitUntil(task);
@@ -590,13 +590,13 @@ function scheduleGoldReply(env: Env, message: TelegramMessage, language: NoticeL
 }
 
 /** Reply to the command message (same topic) with decorated gold prices; any user may invoke it. */
-async function replyGoldPrices(env: Env, message: TelegramMessage, language: NoticeLanguage): Promise<void> {
+async function replyGoldPrices(env: Env, message: TelegramMessage): Promise<void> {
   let text: string;
   try {
     text = await fetchGoldPriceMessage();
   } catch (error) {
     console.error("Gold price command failed", error instanceof OperationError ? error.code : safePublicError(error));
-    text = notice(language, "gold_error");
+    text = GOLD_ERROR_TEXT;
   }
   const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
   await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, text).catch(() => undefined);

@@ -1,6 +1,7 @@
 // Translation catalogs for the bot's fixed notices: loading placeholders,
-// download and error messages, the AI thinking/error notices, the gold-price
-// error line and the /help text.
+// download and error messages, the AI thinking/error notices, and the /help
+// text. (/giavang and its failure line stay Vietnamese and live in
+// src/commands/giavang.ts, outside these catalogs.)
 //
 // The translation files live in `locales/<code>.json` (see locales/README.md)
 // so anyone can contribute a language. English is the default; the optional

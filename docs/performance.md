@@ -186,7 +186,7 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 
 ### 2.17 Thông báo đa ngôn ngữ bằng catalog JSON (mặc định tiếng Anh)
 
-- Các thông báo cố định (placeholder đang tải, lỗi tải + dòng lý do theo mã lỗi, placeholder/lỗi AI, lỗi giá vàng, /help) nằm trong `locales/en.json` + `locales/vi.json`, nạp qua `src/i18n/index.ts`. Thêm ngôn ngữ = thêm 1 file JSON nhỏ vào bundle esbuild (vài KB, không thêm request mạng, không thêm biến môi trường runtime ngoài `BOT_LANGUAGE`).
+- Các thông báo cố định (placeholder đang tải, lỗi tải + dòng lý do theo mã lỗi, placeholder/lỗi AI, /help) nằm trong `locales/en.json` + `locales/vi.json`, nạp qua `src/i18n/index.ts`. Riêng `/giavang` (bảng giá và dòng lỗi `GOLD_ERROR_TEXT`) luôn là tiếng Việt, cố ý không đưa vào catalog. Thêm ngôn ngữ = thêm 1 file JSON nhỏ vào bundle esbuild (vài KB, không thêm request mạng, không thêm biến môi trường runtime ngoài `BOT_LANGUAGE`).
 - Mặc định tiếng Anh khi `BOT_LANGUAGE` trống hoặc không hỗ trợ (`parseNoticeLanguage` không bao giờ ném lỗi nên webhook/job không hỏng vì cấu hình ngôn ngữ). `validate-setup.mjs` chặn giá trị sai trước khi upload; log chỉ in trạng thái, không in giá trị secret.
 - Ngôn ngữ được truyền tường minh (`RuntimeConfig.noticeLanguage` → tham số `language` của các hàm tạo thông báo) thay vì biến toàn cục, an toàn khi nhiều request/job chạy xen kẽ trong cùng isolate.
 - `noticePrefixes()` sinh danh sách tiền tố nhận diện thông báo từ mọi catalog (cộng danh sách legacy tiếng Việt trong `ai/chat.ts` để tin nhắn cũ trước khi đổi ngôn ngữ vẫn bị coi là thông báo, không kích hoạt AI khi reply). Thêm ngôn ngữ không cần sửa logic nhận diện.

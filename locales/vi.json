@@ -17,6 +17,5 @@
   "ai_thinking": "⏳ Đang suy nghĩ...",
   "ai_not_configured": "⚠️ AI chưa được cấu hình.",
   "ai_reply_failed": "❌ Không trả lời được. Vui lòng thử lại sau.",
-  "gold_error": "❌ Không lấy được giá vàng. Vui lòng thử lại sau.",
   "help_text": "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok, Reddit vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nGõ /giavang để xem giá vàng.\nTag tên bot hoặc reply câu trả lời AI của bot để chat với AI.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel."
 }

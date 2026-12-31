@@ -5,7 +5,7 @@ import worker from "../src/index.ts";
 import { network } from "./network.ts";
 import { testEnv, queuedMessages, queuedAiJobs, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
-import { GOLD_API_URL } from "../src/commands/giavang.ts";
+import { GOLD_API_URL, GOLD_ERROR_TEXT } from "../src/commands/giavang.ts";
 import { notice } from "../src/i18n/index.ts";
 import { decodeCarrier, encodeCarrier, extractCarrier } from "../src/ai/chain.ts";
 import type { Env } from "../src/types.ts";
@@ -399,7 +399,13 @@ describe("Gold price command /giavang", () => {
       }),
     );
     expect((await callWebhook(update)).status).toBe(200);
-    expect(payload.text).toBe(notice("en", "gold_error"));
+    // The gold-price command is always Vietnamese, even when notices are English.
+    expect(payload.text).toBe(GOLD_ERROR_TEXT);
+    expect(payload.text).toContain("giá vàng");
+    const viCtx = createExecutionContext();
+    expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: "vi" }, viCtx)).status).toBe(200);
+    await waitOnExecutionContext(viCtx);
+    expect(payload.text).toBe(GOLD_ERROR_TEXT);
     expect(payload.reply_parameters).toEqual({
       message_id: update.message.message_id,
       allow_sending_without_reply: true,

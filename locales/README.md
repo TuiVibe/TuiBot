@@ -2,7 +2,10 @@
 
 Each `<language-code>.json` file holds the bot's fixed notices: loading
 placeholders, download/error messages, the AI thinking placeholder and the AI
-error notices, the gold-price error line and the `/help` text.
+error notices, and the `/help` text.
+
+`/giavang` (the gold-price board and its failure line) is always Vietnamese
+and is deliberately not part of these catalogs.
 
 - **English (`en.json`) is the default.** When the `BOT_LANGUAGE` secret is
   unset (or invalid), every notice is sent in English.
