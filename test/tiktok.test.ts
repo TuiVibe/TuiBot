@@ -280,6 +280,7 @@ describe("TikTok resolvers", () => {
         '<meta property="og:description" content="Paste a TikTok link to download the video.">' +
         '<meta property="og:image" content="https://embedez.com/pic/share/og-default-1200x630.png">',
       )),
+      http.get("https://www.tiktok.com/@demo_clip/video/7000000000000000001", () => HttpResponse.html("<html>challenge</html>")),
       http.get("https://www.tikwm.com/api/", () => HttpResponse.json({
         code: 0,
         msg: "success",
@@ -295,7 +296,7 @@ describe("TikTok resolvers", () => {
     const post = await resolvePost(link, "https://facebed.com", trace);
     expect(post.media[0]).toMatchObject({ url: "https://v16m.tiktokcdn-us.com/hd/fallback.mp4", kind: "video" });
     expect(post.author).toBe("DemoClip (@demo_clip)");
-    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual(["fxtiktok:false", "embedez:false", "tikwm:true"]);
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual(["fxtiktok:false", "embedez:false", "tiktok_page:false", "tikwm:true"]);
   });
 
   it("resolves a TikTok video from the official page payload with Referer-carrying candidates", async () => {
