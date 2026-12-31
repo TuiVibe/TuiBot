@@ -121,6 +121,7 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: versions upload --config wrangler.generated.json
+          quiet: true
           secrets: |
             TELEGRAM_BOT_TOKEN
             TELEGRAM_WEBHOOK_SECRET
@@ -141,9 +142,11 @@ jobs:
       # Version activation and routes/triggers are separate systems. Deploy
       # the workers.dev route explicitly (this build has no scheduled cron).
       - name: Deploy workers.dev route
-        run: ./node_modules/.bin/wrangler triggers deploy --config wrangler.generated.json --name "$TUI_BOT_WORKER_NAME"
+        shell: bash
+        run: |
+          set -o pipefail
+          ./node_modules/.bin/wrangler triggers deploy --config wrangler.generated.json --name "$TUI_BOT_WORKER_NAME" 2>&1 | sed -E 's#https?://[A-Za-z0-9.-]+\.workers\.dev#https://<account-subdomain>.workers.dev#g'
       - name: Resolve the verified Worker origin
-        id: origin
         run: node scripts/ci/worker-url.mjs
       # A step only exposes its outputs AFTER it completes. Keep health,
       # webhook registration and the consumption of their outputs separate.
@@ -151,8 +154,8 @@ jobs:
         id: webhook
         shell: bash
         run: |
-          WORKER_ORIGIN="${{ steps.origin.outputs.worker-origin }}" bash scripts/ci/verify-health.sh
-          WORKER_ORIGIN="${{ steps.origin.outputs.worker-origin }}" node scripts/ci/set-webhook.mjs
+          bash scripts/ci/verify-health.sh
+          node scripts/ci/set-webhook.mjs
       - name: Publish verified backend to the step summary
         shell: bash
         run: |

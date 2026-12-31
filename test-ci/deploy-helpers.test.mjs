@@ -298,7 +298,12 @@ test("diagnose resolves the Worker origin from the workflow instead of defaultin
   assert.match(result.stdout + result.stderr, /missing_or_invalid_worker_origin/);
   const diagnose = readFileSync(join(root, ".github/workflows/diagnose.yml"), "utf8");
   const diagnoseWorker = readFileSync(join(root, "scripts/ci/diagnose-worker.mjs"), "utf8");
-  assert.match(diagnose, /DIAGNOSE_WORKER_ORIGIN: \$\{\{ steps\.origin\.outputs\.worker-origin \}\}/);
+  const workerUrl = readFileSync(join(root, "scripts/ci/worker-url.mjs"), "utf8");
+  assert.match(diagnose, /node scripts\/ci\/worker-url\.mjs/);
+  assert.match(workerUrl, /WORKER_ORIGIN=/);
+  assert.match(diagnoseWorker, /DIAGNOSE_WORKER_ORIGIN/);
+  // The resolved origin is never interpolated into a logged command or env block.
+  assert.doesNotMatch(diagnose + deploy, /\$\{\{\s*steps\.origin\.outputs\.worker-origin\s*\}\}/);
   // No hardcoded deployment hostname anywhere: the origin must come from the workflow step.
   assert.doesNotMatch(diagnose, /tui-bot\.[a-z0-9-]+\.workers\.dev/);
   assert.doesNotMatch(diagnoseWorker, /workers\.dev/);

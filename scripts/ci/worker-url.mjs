@@ -1,7 +1,12 @@
-import { cloudflareApi, setOutput, required } from './lib.mjs';
+import { appendFileSync } from 'node:fs';
+import { cloudflareApi, required } from './lib.mjs';
 
 const origin = await workerOrigin();
-setOutput('worker-origin', origin);
+// Hand the origin to later steps through GITHUB_ENV so the value is never
+// echoed in a logged `run:` command line or step `env:` block.
+if (process.env.GITHUB_ENV) {
+  appendFileSync(process.env.GITHUB_ENV, `WORKER_ORIGIN=${origin}\nDIAGNOSE_WORKER_ORIGIN=${origin}\n`, { mode: 0o600 });
+}
 console.log('Worker origin resolved and validated.');
 
 export async function workerOrigin() {

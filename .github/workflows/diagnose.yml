@@ -33,7 +33,6 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
       - name: Resolve the verified Worker origin
-        id: origin
         if: ${{ inputs.facebook_link != '' }}
         run: node scripts/ci/worker-url.mjs
         env:
@@ -47,7 +46,6 @@ jobs:
         env:
           DIAGNOSE_LINK: ${{ inputs.facebook_link }}
           DIAGNOSE_PROBE: ${{ inputs.probe_urls }}
-          DIAGNOSE_WORKER_ORIGIN: ${{ steps.origin.outputs.worker-origin }}
           TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
