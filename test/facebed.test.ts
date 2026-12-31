@@ -52,6 +52,16 @@ describe("Facebed, CDN media limits and stories", () => {
     expect(empty.description).toBeUndefined();
   });
 
+  it("uses the group name for a group post title instead of the post headline", async () => {
+    const groupLink: SourceLink = {
+      originalUrl: "https://www.facebook.com/groups/123/posts/456/",
+      canonicalUrl: "https://www.facebook.com/groups/123/posts/456/",
+      kind: "photo_post", provider: "facebook", position: 0,
+    };
+    network.use(http.get("https://facebed.com/groups/123/posts/456/", () => HttpResponse.html(imageMeta(1, "Demo Group | Demo post headline | Facebook"))));
+    expect((await resolveFacebed(groupLink, "https://facebed.com")).author).toBe("Demo Group");
+  });
+
   it("strips Facebook platform suffixes from Facebed titles", async () => {
     mockEmbed(imageMeta(1, "12 lượt xem · 34 cảm xúc | Public Author on Reels"));
     expect((await resolveFacebed(photo, "https://facebed.com")).author).toBe("Public Author");

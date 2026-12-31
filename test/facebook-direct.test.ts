@@ -440,4 +440,72 @@ describe("Facebook direct public fallback", () => {
     await expect(resolveFacebookDirect({ originalUrl: canonical, canonicalUrl: canonical, kind: "photo_post", provider: "facebook", position: 0 }))
       .rejects.toMatchObject({ code: "no_media" });
   });
+
+  it("uses the poster from the payload for a group post instead of the og:title post headline", async () => {
+    const canonical = "https://www.facebook.com/groups/123/posts/456/";
+    const html = [
+      '<meta property="og:title" content="Demo Group | Demo post headline | Facebook">',
+      '<meta property="og:description" content="Demo post headline">',
+      '<meta property="og:url" content="https://www.facebook.com/groups/123/posts/456/">',
+      `<meta property="og:image" content="${fbImageUrl("group-preview")}">`,
+      `<script type="application/json">${JSON.stringify({
+        story: {
+          post_id: "456",
+          message: { text: "Demo post headline" },
+          attachments: [{ media: { __typename: "Photo", id: "777" } }],
+          feedback: { owning_profile: { __typename: "User", name: "Demo Poster" } },
+        },
+        group: { name: "Demo Group" },
+      })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect(groupLink());
+    expect(post.author).toBe("Demo Poster");
+    expect(post.description).toBe("Demo post headline");
+    expect(post.media).toHaveLength(1);
+  });
+
+  it("decodes unicode escapes in the group post poster name", async () => {
+    const canonical = "https://www.facebook.com/groups/123/posts/456/";
+    const html = [
+      '<meta property="og:title" content="Demo Group | Demo post headline | Facebook">',
+      '<meta property="og:description" content="Demo post headline">',
+      '<meta property="og:url" content="https://www.facebook.com/groups/123/posts/456/">',
+      `<meta property="og:image" content="${fbImageUrl("group-preview")}">`,
+      `<script type="application/json">{"story":{"post_id":"456","message":{"text":"Demo post headline"},"attachments":[{"media":{"__typename":"Photo","id":"777"}}],"feedback":{"owning_profile":{"__typename":"User","name":"Demo \\u0050oster"}}},"group":{"name":"Demo Group"}}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect(groupLink());
+    expect(post.author).toBe("Demo Poster");
+  });
+
+  it("falls back to the group name from the payload when the group post has no poster", async () => {
+    const canonical = "https://www.facebook.com/groups/123/posts/456/";
+    const html = [
+      '<meta property="og:title" content="Demo Group | Demo post headline | Facebook">',
+      '<meta property="og:description" content="Demo post headline">',
+      '<meta property="og:url" content="https://www.facebook.com/groups/123/posts/456/">',
+      `<meta property="og:image" content="${fbImageUrl("group-preview")}">`,
+      `<script type="application/json">${JSON.stringify({
+        story: { post_id: "456", message: { text: "Demo post headline" }, attachments: [{ media: { __typename: "Photo", id: "777" } }] },
+        group: { name: "Demo Group" },
+      })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect(groupLink());
+    expect(post.author).toBe("Demo Group");
+  });
+
+  it("takes the group name from the title when a group post payload has no names", async () => {
+    const canonical = "https://www.facebook.com/groups/123/posts/456/";
+    const html = [
+      '<meta property="og:title" content="Demo Group | Demo post headline | Facebook">',
+      '<meta property="og:description" content="Demo post headline">',
+      '<meta property="og:url" content="https://www.facebook.com/groups/123/posts/456/">',
+      `<meta property="og:image" content="${fbImageUrl("group-preview")}">`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect(groupLink());
+    expect(post.author).toBe("Demo Group");
+  });
 });

@@ -41,13 +41,27 @@ interface PostScope {
   regions?: string[];
 }
 
+/** Group posts (/groups/<group>/posts/<post>) use "Group name | Post headline | Facebook" titles. */
+function isGroupPostLink(link: SourceLink): boolean {
+  try {
+    return /^\/groups\/[^/]+\/posts\//i.test(new URL(link.canonicalUrl).pathname);
+  } catch {
+    return false;
+  }
+}
+
 export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000): Promise<ResolvedPost> {
   const source = facebookSourceUrl(link);
 
   const page = await fetchPublicHtml(source, timeoutMs);
   const metadata = parseOpenGraph(page.html);
   const scope = postScope(page.html, link, metadata, page.finalUrl);
-  const author = facebookAuthorFromTitle(metadata.get("og:title")?.[0]);
+  const groupPost = isGroupPostLink(link);
+  // Group posts put the post headline (not the author) after the group name in
+  // og:title; the story payload names the real poster (owning_profile/actors),
+  // so prefer it and fall back to the group name.
+  const author = (groupPost ? extractGroupPostAuthor(page.html, scope) : undefined)
+    ?? facebookAuthorFromTitle(metadata.get("og:title")?.[0], { groupPost });
   const ogDescription = cleanCaptionText(metadata.get("og:description")?.[0]);
   // Prefer the story's own message text from the JSON payload (full post text)
   // over og:description, which can be shortened for longer posts.
@@ -153,8 +167,65 @@ export async function inspectFacebookDirect(link: SourceLink, timeoutMs = 20_000
     previewCount: preview.length,
     mediaHosts: [...new Set(media.map((item) => new URL(item.url).hostname))],
     media: media.slice(0, 10).map((item) => ({ kind: item.kind, url: item.url, host: new URL(item.url).hostname })),
-    author: facebookAuthorFromTitle(metadata.get("og:title")?.[0]) ?? null,
+    author: ((isGroupPostLink(link) ? extractGroupPostAuthor(page.html, scope) : undefined)
+      ?? facebookAuthorFromTitle(metadata.get("og:title")?.[0], { groupPost: isGroupPostLink(link) })) ?? null,
   };
+}
+
+/** Decoded JSON string literal starting at `position` (after optional whitespace). */
+function jsonStringAt(text: string, position: number): string | undefined {
+  let cursor = position;
+  while (cursor < text.length && /\s/.test(text[cursor]!)) cursor++;
+  const literal = text[cursor] === '"' ? jsonStringLiteral(text, cursor) : null;
+  const value = literal ? cleanCaptionText(literal.value) : undefined;
+  return value || undefined;
+}
+
+/** Decoded JSON string value that directly follows `anchor` (skipping whitespace). */
+function jsonStringAfter(text: string, anchor: string): string | undefined {
+  const index = text.indexOf(anchor);
+  return index < 0 ? undefined : jsonStringAt(text, index + anchor.length);
+}
+
+/**
+ * The JSON value of the first `"name":"..."` that follows `anchor` within
+ * `window` characters, decoded with jsonStringLiteral (names may use \uXXXX).
+ */
+function jsonNameAfter(text: string, anchor: string, window = 400): string | undefined {
+  let search = 0;
+  while (search < text.length) {
+    const index = text.indexOf(anchor, search);
+    if (index < 0) return undefined;
+    const after = index + anchor.length;
+    const nameKey = text.indexOf('"name":', after);
+    if (nameKey >= 0 && nameKey - after <= window) {
+      const valueStart = nameKey + '"name":'.length;
+      // Parse the literal from this key's position (not the first "name": in the page).
+      const name = jsonStringAt(text, valueStart);
+      if (name) return name;
+    }
+    search = after;
+  }
+  return undefined;
+}
+
+/**
+ * Poster of a group post from the page payload: `owning_profile.name` of the
+ * main post first, then the story `actors[0].name`, then the group name.
+ * The og:title of a group post carries the group name followed by the post
+ * headline, so it is never read as the author when the payload names someone.
+ */
+function extractGroupPostAuthor(html: string, scope: PostScope): string | undefined {
+  const regions = scopeRegions(html, scope);
+  for (const region of regions) {
+    const owner = jsonNameAfter(region, '"owning_profile":{');
+    if (owner) return owner;
+  }
+  for (const region of regions) {
+    const actor = jsonNameAfter(region, '"actors":[{');
+    if (actor) return actor;
+  }
+  return jsonStringAfter(html, '"group":{"name":') ?? jsonStringAfter(html, '"group_name":');
 }
 
 /** Canonical public Facebook URL for a link (https, www.facebook.com, no fragment). */

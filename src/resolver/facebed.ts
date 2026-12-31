@@ -39,7 +39,8 @@ export async function resolveFacebed(link: SourceLink, origin: string, timeoutMs
     }
   }
   if (!media.length) throw new OperationError("Facebed did not expose public media for this URL", "no_media", false);
-  const title = facebookAuthorFromTitle(metadata.get("og:title")?.[0]);
+  const groupPost = /^\/groups\/[^/]+\/posts\//i.test(source.pathname);
+  const title = facebookAuthorFromTitle(metadata.get("og:title")?.[0], { groupPost });
   const allMetadataText = [...metadata.values()].flat().join("\n");
   const truncated = !videoUrls.length
     && imageUrls.length >= 4

@@ -85,5 +85,10 @@ describe("Resolver and source quality policy", () => {
     expect(facebookAuthorFromTitle("Demo Author on Reels | Facebook")).toBe("Demo Author");
     expect(facebookAuthorFromTitle("  ")).toBeUndefined();
     expect(facebookAuthorFromTitle(undefined)).toBeUndefined();
+    // Group post titles are "Group name | Post headline | Facebook": the headline is never the author.
+    expect(facebookAuthorFromTitle("Demo Group | Demo post headline | Facebook", { groupPost: true })).toBe("Demo Group");
+    expect(facebookAuthorFromTitle("Demo Group | Demo post headline", { groupPost: true })).toBe("Demo Group");
+    expect(facebookAuthorFromTitle("Demo Author | Facebook", { groupPost: true })).toBe("Demo Author");
+    expect(facebookAuthorFromTitle("Demo Group | Demo post headline | Facebook")).toBe("Demo post headline");
   });
 });
