@@ -300,10 +300,11 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
     inspect = { stage: "skipped", provider: parsed.provider };
   }
   const trace: ResolverTrace = [];
+  const diagConfig = runtimeConfig(env);
   let resolved: Record<string, unknown>;
   let post: Awaited<ReturnType<typeof resolvePost>> | null = null;
   try {
-    const resolvedPost = await resolvePost(link, runtimeConfig(env).facebedOrigin, trace);
+    const resolvedPost = await resolvePost(link, diagConfig.facebedOrigin, trace, { instagramCookie: diagConfig.instagramCookie });
     // Mirror production: oversized or partly exposed albums are capped before
     // probing so the diagnostic reports the real publish count (and stays in
     // the Workers Free subrequest budget).
@@ -423,7 +424,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
     }
   }
   const egress = await probeEgress(body.probe);
-  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe, probed, workerSend, egress });
+  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe, probed, workerSend, egress, instagramSession: { configured: Boolean(diagConfig.instagramCookie) } });
 }
 
 // Only public resolver hosts may be probed by the secret-protected diagnostic
@@ -433,6 +434,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "oginstagram.com", "www.oginstagram.com",
   "instagramfix.com", "www.instagramfix.com",
   "toinstagram.com", "www.toinstagram.com", "d.toinstagram.com",
+  "i.instagram.com", "api.instagram.com",
   "ddinstagram.com", "www.ddinstagram.com", "kkinstagram.com",
   "facebook.com", "www.facebook.com", "facebed.com",
   "threads.com", "www.threads.com", "fzthreads.com", "viewthreads.com",

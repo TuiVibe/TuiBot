@@ -11,6 +11,8 @@ export interface RuntimeConfig {
   adminUserId: number;
   facebedOrigin: string;
   ai: AiRuntimeConfig;
+  /** Normalized one-line `Cookie` header for Instagram, or null when not configured/invalid. */
+  instagramCookie: string | null;
 }
 
 export function runtimeConfig(env: Env): RuntimeConfig {
@@ -28,6 +30,7 @@ export function runtimeConfig(env: Env): RuntimeConfig {
     adminUserId,
     facebedOrigin: new URL(env.FACEBED_BASE_URL || "https://facebed.com").origin,
     ai: aiRuntimeConfig(env),
+    instagramCookie: parseInstagramCookie(env.INSTAGRAM_COOKIE),
   };
 }
 
@@ -122,6 +125,152 @@ function aiRuntimeConfig(env: Env): AiRuntimeConfig {
     systemPrompt,
     blockedUserIds,
   };
+}
+
+const INSTAGRAM_COOKIE_MAX_INPUT = 16_384;
+const INSTAGRAM_COOKIE_MAX_HEADER = 4_096;
+const COOKIE_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+const COOKIE_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+export interface NormalizedInstagramCookie {
+  /** One-line `name=value; name=value` header ready for the `cookie` request header. */
+  header: string;
+  /** Number of distinct cookie pairs kept. */
+  count: number;
+}
+
+/**
+ * The `INSTAGRAM_COOKIE` secret accepts three common export shapes and returns
+ * one normalized Cookie header (or null when it cannot be used):
+ *  - a Cookie header string: `sessionid=...; ds_user_id=...; csrftoken=...`
+ *  - Cookie-Editor JSON: an array of `{name, value, domain?, expirationDate?}`,
+ *    `{ cookies: [...] }`, or a flat object `{ name: "value" }`
+ *  - Netscape cookies.txt: tab-separated lines, `#HttpOnly_` prefix allowed
+ * Only Instagram cookies are kept (JSON/Netscape domain filtered), expired
+ * cookies are dropped, duplicate names keep the last value and `sessionid` is
+ * mandatory. No input value is ever logged.
+ */
+export function normalizeInstagramCookie(
+  input: string | undefined | null,
+  nowSeconds: number,
+): NormalizedInstagramCookie | null {
+  if (typeof input !== "string") return null;
+  const raw = input.replace(/^\uFEFF/, "").trim();
+  if (!raw || raw.length > INSTAGRAM_COOKIE_MAX_INPUT) return null;
+  const pairs = raw.startsWith("[") || raw.startsWith("{")
+    ? cookiePairsFromJson(raw, nowSeconds)
+    : cookiePairsFromText(raw, nowSeconds);
+  if (!pairs) return null;
+  const byName = new Map<string, string>();
+  for (const [name, value] of pairs) byName.set(name, value);
+  if (!byName.has("sessionid")) return null;
+  const header = [...byName].map(([name, value]) => `${name}=${value}`).join("; ");
+  if (header.length > INSTAGRAM_COOKIE_MAX_HEADER) return null;
+  return { header, count: byName.size };
+}
+
+function parseInstagramCookie(input: string | undefined): string | null {
+  const raw = input?.trim() || "";
+  if (!raw) return null;
+  const normalized = normalizeInstagramCookie(raw, Math.floor(Date.now() / 1000));
+  if (!normalized) {
+    // Safe code only: never log the value or its parts.
+    console.error("Instagram cookie configuration invalid", "instagram_cookie_invalid");
+    return null;
+  }
+  return normalized.header;
+}
+
+function cookiePairsFromJson(text: string, nowSeconds: number): [string, string][] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (Array.isArray(parsed)) return cookiePairsFromJsonArray(parsed, nowSeconds);
+  if (!parsed || typeof parsed !== "object") return null;
+  const record = parsed as Record<string, unknown>;
+  if (Array.isArray(record.cookies)) return cookiePairsFromJsonArray(record.cookies, nowSeconds);
+  // Flat object `{ sessionid: "...", csrftoken: "..." }`.
+  const pairs: [string, string][] = [];
+  for (const [name, value] of Object.entries(record)) {
+    if (typeof value !== "string") return null;
+    const pair = validCookiePair(name, value);
+    if (pair) pairs.push(pair);
+  }
+  return pairs;
+}
+
+function cookiePairsFromJsonArray(entries: unknown[], nowSeconds: number): [string, string][] | null {
+  const pairs: [string, string][] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const cookie = entry as Record<string, unknown>;
+    if (typeof cookie.name !== "string" || typeof cookie.value !== "string") continue;
+    if (typeof cookie.domain === "string" && cookie.domain && !isInstagramCookieDomain(cookie.domain)) continue;
+    if (isExpiredCookieEntry(cookie, nowSeconds)) continue;
+    const pair = validCookiePair(cookie.name, cookie.value);
+    if (pair) pairs.push(pair);
+  }
+  return pairs;
+}
+
+function isExpiredCookieEntry(cookie: Record<string, unknown>, nowSeconds: number): boolean {
+  if (cookie.session === true) return false;
+  const expiry = typeof cookie.expirationDate === "number"
+    ? cookie.expirationDate
+    : typeof cookie.expires === "number"
+      ? cookie.expires
+      : Number.NaN;
+  return Number.isFinite(expiry) && expiry > 0 && expiry < nowSeconds;
+}
+
+function cookiePairsFromText(text: string, nowSeconds: number): [string, string][] | null {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  const looksNetscape = lines.some((line) => /^#\s*(?:Netscape|HTTP Cookie File)/i.test(line) || line.includes("\t"));
+  const pairs: [string, string][] = [];
+  if (looksNetscape) {
+    for (const rawLine of lines) {
+      let line = rawLine;
+      if (line.startsWith("#HttpOnly_")) line = line.slice("#HttpOnly_".length);
+      else if (line.startsWith("#")) continue;
+      const columns = line.split("\t");
+      if (columns.length < 7) continue;
+      const domain = columns[0]!;
+      if (!isInstagramCookieDomain(domain)) continue;
+      const expiry = columns[4]!;
+      const expirySeconds = Number(expiry);
+      if (expiry && expiry !== "0" && Number.isFinite(expirySeconds) && expirySeconds > 0 && expirySeconds < nowSeconds) continue;
+      const pair = validCookiePair(columns[5]!, columns[6]!);
+      if (pair) pairs.push(pair);
+    }
+    return pairs;
+  }
+  for (const line of lines) {
+    for (const part of line.split(";")) {
+      const piece = part.trim();
+      if (!piece) continue;
+      const separator = piece.indexOf("=");
+      if (separator <= 0) continue;
+      const pair = validCookiePair(piece.slice(0, separator).trim(), piece.slice(separator + 1).trim());
+      if (pair) pairs.push(pair);
+    }
+  }
+  return pairs;
+}
+
+function validCookiePair(name: string, value: string): [string, string] | null {
+  if (!COOKIE_NAME_PATTERN.test(name)) return null;
+  if (!value || value.includes(";") || COOKIE_CONTROL_CHARS.test(value)) return null;
+  if (value.length > 4_096) return null;
+  return [name, value];
+}
+
+function isInstagramCookieDomain(domain: string): boolean {
+  const normalized = domain.trim().toLowerCase().replace(/^\.+/, "");
+  return normalized === "instagram.com" || normalized.endsWith(".instagram.com");
 }
 
 export function isAdmin(message: { chat: TelegramChat; from?: TelegramUser }, adminUserId: number): boolean {

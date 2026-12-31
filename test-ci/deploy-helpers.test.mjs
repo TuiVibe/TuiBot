@@ -316,3 +316,66 @@ test("Dependabot version updates stay weekly on Saturday", () => {
   assert.match(dependabot, /day: saturday/);
   assert.equal((dependabot.match(/schedule:/g) ?? []).length, 2);
 });
+
+test("INSTAGRAM_COOKIE accepts Cookie headers, Cookie-Editor JSON and Netscape exports without printing values", async () => {
+  const { normalizeInstagramCookie } = await import("../scripts/ci/lib.mjs");
+  const value = "ci-secret-value-1";
+  assert.deepEqual(normalizeInstagramCookie("sessionid=ci-secret-value-1; csrftoken=ci-csrf-1"), {
+    header: "sessionid=ci-secret-value-1; csrftoken=ci-csrf-1",
+    count: 2,
+  });
+  assert.deepEqual(normalizeInstagramCookie(JSON.stringify([
+    { domain: ".instagram.com", name: "sessionid", value, expirationDate: 1_900_000_000, session: false },
+    { domain: ".facebook.com", name: "fb", value: "ignored" },
+  ], null, 2)), { header: `sessionid=${value}`, count: 1 });
+  assert.deepEqual(normalizeInstagramCookie([
+    "# Netscape HTTP Cookie File",
+    ".instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tci-secret-value-1",
+    "#HttpOnly_.instagram.com\tTRUE\t/\tTRUE\t0\tcsrftoken\tci-csrf-1",
+    "",
+  ].join("\n")), { header: "sessionid=ci-secret-value-1; csrftoken=ci-csrf-1", count: 2 });
+  assert.equal(normalizeInstagramCookie("csrftoken=only; ds_user_id=42"), null);
+
+  const run = (cookie) => spawnSync(process.execPath, ["scripts/ci/validate-setup.mjs"], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      ...secretsForTest,
+      BROWSER_ENABLED: "false",
+      JOBS_QUEUE_ID: jobsId,
+      DLQ_QUEUE_ID: dlqId,
+      GITHUB_ENV: "",
+      GITHUB_OUTPUT: "",
+      ...(cookie === undefined ? {} : { INSTAGRAM_COOKIE: cookie }),
+    },
+  });
+
+  const unset = run(undefined);
+  assert.equal(unset.status, 0);
+  assert.match(unset.stdout, /INSTAGRAM_COOKIE is not set/);
+
+  for (const cookie of [
+    `sessionid=${value}; csrftoken=ci-csrf-1`,
+    JSON.stringify([{ domain: ".instagram.com", name: "sessionid", value }]),
+    `.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\t${value}\n`,
+  ]) {
+    const result = run(cookie);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /INSTAGRAM_COOKIE validated \(\d+ characters, \d+ cookies?\)/);
+    assert.equal((result.stdout + result.stderr).includes(value), false);
+  }
+
+  const invalid = run(`totally-not-a-cookie-${value}`);
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /INSTAGRAM_COOKIE must be/);
+  assert.equal((invalid.stdout + invalid.stderr).includes(value), false);
+});
+
+test("deploy uploads INSTAGRAM_COOKIE only as a Worker secret from the operator's GitHub secret", () => {
+  const deploy = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
+  assert.match(deploy, /^\s+INSTAGRAM_COOKIE: \$\{\{ secrets\.INSTAGRAM_COOKIE \}\}$/m);
+  assert.match(deploy, /\$\{\{ secrets\.INSTAGRAM_COOKIE != '' && 'INSTAGRAM_COOKIE' \|\| '' \}\}/);
+  const wranglerConfig = readFileSync(join(root, "scripts/ci/wrangler-config.mjs"), "utf8");
+  assert.doesNotMatch(wranglerConfig, /INSTAGRAM_COOKIE/);
+});

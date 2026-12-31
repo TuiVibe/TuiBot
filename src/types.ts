@@ -12,6 +12,7 @@ export interface Env {
   AI_SYSTEM_PROMPT?: string;
   AI_BLOCKED_USER_IDS?: string;
   TELEGRAM_BOT_USERNAME?: string;
+  INSTAGRAM_COOKIE?: string;
 }
 
 export type SourceKind = "photo_post" | "reel" | "story";

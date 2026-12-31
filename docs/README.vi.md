@@ -44,6 +44,7 @@ Vào GitHub: **Settings → Secrets and variables → Actions → Secrets → Ne
 | `AI_BASE_URL` *(tùy chọn — chat AI)* | Origin HTTPS của API AI (ví dụ `https://<your-ai-host>`, không kèm path/query/credentials). Chỉ được truyền vào Worker khi AI bật. |
 | `AI_MODEL` *(tùy chọn — chat AI)* | Tên model gửi tới API AI (ví dụ `<your-model>`). Chỉ được truyền vào Worker khi AI bật. |
 | `AI_SYSTEM_PROMPT` *(tùy chọn — chat AI)* | Thay hoàn toàn system prompt mặc định (tiếng Anh) khi khác rỗng; bỏ trống để dùng mặc định (thái độ thân thiện của TuiBot, trả lời theo ngôn ngữ user, thiết kế Telegram Rich Markdown — tiêu đề, in đậm/nghiêng, trích dẫn, bảng, gạch đầu dòng, emoji vừa phải — không mở đầu “TuiBot trả lời:”, không tiết lộ model/kiến trúc/thông tin riêng tư AI). Prompt tự đặt thay thế hoàn toàn mặc định nên hãy giữ lại các quy tắc ngôn ngữ, định dạng và không tiết lộ tương đương. |
+| `INSTAGRAM_COOKIE` *(tùy chọn — fallback Instagram)* | Cookie phiên của tài khoản Instagram **phụ** để tải các bài bắt buộc đăng nhập (reel giới hạn độ tuổi / bị chặn đăng nhập) như fallback **cuối cùng**. Nhận 3 định dạng: chuỗi header `Cookie` (`sessionid=...; ds_user_id=...; csrftoken=...`), **JSON** xuất từ Cookie-Editor (mảng, `{ "cookies": [...] }` hoặc object phẳng) hoặc **Netscape** `cookies.txt`. Chỉ giữ cookie `instagram.com` còn hạn, bắt buộc có `sessionid`. Bỏ trống để giữ hành vi public-only; log deploy in `INSTAGRAM_COOKIE is not set; login-required Instagram posts will report access denied.` |
 
 Tất cả đều là **Secrets** — không đưa vào workflow YAML, Variables hay commit.
 
@@ -72,6 +73,20 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
 Muốn thêm group sau này: sửa `ALLOWED_CHAT_IDS` (cách nhau dấu phẩy, **không** dùng dấu chấm) rồi deploy lại. Group bị xoá khỏi allowlist sẽ bị bỏ qua nếu còn job trong Queue, không đăng ra ngoài allowlist.
 
 Giữ repository variable `BROWSER_ENABLED=false` (Settings → Secrets and variables → Actions → Variables); bản Free public-only từ chối `BROWSER_ENABLED=true`. Thêm biến tùy chọn `AI_BLOCKED_USER_IDS` (các user ID Telegram dương, cách nhau dấu phẩy, ví dụ `123456789,987654321`) để bỏ qua hoàn toàn các user đó với mọi kích hoạt AI — họ vẫn tải media và dùng `/giavang` bình thường. Không tạo biến Queue ID: deploy tự tìm các tài nguyên cố định (Worker `tui-bot`, Queue `tui-bot-jobs` và `tui-bot-dlq`) và chuyền ID giữa các bước. Tạo GitHub **Environment** tên `production` với ít nhất một **required reviewer** — job `production` chờ cổng duyệt này.
+
+### Bài Instagram cần đăng nhập (tùy chọn)
+
+Hầu hết bài Instagram tải được không cần đăng nhập. Bài cần phiên đăng nhập (ví dụ một số reel giới hạn độ tuổi) sẽ gọi resolver `instagram_session` **sau cùng**, chỉ khi mọi resolver công khai đều thất bại, dùng secret `INSTAGRAM_COOKIE`:
+
+1. Đăng nhập bằng tài khoản Instagram **phụ/throwaway** trên trình duyệt máy tính (request tự động từ IP Cloudflare dễ bị checkpoint — tránh tài khoản chính).
+2. Xuất cookie `instagram.com` theo một trong các định dạng:
+   - **Cookie-Editor → Export as Header String:** `sessionid=...; ds_user_id=...; csrftoken=...; ...`
+   - **Cookie-Editor → Export as JSON:** `[{"domain":".instagram.com","name":"sessionid","value":"…","expirationDate":…}, …]` (một dòng hoặc pretty-print đều được)
+   - **Cookie-Editor → Export as Netscape** (hoặc file `cookies.txt` tab-separated; dòng `#HttpOnly_` được chấp nhận)
+3. Thêm secret `INSTAGRAM_COOKIE` trên GitHub rồi deploy lại. Log deploy in `INSTAGRAM_COOKIE validated (N characters, M cookies); Instagram session fallback enabled.` — không bao giờ in giá trị.
+4. Nếu cookie hết hạn hoặc Instagram bắt checkpoint, resolver báo cookie bị từ chối; xuất cookie mới từ trình duyệt và cập nhật secret.
+
+Cookie chỉ nằm trong Worker secret — không vào Variables, repo, log hay trace chẩn đoán. Khi `INSTAGRAM_COOKIE` trống, tính năng tắt và bài cần đăng nhập vẫn báo `❌ Không tải được nội dung.` như cũ.
 
 ## Deploy bằng GitHub Actions
 

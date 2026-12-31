@@ -134,6 +134,118 @@ export function setEnvironment(name, value) {
   }
 }
 
+const INSTAGRAM_COOKIE_MAX_INPUT = 16384;
+const INSTAGRAM_COOKIE_MAX_HEADER = 4096;
+const INSTAGRAM_COOKIE_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+const INSTAGRAM_COOKIE_CONTROL = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Mirror of `normalizeInstagramCookie` in src/config.ts: accepts a Cookie
+ * header string, Cookie-Editor JSON (array, {cookies:[...]} or flat object) or
+ * a Netscape cookies.txt export and returns { header, count } or null. Never
+ * log the input or its parts.
+ */
+export function normalizeInstagramCookie(input, nowSeconds = Math.floor(Date.now() / 1000)) {
+  if (typeof input !== "string") return null;
+  const raw = input.replace(/^\uFEFF/, "").trim();
+  if (!raw || raw.length > INSTAGRAM_COOKIE_MAX_INPUT) return null;
+  const pairs = raw.startsWith("[") || raw.startsWith("{")
+    ? cookiePairsFromJson(raw, nowSeconds)
+    : cookiePairsFromText(raw, nowSeconds);
+  if (!pairs) return null;
+  const byName = new Map();
+  for (const [name, value] of pairs) byName.set(name, value);
+  if (!byName.has("sessionid")) return null;
+  const header = [...byName].map(([name, value]) => `${name}=${value}`).join("; ");
+  if (header.length > INSTAGRAM_COOKIE_MAX_HEADER) return null;
+  return { header, count: byName.size };
+}
+
+function cookiePairsFromJson(text, nowSeconds) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (Array.isArray(parsed)) return cookiePairsFromJsonArray(parsed, nowSeconds);
+  if (!parsed || typeof parsed !== "object") return null;
+  if (Array.isArray(parsed.cookies)) return cookiePairsFromJsonArray(parsed.cookies, nowSeconds);
+  const pairs = [];
+  for (const [name, value] of Object.entries(parsed)) {
+    if (typeof value !== "string") return null;
+    const pair = validCookiePair(name, value);
+    if (pair) pairs.push(pair);
+  }
+  return pairs;
+}
+
+function cookiePairsFromJsonArray(entries, nowSeconds) {
+  const pairs = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    if (typeof entry.name !== "string" || typeof entry.value !== "string") continue;
+    if (typeof entry.domain === "string" && entry.domain && !isInstagramCookieDomain(entry.domain)) continue;
+    if (entry.session !== true) {
+      const expiry = typeof entry.expirationDate === "number"
+        ? entry.expirationDate
+        : typeof entry.expires === "number"
+          ? entry.expires
+          : Number.NaN;
+      if (Number.isFinite(expiry) && expiry > 0 && expiry < nowSeconds) continue;
+    }
+    const pair = validCookiePair(entry.name, entry.value);
+    if (pair) pairs.push(pair);
+  }
+  return pairs;
+}
+
+function cookiePairsFromText(text, nowSeconds) {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  const looksNetscape = lines.some((line) => /^#\s*(?:Netscape|HTTP Cookie File)/i.test(line) || line.includes("\t"));
+  const pairs = [];
+  if (looksNetscape) {
+    for (const rawLine of lines) {
+      let line = rawLine;
+      if (line.startsWith("#HttpOnly_")) line = line.slice("#HttpOnly_".length);
+      else if (line.startsWith("#")) continue;
+      const columns = line.split("\t");
+      if (columns.length < 7) continue;
+      if (!isInstagramCookieDomain(columns[0])) continue;
+      const expiry = columns[4];
+      const expirySeconds = Number(expiry);
+      if (expiry && expiry !== "0" && Number.isFinite(expirySeconds) && expirySeconds > 0 && expirySeconds < nowSeconds) continue;
+      const pair = validCookiePair(columns[5], columns[6]);
+      if (pair) pairs.push(pair);
+    }
+    return pairs;
+  }
+  for (const line of lines) {
+    for (const part of line.split(";")) {
+      const piece = part.trim();
+      if (!piece) continue;
+      const separator = piece.indexOf("=");
+      if (separator <= 0) continue;
+      const pair = validCookiePair(piece.slice(0, separator).trim(), piece.slice(separator + 1).trim());
+      if (pair) pairs.push(pair);
+    }
+  }
+  return pairs;
+}
+
+function validCookiePair(name, value) {
+  if (!INSTAGRAM_COOKIE_NAME.test(name)) return null;
+  if (!value || value.includes(";") || INSTAGRAM_COOKIE_CONTROL.test(value)) return null;
+  if (value.length > 4096) return null;
+  return [name, value];
+}
+
+function isInstagramCookieDomain(domain) {
+  const normalized = String(domain).trim().toLowerCase().replace(/^\.+/, "");
+  return normalized === "instagram.com" || normalized.endsWith(".instagram.com");
+}
+
 function requireFs() {
   // The runner is Node, not a Worker. Static imports are unnecessary here.
   return globalThis.process.getBuiltinModule("node:fs");

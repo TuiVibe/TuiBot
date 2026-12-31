@@ -44,6 +44,7 @@ In GitHub: **Settings → Secrets and variables → Actions → Secrets → New 
 | `AI_BASE_URL` *(optional AI chat)* | HTTPS origin of the AI API (for example `https://<your-ai-host>`, no path/query/credentials). Sent to the Worker only when AI is enabled. |
 | `AI_MODEL` *(optional AI chat)* | Model name requested from the AI API (for example `<your-model>`). Sent to the Worker only when AI is enabled. |
 | `AI_SYSTEM_PROMPT` *(optional AI chat)* | Overrides the built-in English system prompt when non-empty; leave unset to use the default (friendly TuiBot tone, reply in the user's language, Telegram Rich Markdown design — headings, bold/italic, blockquotes, tables, bullets, light emoji — no “TuiBot trả lời:” opener, never reveal model/architecture/private AI details). A custom prompt replaces the default completely, so keep equivalent language, formatting and non-disclosure rules in it. |
+| `INSTAGRAM_COOKIE` *(optional Instagram fallback)* | Session cookie of a **secondary** Instagram account so posts that require login (age-restricted / login-walled reels) can still be fetched as the **last** fallback. Accepts a `Cookie` header string (`sessionid=...; ds_user_id=...; csrftoken=...`), Cookie-Editor **JSON** export (array, `{ "cookies": [...] }` or flat object) or a **Netscape** `cookies.txt`. Only non-expired `instagram.com` cookies are kept and `sessionid` is required. Leave unset to keep the public-only behaviour; the deploy log then prints `INSTAGRAM_COOKIE is not set; login-required Instagram posts will report access denied.` |
 
 All of these are **Secrets** — never put them in workflow YAML, variables or commits.
 
@@ -72,6 +73,20 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
 To allow another group later: update `ALLOWED_CHAT_IDS` (comma-separated; no dot separator) and redeploy. A removed group's queued job is ignored instead of posting outside the allowlist.
 
 Keep the repository variable `BROWSER_ENABLED=false` (Settings → Secrets and variables → Actions → Variables); the public-only Free build rejects `BROWSER_ENABLED=true`. Add the optional variable `AI_BLOCKED_USER_IDS` (positive Telegram user IDs, comma-separated, e.g. `123456789,987654321`) to make those users ignored for every AI trigger — they can still download media and use `/giavang`. Do not create Queue ID variables: deployment discovers the reserved resources (Worker `tui-bot`, Queues `tui-bot-jobs` and `tui-bot-dlq`) and passes their IDs between steps. Create a GitHub **Environment** named `production` with at least one **required reviewer** — the `production` job waits for this approval.
+
+### Instagram login-required posts (optional)
+
+Most Instagram posts are fetched without login. A post that requires a session (for example some age-restricted reels) reaches the `instagram_session` resolver only after every public resolver failed, using the `INSTAGRAM_COOKIE` secret:
+
+1. Log in with a **secondary / throwaway** Instagram account in a desktop browser (automated requests from Cloudflare IPs can trigger checkpoints — avoid your main account).
+2. Export the `instagram.com` cookies in any of these formats:
+   - **Cookie-Editor → Export as Header String:** `sessionid=...; ds_user_id=...; csrftoken=...; ...`
+   - **Cookie-Editor → Export as JSON:** `[{"domain":".instagram.com","name":"sessionid","value":"…","expirationDate":…}, …]` (compact or pretty-printed)
+   - **Cookie-Editor → Export as Netscape** (or any `cookies.txt` with tab-separated rows; `#HttpOnly_` lines are accepted)
+3. Add it as the repository secret `INSTAGRAM_COOKIE` and redeploy. The deploy log prints `INSTAGRAM_COOKIE validated (N characters, M cookies); Instagram session fallback enabled.` — never the value.
+4. If the cookie expires or Instagram asks for a checkpoint, the resolver reports a rejected cookie; export a fresh cookie from the browser and update the secret.
+
+The cookie is stored only as a Worker secret — never in variables, the repository, logs or diagnostic traces. With `INSTAGRAM_COOKIE` unset the feature is off and login-required posts keep the usual `❌ Không tải được nội dung.` reply.
 
 ## Deploy with GitHub Actions
 

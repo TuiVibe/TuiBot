@@ -6,6 +6,7 @@ import { resolveInstagramDirect } from "./instagram-direct.ts";
 import { resolveInstagramEmbed } from "./instagram-embed.ts";
 import { resolveInstagramfix } from "./instagramfix.ts";
 import { resolveToInstagram } from "./toinstagram.ts";
+import { resolveInstagramSession } from "./instagram-session.ts";
 import { resolveOgInstagram } from "./oginstagram.ts";
 import { resolveInstagramShareLink } from "./instagram-share.ts";
 import { resolveThreadsDirect } from "./threads-direct.ts";
@@ -30,24 +31,34 @@ export interface ResolverTraceEntry {
 /** Optional per-resolver outcomes for the secret-protected diagnostic route. */
 export type ResolverTrace = ResolverTraceEntry[];
 
+export interface ResolvePostOptions {
+  /** Normalized one-line Instagram `Cookie` header; enables the last-resort session resolver. */
+  instagramCookie?: string | null;
+}
+
 interface Resolver {
   name: string;
   run: () => Promise<ResolvedPost>;
 }
 
-export async function resolvePost(link: SourceLink, facebedOrigin: string, trace?: ResolverTrace): Promise<ResolvedPost> {
+export async function resolvePost(link: SourceLink, facebedOrigin: string, trace?: ResolverTrace, options: ResolvePostOptions = {}): Promise<ResolvedPost> {
   if (link.provider === "instagram") {
     // Share links only redirect to the real post; normalize them first so the
     // whole chain knows the canonical /p/<code>/ or /reel/<code>/ link.
     const instagram = await resolveInstagramShareLink(link);
     trace?.push({ resolver: "instagram_share", ok: instagram.canonicalUrl !== link.canonicalUrl, canonicalUrl: instagram.canonicalUrl });
-    return resolveWithFallback([
+    const cookie = options.instagramCookie?.trim() || "";
+    const attempts: Resolver[] = [
       { name: "instagram_direct", run: () => resolveInstagramDirect(instagram) },
       { name: "instagram_embed", run: () => resolveInstagramEmbed(instagram) },
       { name: "toinstagram", run: () => resolveToInstagram(instagram) },
       { name: "oginstagram", run: () => resolveOgInstagram(instagram) },
       { name: "instagramfix", run: () => resolveInstagramfix(instagram) },
-    ], trace);
+    ];
+    // The logged-in session is the very last resort: public resolvers keep
+    // serving every public post without spending the operator's account quota.
+    if (cookie) attempts.push({ name: "instagram_session", run: () => resolveInstagramSession(instagram, cookie) });
+    return resolveWithFallback(attempts, trace);
   }
   if (link.provider === "threads") {
     return resolveWithFallback([

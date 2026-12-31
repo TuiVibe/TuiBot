@@ -1,4 +1,4 @@
-import { parseAllowedChats, requiredEnvironment, booleanVariable, RESOURCE_VARIABLES, isResourceIdentifier } from './lib.mjs';
+import { parseAllowedChats, requiredEnvironment, booleanVariable, RESOURCE_VARIABLES, isResourceIdentifier, normalizeInstagramCookie } from './lib.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
 const dryRun = process.argv.includes('--dry-run');
@@ -14,6 +14,17 @@ if (dryRun) {
 } else {
   const allowedChats = parseAllowedChats(process.env.ALLOWED_CHAT_IDS);
   console.log(`ALLOWED_CHAT_IDS validated: ${allowedChats.length} chat ID(s).`);
+  // Optional INSTAGRAM_COOKIE (Cookie header string, Cookie-Editor JSON or
+  // Netscape cookies.txt). Invalid values fail early without printing any
+  // part of the cookie; a blank value keeps the deployment green with the
+  // login-required Instagram fallback disabled.
+  if ((process.env.INSTAGRAM_COOKIE || '').trim()) {
+    const cookie = normalizeInstagramCookie(process.env.INSTAGRAM_COOKIE);
+    if (!cookie) throw new Error('INSTAGRAM_COOKIE must be a Cookie header string, Cookie-Editor JSON export or Netscape cookies.txt containing a sessionid cookie');
+    console.log(`INSTAGRAM_COOKIE validated (${cookie.header.length} characters, ${cookie.count} cookies); Instagram session fallback enabled.`);
+  } else {
+    console.log('INSTAGRAM_COOKIE is not set; login-required Instagram posts will report access denied.');
+  }
   booleanVariable(process.env.BROWSER_ENABLED, 'BROWSER_ENABLED');
   if (process.env.BROWSER_ENABLED !== 'false') throw new Error('BROWSER_ENABLED must remain false in the public-only Free build');
   for (const variable of RESOURCE_VARIABLES) {

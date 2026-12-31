@@ -83,6 +83,7 @@ jobs:
       AI_MODEL: ${{ secrets.AI_MODEL }}
       AI_SYSTEM_PROMPT: ${{ secrets.AI_SYSTEM_PROMPT }}
       AI_BLOCKED_USER_IDS: ${{ vars.AI_BLOCKED_USER_IDS || '' }}
+      INSTAGRAM_COOKIE: ${{ secrets.INSTAGRAM_COOKIE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -127,6 +128,7 @@ jobs:
             TELEGRAM_ADMIN_ID
             ALLOWED_CHAT_IDS
             ${{ secrets.AI_API_KEY != '' && 'AI_API_KEY' || '' }}
+            ${{ secrets.INSTAGRAM_COOKIE != '' && 'INSTAGRAM_COOKIE' || '' }}
           vars: |
             BROWSER_ENABLED
         env:
