@@ -68,6 +68,27 @@ export async function editTopicMessage(token: string, chatId: string, messageId:
   await telegramJson(token, "editMessageText", { chat_id: chatId, message_id: messageId, text }, { fetcher });
 }
 
+/** Edit a message into Telegram Rich Markdown content (used for AI answers). */
+export async function editTopicRichMessage(token: string, chatId: string, messageId: number, markdown: string, fetcher: typeof fetch = fetch): Promise<void> {
+  await telegramJson(token, "editMessageText", { chat_id: chatId, message_id: messageId, rich_message: { markdown } }, { fetcher });
+}
+
+/** Send a new Telegram Rich Markdown reply to the source message (AI answers). */
+export async function sendSourceRichReply(
+  token: string,
+  topic: Topic,
+  replyToMessageId: number,
+  markdown: string,
+  fetcher: typeof fetch = fetch,
+): Promise<number | undefined> {
+  const result = await telegramJson(token, "sendRichMessage", {
+    ...topicFields(topic),
+    rich_message: { markdown },
+    reply_parameters: { message_id: replyToMessageId, allow_sending_without_reply: true },
+  }, { fetcher, attempts: 1, timeoutMs: 10_000 });
+  return result[0]?.message_id;
+}
+
 export async function deleteTopicMessage(token: string, chatId: string, messageId: number, fetcher: typeof fetch = fetch): Promise<void> {
   await telegramJson(token, "deleteMessage", { chat_id: chatId, message_id: messageId }, { fetcher });
 }

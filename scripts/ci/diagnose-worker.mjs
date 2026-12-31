@@ -10,15 +10,18 @@ const secret = required("TELEGRAM_WEBHOOK_SECRET");
 if (rawLink.toLowerCase() === "ai") {
   // AI connectivity check: the Worker calls the configured endpoint and only
   // reports status/timing/length. Model, endpoint and key are never returned.
+  // `send: true` additionally checks that Telegram accepts the rich-markdown
+  // answer (silent placeholder edited then deleted).
   const response = await fetch(`${origin}/diag/ai`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
-    body: "{}",
-    signal: AbortSignal.timeout(120_000),
+    body: JSON.stringify({ send: true }),
+    signal: AbortSignal.timeout(180_000),
   });
   const payload = await response.json().catch(() => null);
   console.log(JSON.stringify({ stage: "worker_ai_diag", httpStatus: response.status, ...(payload || {}) }, null, 2));
-  process.exit(response.ok && payload?.ok === true ? 0 : 1);
+  const richOk = payload?.telegramRich ? payload.telegramRich.ok === true : false;
+  process.exit(response.ok && payload?.ok === true && richOk ? 0 : 1);
 }
 // Optional comma-separated allowlisted URLs the Worker fetches itself to show
 // what this Cloudflare egress actually receives (prefix `public:` switches to PUBLIC_BOT_UA).

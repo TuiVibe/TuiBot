@@ -18,8 +18,9 @@ import {
 import { DOWNLOAD_FAILED_TEXT, telegramJson } from "./telegram/client.ts";
 import type { AiJob, Env, LinkJob, QueueJob, SourceLink } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
-import { deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
+import { editTopicRichMessage, deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
 import { captionForPost } from "./telegram/presentation.ts";
+import { sanitizeRichMarkdown } from "./ai/rich.ts";
 import { inspectFacebookDirect } from "./resolver/facebook-direct.ts";
 import { resolvePost, type ResolverTrace } from "./resolver/index.ts";
 import { resolveMedia } from "./media/probe.ts";
@@ -114,22 +115,54 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
   if (!(await verifySecret(request.headers.get("x-telegram-bot-api-secret-token"), env.TELEGRAM_WEBHOOK_SECRET))) {
     return new Response("Not found", { status: 404 });
   }
-  const ai = runtimeConfig(env).ai;
+  const raw = await readTextBounded(request, 1_000).catch(() => "");
+  let send = false;
+  try {
+    const body = raw ? JSON.parse(raw) as { send?: unknown } : {};
+    send = body?.send === true;
+  } catch {
+    send = false;
+  }
+  const config = runtimeConfig(env);
+  const ai = config.ai;
   if (!ai.enabled || !ai.apiKey || !ai.baseUrl || !ai.model) {
     return Response.json({ ok: false, code: "ai_disabled" });
   }
   const started = Date.now();
+  let result: Awaited<ReturnType<typeof chatCompletion>>;
   try {
-    const result = await chatCompletion({ apiKey: ai.apiKey, baseUrl: ai.baseUrl, model: ai.model }, [
+    result = await chatCompletion({ apiKey: ai.apiKey, baseUrl: ai.baseUrl, model: ai.model }, [
       { role: "user", content: "ping" },
     ]);
-    console.log("AI diagnostic ok", result.elapsedMs);
-    return Response.json({ ok: true, status: result.status, ms: result.elapsedMs, contentLength: result.content.length });
   } catch (error) {
     const code = error instanceof OperationError ? error.code : safePublicError(error);
     console.error("AI diagnostic failed", code, Date.now() - started);
     return Response.json({ ok: false, code, ms: Date.now() - started });
   }
+  console.log("AI diagnostic ok", result.elapsedMs);
+  const payload: Record<string, unknown> = { ok: true, status: result.status, ms: result.elapsedMs, contentLength: result.content.length };
+  if (send) {
+    // Optional Telegram check: send a silent placeholder, edit it into the rich
+    // markdown answer, then delete it. Reports only a safe ok/code pair.
+    const chatId = [...config.allowedChats][0];
+    if (!chatId) {
+      payload.telegramRich = { ok: false, reason: "no_allowed_chat" };
+    } else {
+      let messageId: number | undefined;
+      try {
+        messageId = await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, { chatId, threadId: null }, "TuiBot AI rich diagnostic (auto-delete)").catch(() => undefined);
+        if (messageId === undefined) throw new OperationError("Telegram placeholder failed", "telegram_retryable", true);
+        await editTopicRichMessage(env.TELEGRAM_BOT_TOKEN, chatId, messageId, sanitizeRichMarkdown(result.content));
+        payload.telegramRich = { ok: true };
+      } catch (error) {
+        const code = error instanceof OperationError ? error.code : safePublicError(error);
+        payload.telegramRich = { ok: false, code };
+      } finally {
+        if (messageId !== undefined) await deleteTopicMessage(env.TELEGRAM_BOT_TOKEN, chatId, messageId).catch(() => undefined);
+      }
+    }
+  }
+  return Response.json(payload);
 }
 
 async function handleDiagFacebook(request: Request, env: Env): Promise<Response> {

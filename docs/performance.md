@@ -136,6 +136,7 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 - Mỗi job AI là **một** request tới `{AI_BASE_URL}/v1/chat/completions` (timeout 30 s, `retries` trong invocation = 0); retry do Queue quyết định, tối đa 3 lần nhận (`MAX_AI_QUEUE_ATTEMPTS`) để giới hạn chi phí; 401/403 (`ai_unauthorized`) không retry.
 - Không lưu lịch sử hội thoại: ngữ cảnh chỉ là `reply_to_message` (câu trả lời AI đang được reply, cắt 3 500 ký tự) + câu hỏi mới (cắt 2 000 ký tự). Không có KV/D1, không thêm subrequest cho tin không kích hoạt AI.
 - Không log prompt/câu trả lời/key/model/endpoint; chỉ log mã lỗi an toàn và thời gian. Không hardcode endpoint/model AI trong code/template/test/docs — chỉ lấy từ secret khi `AI_ENABLED=true`.
+- Câu trả lời AI được gửi dạng Telegram Rich Markdown: thử `editMessageText` với `rich_message.markdown` trước, nếu bị từ chối thì `sendRichMessage` rồi xoá placeholder (một request Telegram thêm), cuối cùng mới lùi về văn bản thường. `sanitizeRichMarkdown` bỏ lời chào “TuiBot trả lời:”, HTML/media nhúng và giới hạn độ dài trước khi gửi.
 
 **Không làm:** gọi API AI trong webhook, lưu lịch sử hội thoại, tăng giới hạn retry AI, hay nhúng endpoint/model vào repo.
 

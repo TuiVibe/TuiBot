@@ -110,7 +110,7 @@ describe("Queue AI chat job handling", () => {
     expect(message.retry).not.toHaveBeenCalled();
     expect(message.ack).toHaveBeenCalledTimes(1);
     expect(authorization).toBe("Bearer test-ai-key");
-    expect(edits).toEqual([{ chat_id: CHAT_ID, message_id: 778, text: "Hôm nay nắng." }]);
+    expect(edits).toEqual([{ chat_id: CHAT_ID, message_id: 778, rich_message: { markdown: "Hôm nay nắng." } }]);
   });
 
   it("retries transient AI failures up to 3 deliveries, then reports into the placeholder", async () => {

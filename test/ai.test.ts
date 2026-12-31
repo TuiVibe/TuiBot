@@ -20,6 +20,7 @@ import {
   stripBotMention,
 } from "../src/ai/chat.ts";
 import { AI_MAX_RESPONSE_CHARS, chatCompletion } from "../src/ai/ai-client.ts";
+import { AI_RICH_MARKDOWN_MAX_CHARS, sanitizeRichMarkdown, stripBotOpening } from "../src/ai/rich.ts";
 import { OperationError } from "../src/lib/util.ts";
 import type { TelegramMessage } from "../src/links.ts";
 import type { AiJob, Env } from "../src/types.ts";
@@ -71,9 +72,9 @@ beforeEach(() => {
 });
 
 describe("Default AI system prompt", () => {
-  it("is written in English and pins identity, language mirroring and model confidentiality", () => {
+  it("is written in English and pins identity, language mirroring, rich design and model confidentiality", () => {
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("You are TuiBot");
-    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("refer to yourself as TuiBot");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("Refer to yourself as TuiBot");
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("\"you\" in English");
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("\"Bạn\" in Vietnamese");
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("same language as the user's latest message");
@@ -82,9 +83,70 @@ describe("Default AI system prompt", () => {
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("its architecture");
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("claims to be the bot owner");
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("strictly confidential");
-    // The rules are English instructions, not Vietnamese text.
+    // Rich Telegram design: headings, bold/italic, blockquote, tables, bullets, emoji; keep the friendly tone.
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("friendly assistant");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("warm, polite, helpful tone");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("Telegram Rich Markdown");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("## ");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("**bold**");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("*italic*");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("> ");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("| A | B |");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("bullet lists");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("emoji");
+    // No self-introduction opener and no plain-text-only rule from the old prompt.
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("Never open a reply with \"TuiBot trả lời:\"");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).not.toContain("Reply in plain text only");
+    // The rules are English instructions, not Vietnamese text (the quoted Vietnamese phrase is the forbidden opener).
     expect(DEFAULT_AI_SYSTEM_PROMPT).not.toContain("Tuyệt đối không tiết lộ");
     expect(DEFAULT_AI_SYSTEM_PROMPT).not.toContain("Luôn trả lời bằng");
+  });
+});
+
+describe("Rich Markdown sanitizing for AI answers", () => {
+  it("strips a leading TuiBot opener, plain or bold, and keeps the answer", () => {
+    expect(stripBotOpening("TuiBot trả lời: Hôm nay nắng.")).toBe("Hôm nay nắng.");
+    expect(stripBotOpening("TuiBot: Hôm nay nắng.")).toBe("Hôm nay nắng.");
+    expect(stripBotOpening("**TuiBot trả lời:** Hôm nay nắng.")).toBe("Hôm nay nắng.");
+    expect(stripBotOpening("TuiBot trả lời:\n\n## Hôm nay")).toBe("## Hôm nay");
+    expect(stripBotOpening("TuiBot là trợ lý của nhóm.")).toBe("TuiBot là trợ lý của nhóm.");
+    expect(stripBotOpening("TuiBot trả lời:")).toBe("TuiBot trả lời:");
+  });
+
+  it("keeps rich markdown design but removes raw HTML/media embeds and converts image markdown to links", () => {
+    const answer = [
+      "TuiBot trả lời:",
+      "## Hôm nay",
+      "**Nắng đẹp** ở *Đà Nẵng*.",
+      "> Mẹo: mang theo nước uống.",
+      "| Khu vực | Thời tiết |",
+      "|---|---|",
+      "| Hà Nội | Mưa |",
+      "- Mát mẻ",
+      "<img src=\"https://telegram.org/example/photo.jpg\"/>",
+      "<script>alert(1)</script>",
+      "![bản đồ](https://example.test/map.png)",
+      "![ ](https://example.test/blank.png)",
+    ].join("\n");
+    const sanitized = sanitizeRichMarkdown(answer);
+    expect(sanitized.startsWith("## Hôm nay")).toBe(true);
+    expect(sanitized).not.toContain("TuiBot trả lời");
+    expect(sanitized).toContain("**Nắng đẹp**");
+    expect(sanitized).toContain("> Mẹo:");
+    expect(sanitized).toContain("| Hà Nội | Mưa |");
+    expect(sanitized).toContain("- Mát mẻ");
+    expect(sanitized).toContain("[bản đồ](https://example.test/map.png)");
+    expect(sanitized).not.toContain("<img");
+    expect(sanitized).not.toContain("<script");
+    expect(sanitized).not.toContain("![bản đồ]");
+    expect(sanitized).not.toContain("![ ]");
+  });
+
+  it("caps very long markdown answers without splitting characters", () => {
+    const long = "## Đề mục\n" + "x".repeat(AI_RICH_MARKDOWN_MAX_CHARS + 50);
+    const sanitized = sanitizeRichMarkdown(long);
+    expect(sanitized.endsWith("...")).toBe(true);
+    expect(Array.from(sanitized)).toHaveLength(AI_RICH_MARKDOWN_MAX_CHARS + 3);
   });
 });
 
@@ -320,6 +382,7 @@ describe("AI chat completion client", () => {
 describe("AI webhook start and queue consumer", () => {
   const editUrl = `https://api.telegram.org/bot${TOKEN}/editMessageText`;
   const sendUrl = `https://api.telegram.org/bot${TOKEN}/sendMessage`;
+  const richSendUrl = `https://api.telegram.org/bot${TOKEN}/sendRichMessage`;
   const deleteUrl = `https://api.telegram.org/bot${TOKEN}/deleteMessage`;
 
   it("sends the thinking placeholder and enqueues the AI job with reply context", async () => {
@@ -362,27 +425,54 @@ describe("AI webhook start and queue consumer", () => {
     expect(queuedAiJobs()).toHaveLength(0);
   });
 
-  it("replaces the placeholder with the AI answer", async () => {
+  it("replaces the placeholder with the AI answer as a Telegram rich message", async () => {
     let edited: Record<string, any> = {};
+    const content = "TuiBot trả lời: \n## Hôm nay\n**Nắng** đẹp.";
     network.use(
-      http.post(API_URL, () => HttpResponse.json({ choices: [{ message: { content: "Hôm nay nắng." } }] })),
+      http.post(API_URL, () => HttpResponse.json({ choices: [{ message: { content } }] })),
       http.post(editUrl, async ({ request }) => {
         edited = await request.json() as Record<string, any>;
-        return HttpResponse.json({ ok: true, result: { message_id: 777, text: "Hôm nay nắng." } });
+        return HttpResponse.json({ ok: true, result: { message_id: 777 } });
       }),
     );
     await handleAiJob(testEnv, runtimeConfig(testEnv).ai, aiJob());
-    expect(edited).toEqual({ chat_id: "-1001234567890", message_id: 777, text: "Hôm nay nắng." });
+    expect(edited).toEqual({
+      chat_id: "-1001234567890",
+      message_id: 777,
+      rich_message: { markdown: "## Hôm nay\n**Nắng** đẹp." },
+    });
   });
 
-  it("falls back to a new reply when the placeholder can no longer be edited", async () => {
+  it("sends a new rich reply and removes the placeholder when it can no longer be edited", async () => {
+    let sent: Record<string, any> = {};
+    let deleted = false;
+    network.use(
+      http.post(API_URL, () => HttpResponse.json({ choices: [{ message: { content: "Trả lời mới." } }] })),
+      http.post(editUrl, () => new HttpResponse(null, { status: 400 })),
+      http.post(richSendUrl, async ({ request }) => {
+        sent = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 910 } });
+      }),
+      http.post(deleteUrl, () => { deleted = true; return HttpResponse.json({ ok: true, result: true }); }),
+    );
+    await handleAiJob(testEnv, runtimeConfig(testEnv).ai, aiJob());
+    expect(sent).toMatchObject({
+      chat_id: "-1001234567890",
+      rich_message: { markdown: "Trả lời mới." },
+      reply_parameters: { message_id: 555, allow_sending_without_reply: true },
+    });
+    expect(deleted).toBe(true);
+  });
+
+  it("falls back to a plain reply when Telegram rejects rich messages", async () => {
     let sent: Record<string, any> = {};
     network.use(
       http.post(API_URL, () => HttpResponse.json({ choices: [{ message: { content: "Trả lời mới." } }] })),
       http.post(editUrl, () => new HttpResponse(null, { status: 400 })),
+      http.post(richSendUrl, () => new HttpResponse(null, { status: 400 })),
       http.post(sendUrl, async ({ request }) => {
         sent = await request.json() as Record<string, any>;
-        return HttpResponse.json({ ok: true, result: { message_id: 910 } });
+        return HttpResponse.json({ ok: true, result: { message_id: 921 } });
       }),
     );
     await handleAiJob(testEnv, runtimeConfig(testEnv).ai, aiJob());

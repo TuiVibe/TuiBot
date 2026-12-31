@@ -635,4 +635,36 @@ describe("AI chat webhook triggers", () => {
     expect(serialized).not.toContain("pong");
     expect(payload.content).toBeUndefined();
   });
+
+  it("checks rich-markdown delivery through Telegram on the AI diagnostic route when send is true", async () => {
+    const telegramBase = "https://api.telegram.org/bottest-bot-token-not-a-real-token";
+    let richEdited: Record<string, any> = {};
+    let placeholderText = "";
+    let deleted = false;
+    network.use(
+      http.post(aiApiUrl, () => HttpResponse.json({ choices: [{ message: { content: "TuiBot trả lời: \n## Xin chào\n**pong**" } }] })),
+      http.post(`${telegramBase}/sendMessage`, async ({ request }) => {
+        placeholderText = String((await request.json() as { text?: string }).text || "");
+        return HttpResponse.json({ ok: true, result: { message_id: 700 } });
+      }),
+      http.post(`${telegramBase}/editMessageText`, async ({ request }) => {
+        richEdited = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 700 } });
+      }),
+      http.post(`${telegramBase}/deleteMessage`, () => { deleted = true; return HttpResponse.json({ ok: true, result: true }); }),
+    );
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/ai", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+      body: JSON.stringify({ send: true }),
+    }), testEnv, ctx);
+    const payload = await response.json() as Record<string, any>;
+    await waitOnExecutionContext(ctx);
+    expect(payload.ok).toBe(true);
+    expect(payload.telegramRich).toEqual({ ok: true });
+    expect(placeholderText).toContain("diagnostic");
+    expect(richEdited).toEqual({ chat_id: PRIVATE_CHAT_ID, message_id: 700, rich_message: { markdown: "## Xin chào\n**pong**" } });
+    expect(deleted).toBe(true);
+  });
 });
