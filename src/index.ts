@@ -534,7 +534,7 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
     return new Response("OK");
   }
   if (command?.name === GOLD_COMMAND_NAME) {
-    scheduleGoldReply(env, message, config.noticeLanguage, ctx);
+    scheduleGoldReply(env, message, ctx);
     return new Response("OK");
   }
   const links = extractSocialLinks(message);
