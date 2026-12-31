@@ -16,7 +16,7 @@ function postLink(path: string, kind: SourceLink["kind"] = "photo_post"): Source
   return { originalUrl: canonical, canonicalUrl: canonical, kind, provider: "instagram", position: 0 };
 }
 
-function rateLimited(): HttpResponse {
+function rateLimited() {
   return new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } });
 }
 
