@@ -13,44 +13,66 @@ import { resolveFxtiktok } from "./fxtiktok.ts";
 import { resolveEmbedEz } from "./embedez.ts";
 import { resolveFxEmbed } from "./fxembed.ts";
 
-type Resolver = () => Promise<ResolvedPost>;
+export interface ResolverTraceEntry {
+  resolver: string;
+  ok: boolean;
+  mediaCount?: number;
+  completeness?: string;
+  canonicalUrl?: string;
+  code?: string;
+  message?: string;
+}
 
-export async function resolvePost(link: SourceLink, facebedOrigin: string): Promise<ResolvedPost> {
+/** Optional per-resolver outcomes for the secret-protected diagnostic route. */
+export type ResolverTrace = ResolverTraceEntry[];
+
+interface Resolver {
+  name: string;
+  run: () => Promise<ResolvedPost>;
+}
+
+export async function resolvePost(link: SourceLink, facebedOrigin: string, trace?: ResolverTrace): Promise<ResolvedPost> {
   if (link.provider === "instagram") {
     // Share links only redirect to the real post; normalize them first so the
     // whole chain knows the canonical /p/<code>/ or /reel/<code>/ link.
     const instagram = await resolveInstagramShareLink(link);
+    trace?.push({ resolver: "instagram_share", ok: instagram.canonicalUrl !== link.canonicalUrl, canonicalUrl: instagram.canonicalUrl });
     return resolveWithFallback([
-      () => resolveInstagramDirect(instagram),
-      () => resolveOgInstagram(instagram),
-      () => resolveInstagramfix(instagram),
-    ]);
+      { name: "instagram_direct", run: () => resolveInstagramDirect(instagram) },
+      { name: "oginstagram", run: () => resolveOgInstagram(instagram) },
+      { name: "instagramfix", run: () => resolveInstagramfix(instagram) },
+    ], trace);
   }
   if (link.provider === "threads") {
     return resolveWithFallback([
-      () => resolveThreadsDirect(link),
-      () => resolveFzThreads(link, "https://fzthreads.com"),
-      () => resolveFzThreads(link, "https://l.fzthreads.com"),
-      () => resolveViewThreads(link),
-    ]);
+      { name: "threads_direct", run: () => resolveThreadsDirect(link) },
+      { name: "fzthreads", run: () => resolveFzThreads(link, "https://fzthreads.com") },
+      { name: "fzthreads_l", run: () => resolveFzThreads(link, "https://l.fzthreads.com") },
+      { name: "viewthreads", run: () => resolveViewThreads(link) },
+    ], trace);
   }
   if (link.provider === "tiktok") {
-    return resolveWithFallback([() => resolveFxtiktok(link), () => resolveEmbedEz(link)]);
+    return resolveWithFallback([
+      { name: "fxtiktok", run: () => resolveFxtiktok(link) },
+      { name: "embedez", run: () => resolveEmbedEz(link) },
+    ], trace);
   }
   if (link.provider === "twitter") return resolveFxEmbed(link);
-  if (link.provider === "facebook") return resolveFacebookWithFallback(link, facebedOrigin);
+  if (link.provider === "facebook") return resolveFacebookWithFallback(link, facebedOrigin, trace);
   return resolveFacebed(link, facebedOrigin);
 }
 
-async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: string): Promise<ResolvedPost> {
+async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: string, trace?: ResolverTrace): Promise<ResolvedPost> {
   // Direct public Facebook HTML is the primary source (albums, photos and
   // native progressive videos). Facebed is only the fallback.
   let direct: ResolvedPost | null = null;
   let directError: unknown;
   try {
     direct = await resolveFacebookDirect(link);
+    trace?.push({ resolver: "facebook_direct", ok: true, mediaCount: direct.media.length, completeness: direct.completeness });
   } catch (error) {
     directError = error;
+    trace?.push(traceEntry("facebook_direct", error));
   }
   if (direct && direct.completeness === "complete") return direct;
 
@@ -58,8 +80,10 @@ async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: stri
   let facebedError: unknown;
   try {
     facebed = await resolveFacebed(link, facebedOrigin);
+    trace?.push({ resolver: "facebed", ok: true, mediaCount: facebed.media.length, completeness: facebed.completeness });
   } catch (error) {
     facebedError = error;
+    trace?.push(traceEntry("facebed", error));
   }
   if (facebed) {
     if (!direct) return facebed;
@@ -80,16 +104,24 @@ async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: stri
   throw chooseError([directError, facebedError]);
 }
 
-async function resolveWithFallback(attempts: Resolver[]): Promise<ResolvedPost> {
+async function resolveWithFallback(attempts: Resolver[], trace?: ResolverTrace): Promise<ResolvedPost> {
   const errors: unknown[] = [];
   for (const attempt of attempts) {
     try {
-      return await attempt();
+      const post = await attempt.run();
+      trace?.push({ resolver: attempt.name, ok: true, mediaCount: post.media.length, completeness: post.completeness });
+      return post;
     } catch (error) {
+      trace?.push(traceEntry(attempt.name, error));
       errors.push(error);
     }
   }
   throw chooseError(errors);
+}
+
+function traceEntry(resolver: string, error: unknown): ResolverTraceEntry {
+  if (error instanceof OperationError) return { resolver, ok: false, code: error.code, message: error.message };
+  return { resolver, ok: false, code: "unexpected_error", message: error instanceof Error ? error.name : "unknown" };
 }
 
 function chooseError(errors: unknown[]): unknown {

@@ -8,7 +8,7 @@ import type { TelegramMessage, TelegramUpdate } from "./links.ts";
 import { deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
 import { captionForPost } from "./telegram/presentation.ts";
 import { inspectFacebookDirect } from "./resolver/facebook-direct.ts";
-import { resolvePost } from "./resolver/index.ts";
+import { resolvePost, type ResolverTrace } from "./resolver/index.ts";
 import { resolveMedia } from "./media/probe.ts";
 
 const MAX_QUEUE_ATTEMPTS = 4; // initial delivery + max_retries (3) from wrangler.template.jsonc
@@ -85,9 +85,11 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
   } else {
     inspect = { stage: "skipped", provider: parsed.provider };
   }
+  const trace: ResolverTrace = [];
   let resolved: Record<string, unknown>;
+  let post: Awaited<ReturnType<typeof resolvePost>> | null = null;
   try {
-    const post = await resolvePost(link, runtimeConfig(env).facebedOrigin);
+    post = await resolvePost(link, runtimeConfig(env).facebedOrigin, trace);
     resolved = {
       ok: true,
       completeness: post.completeness,
@@ -97,18 +99,19 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
       author: post.author ?? null,
       description: post.description ? post.description.slice(0, 120) : null,
       media: post.media.slice(0, 10).map((item) => ({ kind: item.kind, url: item.url, host: new URL(item.url).hostname })),
+      trace,
     };
   } catch (error) {
     resolved = {
       ok: false,
       code: error instanceof OperationError ? error.code : safePublicError(error),
       message: error instanceof OperationError ? error.message : "resolution failed",
+      trace,
     };
   }
   let probe: Record<string, unknown> | null = null;
   let probed: Record<string, unknown> | null = null;
   let probedMedia: Awaited<ReturnType<typeof resolveMedia>> | null = null;
-  let post: Awaited<ReturnType<typeof resolvePost>> | null = null;
   const first = Array.isArray(resolved.media) ? resolved.media[0] as { url?: string } | undefined : undefined;
   if (first?.url) {
     try {
@@ -124,9 +127,8 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
       probe = { error: error instanceof Error ? error.name : "fetch_error" };
     }
   }
-  if (resolved.ok === true) {
+  if (post) {
     try {
-      post = await resolvePost(link, runtimeConfig(env).facebedOrigin);
       const media = await resolveMedia(post);
       probedMedia = media;
       probed = {
