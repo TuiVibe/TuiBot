@@ -52,17 +52,19 @@ interface SessionAttempt {
   attempt: string;
   url: string;
   accept: string;
-  /** Expects JSON from an API endpoint; HTML is classified the same way either way. */
-  json?: boolean;
+  /** Headers for a top-level HTML navigation (page load) instead of an in-page API request. */
+  navigation?: boolean;
 }
 
 /**
  * Last-resort Instagram resolver for posts that require login (age-restricted,
  * login-walled reels). It uses the operator-supplied `INSTAGRAM_COOKIE` session
  * only in the request header (never in errors, traces or logs) and tries, in
- * order, the logged-in web page HTML (post data embedded in the page), the
- * persisted GraphQL query and the media info API on www.instagram.com, then
- * the media info API on i.instagram.com.
+ * order, the media info API on www.instagram.com, the logged-in web page HTML
+ * (post data embedded in the page), the persisted GraphQL query and finally
+ * the media info API on i.instagram.com. Requests carry browser-like Sec-Fetch
+ * headers; Instagram answers the API with the logged-out HTML shell and a 302
+ * redirect without them, even when the session is valid.
  *
  * Every attempt is made at most once per resolve (no per-attempt retries): when
  * no attempt gave a definitive answer the error stays retryable so the Queue
@@ -93,7 +95,10 @@ export async function resolveInstagramSession(
   }
   const pagePath = link.kind === "reel" ? `/reel/${code}/` : `/p/${code}/`;
   const attempts: SessionAttempt[] = [
-    { attempt: "www-page", url: `${WEB_HOST}${pagePath}`, accept: "text/html" },
+    // The media-info API first: for a logged-in session it returns the post JSON
+    // (video_versions / image versions / carousel).
+    { attempt: "www-media-api", url: `${WEB_HOST}/api/v1/media/${mediaId}/info/`, accept: "*/*" },
+    { attempt: "www-page", url: `${WEB_HOST}${pagePath}`, accept: "text/html", navigation: true },
     {
       attempt: "www-graphql",
       url: `${WEB_HOST}/graphql/query/?doc_id=${GRAPHQL_DOC_ID}&variables=${encodeURIComponent(JSON.stringify({
@@ -103,10 +108,8 @@ export async function resolveInstagramSession(
         hoisted_reply_id: null,
       }))}`,
       accept: "*/*",
-      json: true,
     },
-    { attempt: "www-media-api", url: `${WEB_HOST}/api/v1/media/${mediaId}/info/`, accept: "*/*", json: true },
-    { attempt: "i-media-api", url: `${APP_HOST}/api/v1/media/${mediaId}/info/`, accept: "*/*", json: true },
+    { attempt: "i-media-api", url: `${APP_HOST}/api/v1/media/${mediaId}/info/`, accept: "*/*" },
   ];
 
   const failures: SessionFailure[] = [];
@@ -151,17 +154,26 @@ export async function resolveInstagramSession(
 
 async function runAttempt(attempt: SessionAttempt, cookieHeader: string, timeoutMs: number): Promise<SessionSuccess | SessionFailure> {
   const csrf = csrfTokenFromCookie(cookieHeader);
+  // Instagram honours the session only for requests that look like real browser
+  // traffic: without the Sec-Fetch-* headers the media API answers with the
+  // logged-out HTML shell and a 302 redirect even for a valid session.
+  const fetchHeaders: Record<string, string> = attempt.navigation
+    ? { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "upgrade-insecure-requests": "1" }
+    : { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
   const headers: Record<string, string> = {
     accept: attempt.accept,
     "accept-language": "en-US,en;q=0.9",
     "user-agent": DESKTOP_UA,
-    "x-ig-app-id": INSTAGRAM_APP_ID,
-    "x-asbd-id": "129477",
-    "x-ig-www-claim": "0",
-    "x-requested-with": "XMLHttpRequest",
+    ...(attempt.navigation ? {} : {
+      "x-ig-app-id": INSTAGRAM_APP_ID,
+      "x-asbd-id": "129477",
+      "x-ig-www-claim": "0",
+      "x-requested-with": "XMLHttpRequest",
+    }),
     origin: WEB_HOST,
     referer: `${WEB_HOST}/`,
     cookie: cookieHeader,
+    ...fetchHeaders,
     ...(csrf ? { "x-csrftoken": csrf } : {}),
   };
   let response: Response;

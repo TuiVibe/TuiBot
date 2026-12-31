@@ -33,7 +33,7 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
   });
 
   it("resolves a login-required photo, sending the cookie only in the request header", async () => {
-    let seen: { url: string; cookie: string | null; appId: string | null; csrf: string | null } | null = null;
+    let seen: { url: string; cookie: string | null; appId: string | null; csrf: string | null; secSite: string | null; secDest: string | null } | null = null;
     network.use(
       http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", ({ request }) => {
         seen = {
@@ -41,6 +41,8 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
           cookie: request.headers.get("cookie"),
           appId: request.headers.get("x-ig-app-id"),
           csrf: request.headers.get("x-csrftoken"),
+          secSite: request.headers.get("sec-fetch-site"),
+          secDest: request.headers.get("sec-fetch-dest"),
         };
         return info({
           status: "ok",
@@ -70,6 +72,8 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
       cookie: SESSION_COOKIE,
       appId: "936619743392459",
       csrf: "csrf-token-1",
+      secSite: "same-origin",
+      secDest: "empty",
     });
   });
 
