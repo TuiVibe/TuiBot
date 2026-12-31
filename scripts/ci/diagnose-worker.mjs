@@ -7,6 +7,19 @@ if (!rawLink) {
 }
 const origin = (process.env.DIAGNOSE_WORKER_ORIGIN || "https://tui-bot.example.workers.dev").replace(/\/+$/, "");
 const secret = required("TELEGRAM_WEBHOOK_SECRET");
+if (rawLink.toLowerCase() === "ai") {
+  // AI connectivity check: the Worker calls the configured endpoint and only
+  // reports status/timing/length. Model, endpoint and key are never returned.
+  const response = await fetch(`${origin}/diag/ai`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
+    body: "{}",
+    signal: AbortSignal.timeout(120_000),
+  });
+  const payload = await response.json().catch(() => null);
+  console.log(JSON.stringify({ stage: "worker_ai_diag", httpStatus: response.status, ...(payload || {}) }, null, 2));
+  process.exit(response.ok && payload?.ok === true ? 0 : 1);
+}
 // Optional comma-separated allowlisted URLs the Worker fetches itself to show
 // what this Cloudflare egress actually receives (prefix `public:` switches to PUBLIC_BOT_UA).
 const probeList = (process.env.DIAGNOSE_PROBE || "").split(",").map((value) => value.trim()).filter(Boolean);

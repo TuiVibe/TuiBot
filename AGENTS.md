@@ -10,11 +10,13 @@ The rules below are mandatory when adding or changing code, so the code stays **
 
 ```text
 src/
-  index.ts            Worker entry: /healthz, /diag/facebook, webhook, Queue consumer
-  config.ts           runtimeConfig(env), parseChatIds, isAdmin
+  index.ts            Worker entry: /healthz, /diag/facebook, /diag/ai, webhook, Queue consumer
+  config.ts           runtimeConfig(env), parseChatIds, parseBlockedUserIds, parseAiBaseUrl, isAdmin
   links.ts            social URL detection + canonicalization + Telegram link extraction
-  types.ts            shared types (SourceProvider, SourceLink, ResolvedPost, ResolvedMedia...)
-  jobs/process.ts     orchestrates one Queue job: links → resolver → probe → publisher
+  types.ts            shared types (SourceProvider, SourceLink, ResolvedPost, ResolvedMedia, LinkJob, AiJob, QueueJob...)
+  jobs/process.ts     orchestrates one media Queue job: links → resolver → probe → publisher
+  ai/                 ai-client.ts (OpenAI-compatible chatCompletion), chat.ts (mention/reply detection, prompt, placeholder, handleAiJob, reportAiFailure)
+  commands/           command.ts (Telegram /command parser), giavang.ts (/giavang price board)
   media/probe.ts      resolveMedia: media type/size checks, photo/video probes, HD/SD selection
   telegram/           client.ts (telegramCall/telegramJson/topicFields/errors), presentation.ts (caption + reply_parameters), publisher.ts (placeholder, reply, album/video, edit/delete)
   lib/                pure helpers; NEVER import network/telegram/resolver code
@@ -90,7 +92,16 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 - `sendPhoto`, `sendVideo`, `sendMediaGroup` with public URLs use `timeoutMs: 90_000` and `attempts: 1`: Telegram downloads the media before returning `message_id` (real albums took ~7–15 s). Do not lower the timeout back to 15 s, and do not aggressively retry inside one invocation when Telegram may already have accepted the message.
 - `sendMessage`, `editMessageText`, `deleteMessage` keep short timeouts (8–15 s). Media network/timeout errors become retryable `OperationError`s so the Queue decides retries; retry a job only if no media were sent yet.
 - Captions go through `captionForPost`/`publicationFields`; never hand-build `reply_parameters` again.
-- Do not add D1/KV/dedupe caching unless the user explicitly asks and the design handles races; the current design intentionally stores no jobs.
+- Do not add D1/KV/dedupe caching unless the user explicitly asks and the design handles races; the current design intentionally stores no jobs. AI chat keeps **no history**: its only context is the Telegram `reply_to_message` (the bot answer being replied to) plus the new prompt.
+
+### AI chat feature
+
+- **Webhook never calls the AI endpoint:** it only sends the short `⏳ Đang suy nghĩ...` placeholder and enqueues an `AiJob` (`kind: "ai"`) into the existing `JOBS` queue. One AI request per Queue invocation (timeout 30 s); Queue retries are capped at 3 deliveries (`MAX_AI_QUEUE_ATTEMPTS`).
+- **Never trigger AI** for messages containing a social link, `/command`, or replies to the bot's media posts, placeholders, errors, gold board or `/help`. Only plain bot answers pass `isAiAnswerMessage`.
+- **No hardcoded AI endpoint/model/key anywhere** (code, template, scripts, tests, docs). Values come only from GitHub secrets (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, optional `AI_SYSTEM_PROMPT`), are injected into version vars by `scripts/ci/wrangler-config.mjs` only when `AI_ENABLED=true`, and are never printed. Tests use neutral fake values (`https://ai.example.test`, `test-model`, `test-ai-key`).
+- **AI is all-or-nothing:** missing any of the three secrets keeps the deploy green and logs English `AI feature is not activated: missing GitHub secret(s): …`; malformed values fail validation. `runtimeConfig` must never throw because of AI variables — it disables AI instead, so media and `/giavang` keep working.
+- **Never log prompts, answers, keys, model names or endpoint URLs.** Diagnostics (`/diag/ai`) report only `{ ok, status, ms, code, contentLength }`. The default English system prompt must keep the model-non-disclosure rule; custom `AI_SYSTEM_PROMPT` overrides it completely.
+- **Blocked users:** `AI_BLOCKED_USER_IDS` (GitHub Variable, comma-separated positive user IDs) silently suppresses every AI trigger for those users while their media downloads and `/giavang` still work. Prompt and reply-context are capped (2 000 / 3 500 chars) — do not raise them casually.
 
 ### Bundle and configuration
 
@@ -124,7 +135,7 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 
 ## 5. Implementation map
 
-- `src/index.ts` — health, secret-protected `/diag/facebook`, authenticated Telegram webhook, Queue consumer.
+- `src/index.ts` — health, secret-protected `/diag/facebook` and `/diag/ai`, authenticated Telegram webhook (links, `/giavang`, AI triggers), Queue consumer (media jobs and `kind: "ai"` jobs).
 - `src/config.ts`, `src/links.ts`, `src/types.ts` — env/allowlist parsing, social URL recognition/canonicalization, shared types.
 - `src/jobs/process.ts` — one Queue job: links → resolvers → media probe → Telegram publish (no D1/claim/outcome).
 - `src/lib/` — dependency-free helpers: `util.ts`, `html.ts`, `json.ts`, `text.ts`, `host.ts`, `concurrency.ts`.
@@ -133,13 +144,14 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 - `src/media/probe.ts` — media type/size validation, bounded-concurrency photo probes and HD→SD video selection.
 - `src/telegram/` — `client.ts`, `presentation.ts` (caption/reply fields), `publisher.ts` (placeholder, replies, albums/videos, edit/delete).
 - `src/commands/` — `command.ts` parses Telegram `/command[@bot]` text; `giavang.ts` fetches vang.today gold prices, validates/parses both API shapes, and formats the emoji price board for `/giavang` (group allowlisted or any private chat, dispatched via `ctx.waitUntil`).
+- `src/ai/` — `ai-client.ts` calls the configured OpenAI-compatible `/v1/chat/completions` endpoint (status/retry mapping, 3 500-char cap); `chat.ts` holds `DEFAULT_AI_SYSTEM_PROMPT`, `isAiAnswerMessage`/`isBotAddressed`/`extractPrompt`/`extractReplyContext`, `buildMessages`, `startAiReply`, `handleAiJob` and `reportAiFailure`. No storage module (no KV/D1).
 - `scripts/ci/`, `.github/workflows/` — GitHub-only validation, resource discovery, deploy, webhook verification and diagnostics.
 - `test/`, `test-ci/` — Workers Vitest and deployment rehearsal tests with mocked network/Queues.
 - `docs/performance.md` — performance bottlenecks, module grouping and regression rules; `docs/acceptance.md` — live checks.
 
 ## 6. Quick pre-commit checklist
 
-- [ ] New logic sits in the right layer (`lib`/`sources`/`resolver`/`telegram`/`jobs`) and reuses the canonical helpers without duplication.
+- [ ] New logic sits in the right layer (`lib`/`sources`/`resolver`/`telegram`/`jobs`/`ai`/`commands`) and reuses the canonical helpers without duplication.
 - [ ] No import cycles; pure `lib` code performs no network calls.
 - [ ] URLs deduplicated with `Set`; `mapLimit` for independent work; dependent work stays sequential.
 - [ ] No extra subrequests on the webhook path; subrequest budget considered for large albums/galleries.

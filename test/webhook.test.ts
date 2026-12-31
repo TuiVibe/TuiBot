@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import worker from "../src/index.ts";
 import { network } from "./network.ts";
-import { testEnv, queuedMessages, IncomingRequest, resetQueueMock } from "./test-env.ts";
+import { testEnv, queuedMessages, queuedAiJobs, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 import { GOLD_API_URL, GOLD_COMMAND_ERROR_TEXT } from "../src/commands/giavang.ts";
+import { AI_NOT_CONFIGURED_TEXT, AI_THINKING_TEXT } from "../src/ai/chat.ts";
+import type { Env } from "../src/types.ts";
 
 beforeEach(() => {
   resetQueueMock();
@@ -417,5 +419,220 @@ describe("Gold price command /giavang", () => {
     expect(apiCalled).toBe(false);
     expect(sent).toBe(false);
     expect(queuedMessages()).toHaveLength(0);
+  });
+});
+
+describe("AI chat webhook triggers", () => {
+  const sendMessageUrl = "https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage";
+  const aiApiUrl = "https://ai.example.test/v1/chat/completions";
+
+  function botMessage(overrides: Record<string, unknown> = {}) {
+    return {
+      message_id: 601,
+      date: 1_767_000_000,
+      chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+      from: { id: 999, is_bot: true },
+      text: "Hôm nay trời nắng, 30 độ.",
+      ...overrides,
+    };
+  }
+
+  async function callWebhookWithEnv(body: unknown, env: Env) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(request(body), env, ctx);
+    await waitOnExecutionContext(ctx);
+    return response;
+  }
+
+  function captureSendMessage() {
+    const sent: Record<string, any>[] = [];
+    network.use(http.post(sendMessageUrl, async ({ request }) => {
+      sent.push(await request.json() as Record<string, any>);
+      return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+    }));
+    return sent;
+  }
+
+  it("sends the thinking placeholder and queues an AI job when the bot is @mentioned in an allowlisted group", async () => {
+    const update = groupUpdate(504_000, 100);
+    update.message.text = "@tuibot_test_bot Hôm nay thế nào?";
+    const sent = captureSendMessage();
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 100,
+      reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(sent[0]!.text).toBe(AI_THINKING_TEXT);
+    expect(queuedAiJobs()[0]).toMatchObject({
+      kind: "ai",
+      chatId: PRIVATE_CHAT_ID,
+      threadId: 100,
+      messageId: update.message.message_id,
+      loadingMessageId: 777,
+      prompt: "Hôm nay thế nào?",
+    });
+  });
+
+  it("continues the conversation when a member replies to the bot's AI answer", async () => {
+    const update = groupUpdate(504_001, 101);
+    update.message.text = "Thế còn Đà Nẵng?";
+    Object.assign(update.message, { reply_to_message: botMessage() });
+    captureSendMessage();
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedAiJobs()[0]).toMatchObject({
+      prompt: "Thế còn Đà Nẵng?",
+      replyContext: "Hôm nay trời nắng, 30 độ.",
+    });
+  });
+
+  it("never triggers AI for replies to bot media, placeholders, errors, the gold board or help text", async () => {
+    const sent = captureSendMessage();
+    const replies: Record<string, unknown>[] = [
+      { message_id: 601, photo: [{ file_id: "x" }], caption: "👤 A\n\n📝 nội dung\n\n🔗 https://x", text: undefined },
+      { text: AI_THINKING_TEXT },
+      { text: "⏳ Đang tải nội dung..." },
+      { text: "❌ Không tải được nội dung." },
+      { text: "🥇✨ GIÁ VÀNG HÔM NAY ✨🥇\n🕒 12:30 · 31/12/2026" },
+      { text: "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok vào đúng topic." },
+    ];
+    for (const [index, reply] of replies.entries()) {
+      const update = groupUpdate(504_100 + index, 102);
+      update.message.text = "thế nào?";
+      Object.assign(update.message, { reply_to_message: botMessage(reply) });
+      await callWebhook(update);
+    }
+    expect(sent).toHaveLength(0);
+    expect(queuedAiJobs()).toHaveLength(0);
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("keeps media downloads working when a social link is posted together with a bot mention", async () => {
+    const update = groupUpdate(504_002, 103);
+    update.message.text = "@tuibot_test_bot https://www.facebook.com/share/p/1DemoFbPost/";
+    const sent = captureSendMessage();
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(1);
+    expect(queuedAiJobs()).toHaveLength(0);
+    expect(String(sent[0]!.text)).toContain("⏳");
+  });
+
+  it("ignores /commands, plain text without a mention and other bots", async () => {
+    const sent = captureSendMessage();
+    const command = groupUpdate(504_003, 104);
+    command.message.text = "/foo @tuibot_test_bot hi";
+    await callWebhook(command);
+    const plain = groupUpdate(504_004, 104);
+    plain.message.text = "mọi người xem cái này";
+    await callWebhook(plain);
+    const otherBot = groupUpdate(504_005, 104);
+    otherBot.message.text = "@tuibot_test_bot hi";
+    otherBot.message.from = { id: 4242, is_bot: true };
+    await callWebhook(otherBot);
+    expect(sent).toHaveLength(0);
+    expect(queuedAiJobs()).toHaveLength(0);
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("silences blocked users for every AI trigger but still serves their media and gold commands", async () => {
+    const blockedEnv = { ...testEnv, AI_BLOCKED_USER_IDS: "987654321" } as Env;
+    const sent = captureSendMessage();
+    network.use(http.get(GOLD_API_URL, () => HttpResponse.json({
+      success: true, time: "12:30", date: "2026-12-31", prices: { SJL1L10: { buy: 129100000, sell: 133100000 } },
+    })));
+
+    const mention = groupUpdate(504_200, 105);
+    mention.message.text = "@tuibot_test_bot Hôm nay thế nào?";
+    await callWebhookWithEnv(mention, blockedEnv);
+
+    const reply = groupUpdate(504_201, 105);
+    reply.message.text = "Thế còn Đà Nẵng?";
+    Object.assign(reply.message, { reply_to_message: botMessage() });
+    await callWebhookWithEnv(reply, blockedEnv);
+
+    await callWebhookWithEnv(privateAdminUpdate(987_654_321, "Chào bot", 504_202), blockedEnv);
+    expect(sent).toHaveLength(0);
+    expect(queuedAiJobs()).toHaveLength(0);
+
+    const media = groupUpdate(504_203, 105);
+    await callWebhookWithEnv(media, blockedEnv);
+    expect(queuedMessages()).toHaveLength(1);
+    expect(queuedAiJobs()).toHaveLength(0);
+
+    const gold = groupUpdate(504_204, 105);
+    gold.message.text = "/giavang";
+    await callWebhookWithEnv(gold, blockedEnv);
+    expect(sent.some((payload) => String(payload.text).includes("GIÁ VÀNG HÔM NAY"))).toBe(true);
+  });
+
+  it("replies that AI is not configured when the feature is disabled, without queueing", async () => {
+    const disabledEnv = { ...testEnv, AI_API_KEY: "" } as Env;
+    const update = groupUpdate(504_300, 106);
+    update.message.text = "@tuibot_test_bot Hôm nay thế nào?";
+    const sent = captureSendMessage();
+    expect((await callWebhookWithEnv(update, disabledEnv)).status).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 106,
+      text: AI_NOT_CONFIGURED_TEXT,
+      reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(queuedAiJobs()).toHaveLength(0);
+  });
+
+  it("answers private chat text as an AI job and keeps ignoring social links there", async () => {
+    const sent = captureSendMessage();
+    await callWebhook(privateAdminUpdate(987_654_321, "Chào bot", 504_400));
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedAiJobs()[0]).toMatchObject({ chatId: "987654321", prompt: "Chào bot" });
+    expect(queuedAiJobs()[0]!.senderName).toBeUndefined();
+    expect(sent[0]).toMatchObject({ chat_id: "987654321", text: AI_THINKING_TEXT });
+
+    const link = privateAdminUpdate(987_654_321, "https://www.facebook.com/share/p/1DemoFbPost/", 504_401);
+    await callWebhook(link);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("protects and reports the AI diagnostic route", async () => {
+    const noSecret = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/ai", {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    }), testEnv, createExecutionContext());
+    expect(noSecret.status).toBe(404);
+
+    const disabledEnv = { ...testEnv, AI_API_KEY: "" } as Env;
+    const ctxDisabled = createExecutionContext();
+    const disabled = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/ai", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+      body: "{}",
+    }), disabledEnv, ctxDisabled);
+    expect(await disabled.json()).toEqual({ ok: false, code: "ai_disabled" });
+    await waitOnExecutionContext(ctxDisabled);
+
+    network.use(http.post(aiApiUrl, () => HttpResponse.json({ choices: [{ message: { content: "pong!" } }] })));
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/ai", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+      body: "{}",
+    }), testEnv, ctx);
+    const payload = await response.json() as Record<string, unknown>;
+    await waitOnExecutionContext(ctx);
+    expect(payload.ok).toBe(true);
+    expect(payload.status).toBe(200);
+    expect(payload.contentLength).toBe(5);
+    expect(typeof payload.ms).toBe("number");
+    const serialized = JSON.stringify(payload);
+    expect(serialized).not.toContain("test-model");
+    expect(serialized).not.toContain("ai.example.test");
+    expect(serialized).not.toContain("test-ai-key");
+    expect(serialized).not.toContain("pong");
+    expect(payload.content).toBeUndefined();
   });
 });

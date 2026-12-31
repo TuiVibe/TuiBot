@@ -35,23 +35,33 @@ export async function sendSourceReply(
   return result[0]?.message_id;
 }
 
-export async function sendLoadingPlaceholder(
+export async function sendLoadingReply(
   token: string,
   topic: Topic,
   replyToMessageId: number,
+  text: string,
   fetcher: typeof fetch = fetch,
 ): Promise<number | undefined> {
   try {
-    const result = await telegramJson(token, "sendMessage", sourceReplyPayload(topic, replyToMessageId, LOADING_MESSAGE_TEXT), {
+    const result = await telegramJson(token, "sendMessage", sourceReplyPayload(topic, replyToMessageId, text), {
       fetcher,
       attempts: 1,
       timeoutMs: 8_000,
     });
     return result[0]?.message_id;
   } catch {
-    // The media job must still run even if the optional loading reply cannot be sent.
+    // The queued job must still run even if the optional placeholder reply cannot be sent.
     return undefined;
   }
+}
+
+export async function sendLoadingPlaceholder(
+  token: string,
+  topic: Topic,
+  replyToMessageId: number,
+  fetcher: typeof fetch = fetch,
+): Promise<number | undefined> {
+  return sendLoadingReply(token, topic, replyToMessageId, LOADING_MESSAGE_TEXT, fetcher);
 }
 
 export async function editTopicMessage(token: string, chatId: string, messageId: number, text: string, fetcher: typeof fetch = fetch): Promise<void> {

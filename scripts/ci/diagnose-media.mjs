@@ -5,6 +5,11 @@ if (!rawLink) {
   console.log("No DIAGNOSE_LINK provided; nothing to do.");
   process.exit(0);
 }
+if (rawLink.toLowerCase() === "ai") {
+  // The AI check is verified authoritatively by the Worker-side diagnostic.
+  console.log(JSON.stringify({ stage: "runner_skip", reason: "runner_probe_supports_media_only" }));
+  process.exit(0);
+}
 
 const input = new URL(rawLink);
 if (!/(^|\.)facebook\.com$/i.test(input.hostname)) {

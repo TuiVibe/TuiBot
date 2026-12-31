@@ -271,11 +271,14 @@ export function hasFacebookUrl(message: MessageLinks): boolean {
 export interface TelegramEntity {
   type: string;
   url?: string;
+  user?: TelegramUser;
 }
 
 export interface TelegramUser {
   id: number;
   is_bot?: boolean;
+  first_name?: string;
+  last_name?: string;
 }
 
 export interface TelegramChat {
@@ -293,6 +296,13 @@ export interface TelegramMessage {
   message_thread_id?: number;
   media_group_id?: string;
   video?: { file_id?: string };
+  photo?: unknown[];
+  document?: unknown;
+  animation?: unknown;
+  audio?: unknown;
+  voice?: unknown;
+  sticker?: unknown;
+  reply_to_message?: TelegramMessage;
   chat: TelegramChat;
   from?: TelegramUser;
   sender_chat?: { id: number; type: string };

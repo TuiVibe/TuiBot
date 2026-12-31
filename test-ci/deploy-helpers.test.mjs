@@ -192,3 +192,85 @@ test("existing reserved queues are reused without creating new ones", async () =
     fixture.cleanup();
   }
 });
+
+test("AI_BLOCKED_USER_IDS parses positive comma-separated user IDs", async () => {
+  const { parseBlockedUserIds } = await import("../scripts/ci/lib.mjs");
+  assert.deepEqual(parseBlockedUserIds("123,456"), ["123", "456"]);
+  assert.deepEqual(parseBlockedUserIds(" 123 , 456, 123,\n"), ["123", "456"]);
+  assert.deepEqual(parseBlockedUserIds(""), []);
+  assert.deepEqual(parseBlockedUserIds(undefined), []);
+  assert.throws(() => parseBlockedUserIds("-100123"), /AI_BLOCKED_USER_IDS/);
+  assert.throws(() => parseBlockedUserIds("0"), /AI_BLOCKED_USER_IDS/);
+  assert.throws(() => parseBlockedUserIds("123,abc"), /AI_BLOCKED_USER_IDS/);
+});
+
+test("ai-setup keeps the deploy green and logs an English notice when AI secrets are missing", () => {
+  const directory = mkdtempSync(join(tmpdir(), "tuibot-ai-test-"));
+  try {
+    const envFile = join(directory, "github-env");
+    const output = execFileSync(process.execPath, ["scripts/ci/ai-setup.mjs"], {
+      cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: process.env.PATH, GITHUB_ENV: envFile, AI_API_KEY: "test-ai-key", AI_BASE_URL: "", AI_MODEL: "  " },
+    });
+    assert.match(output, /AI feature is not activated: missing GitHub secret\(s\): AI_BASE_URL, AI_MODEL\./);
+    assert.doesNotMatch(output, /test-ai-key/);
+    assert.match(readFileSync(envFile, "utf8"), /^AI_ENABLED=false$/m);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("ai-setup enables AI with valid secrets and rejects malformed values", () => {
+  const directory = mkdtempSync(join(tmpdir(), "tuibot-ai-test-"));
+  try {
+    const envFile = join(directory, "github-env");
+    const run = (extra) => execFileSync(process.execPath, ["scripts/ci/ai-setup.mjs"], {
+      cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: process.env.PATH, GITHUB_ENV: envFile, AI_API_KEY: "test-ai-key", AI_BASE_URL: "https://ai.example.test", AI_MODEL: "test-model", AI_BLOCKED_USER_IDS: "111,222", ...extra },
+    });
+    const output = run({});
+    assert.match(output, /AI feature is enabled\./);
+    const handoff = readFileSync(envFile, "utf8");
+    assert.match(handoff, /^AI_ENABLED=true$/m);
+    assert.doesNotMatch(handoff, /test-ai-key/);
+
+    assert.throws(() => run({ AI_BASE_URL: "http://ai.example.test" }), /AI_BASE_URL/);
+    assert.throws(() => run({ AI_BASE_URL: "https://ai.example.test/v1" }), /AI_BASE_URL/);
+    assert.throws(() => run({ AI_MODEL: "bad model" }), /AI_MODEL/);
+    assert.throws(() => run({ AI_BLOCKED_USER_IDS: "abc" }), /AI_BLOCKED_USER_IDS/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("wrangler-config injects AI vars only when AI is enabled and normalizes the blocked list", () => {
+  const generatedPath = join(root, "wrangler.generated.json");
+  const run = (extra) => execFileSync(process.execPath, ["scripts/ci/wrangler-config.mjs"], {
+    cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    env: { PATH: process.env.PATH, ...secretsForTest, TELEGRAM_BOT_USERNAME: "tuibot_test_bot", ...extra },
+  });
+
+  run({ AI_ENABLED: "false", AI_BASE_URL: "", AI_MODEL: "", AI_BLOCKED_USER_IDS: "" });
+  let generated = JSON.parse(readFileSync(generatedPath, "utf8"));
+  assert.equal(generated.vars.TELEGRAM_BOT_USERNAME, "tuibot_test_bot");
+  assert.equal(Object.keys(generated.vars).some((key) => key.startsWith("AI_")), false);
+
+  const enabled = run({
+    AI_ENABLED: "true", AI_BASE_URL: "https://ai.example.test", AI_MODEL: "test-model",
+    AI_SYSTEM_PROMPT: "Be brief.", AI_BLOCKED_USER_IDS: " 111 , 222,111, ",
+  });
+  assert.doesNotMatch(enabled, /ai\.example\.test|test-model|Be brief/);
+  generated = JSON.parse(readFileSync(generatedPath, "utf8"));
+  assert.equal(generated.vars.AI_BASE_URL, "https://ai.example.test");
+  assert.equal(generated.vars.AI_MODEL, "test-model");
+  assert.equal(generated.vars.AI_SYSTEM_PROMPT, "Be brief.");
+  assert.equal(generated.vars.AI_BLOCKED_USER_IDS, "111,222");
+
+  run({ AI_ENABLED: "true", AI_BASE_URL: "https://ai.example.test", AI_MODEL: "test-model", AI_SYSTEM_PROMPT: "   " });
+  generated = JSON.parse(readFileSync(generatedPath, "utf8"));
+  assert.equal(generated.vars.AI_SYSTEM_PROMPT, undefined);
+  assert.equal(generated.vars.AI_BLOCKED_USER_IDS, undefined);
+
+  assert.throws(() => run({ TELEGRAM_BOT_USERNAME: "bad name" }), /TELEGRAM_BOT_USERNAME/);
+  assert.throws(() => run({ AI_BLOCKED_USER_IDS: "-5" }), /AI_BLOCKED_USER_IDS/);
+});

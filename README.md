@@ -15,6 +15,7 @@ Whenever a user sends a supported public link in an allowed Telegram forum group
 - Public content only (no login/cookies); video is sent by URL only up to 20 MiB. No database, no dedupe: reposting a link or a Telegram/Queue retry can publish the media again. Admin commands are private `/start` and `/help` only.
 - Runtime is **TypeScript + Cloudflare Workers Free + Queues**. Tests, provisioning, deploy and webhook setup all run in **GitHub Actions**; no local build is needed.
 - **Gold price command:** any user can type `/giavang` in an allowlisted group (or private chat) and the bot replies to that message with a decorated price board from [vang.today](https://www.vang.today/vi/api): world gold (XAU/USD), SJC 9999, SJC Vàng nhẫn, DOJI HCM, DOJI Hà Nội, DOJI Nữ Trang, Bảo Tín 9999, PNJ Hà Nội and PNJ 24K (buy/sell prices, refreshed from the API on each request and processed in the background so the webhook stays fast).
+- **AI chat:** when the AI feature is configured, any member can **@tag the bot** in an allowlisted group or **reply to one of the bot's AI answers** to keep chatting; private chat works with plain text. The bot answers in the language of the user's latest message (TuiBot refers to itself as TuiBot and calls the user “you”/“Bạn”), using the answered message as its only context — no chat history is stored (no KV/D1). Replies to the bot's media posts, `⏳` placeholders, `❌` errors, the gold board or `/help` never trigger AI, and neither do social links or any `/command`. The default system prompt (English) also forbids revealing the AI model, its architecture or any private AI details. AI stays off until the three secrets `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` are all set.
 
 ## One-time setup
 
@@ -37,8 +38,14 @@ In GitHub: **Settings → Secrets and variables → Actions → Secrets → New 
 | `TELEGRAM_ADMIN_ID` | Your positive numeric Telegram **user ID** (not a username, group ID or `sender_chat.id`). |
 | `ALLOWED_CHAT_IDS` | One or more allowed group/supergroup IDs, comma-separated, e.g. `-1001234567890,-1009876543210`. 1–200 IDs. Spaces/newlines around commas, trailing commas and duplicates are ignored; every ID must be a valid negative numeric Telegram chat ID. |
 | `CLOUDFLARE_WORKER_URL` *(optional)* | Custom HTTPS origin for the same Worker (no path, query or fragment). Leave unset to use `https://tui-bot.<account-subdomain>.workers.dev`. |
+| `AI_API_KEY` *(optional AI chat)* | Bearer key for the OpenAI-compatible AI endpoint. AI is enabled only when **all three** of `AI_API_KEY`, `AI_BASE_URL` and `AI_MODEL` are set; otherwise the deploy still succeeds and the GitHub Actions log prints `AI feature is not activated: missing GitHub secret(s): …` in English (the bot then replies `⚠️ AI chưa được cấu hình.`). No AI endpoint, model or key value lives in this repository. |
+| `AI_BASE_URL` *(optional AI chat)* | HTTPS origin of the AI API (for example `https://<your-ai-host>`, no path/query/credentials). Sent to the Worker only when AI is enabled. |
+| `AI_MODEL` *(optional AI chat)* | Model name requested from the AI API (for example `<your-model>`). Sent to the Worker only when AI is enabled. |
+| `AI_SYSTEM_PROMPT` *(optional AI chat)* | Overrides the built-in English system prompt when non-empty; leave unset to use the default (TuiBot identity, reply in the user's language, plain text, never reveal model/architecture/private AI details). A custom prompt replaces the default completely, so keep equivalent language and non-disclosure rules in it. |
 
 All of these are **Secrets** — never put them in workflow YAML, variables or commits.
+
+`TELEGRAM_BOT_USERNAME` is **not** a secret you enter: during deploy `scripts/ci/bot-identity.mjs` calls Telegram `getMe` with `TELEGRAM_BOT_TOKEN`, resolves the bot's own @username (without `@`) and injects it as a Worker var so the bot can recognise @mentions and strip them from the prompt. Without it, AI still reacts to replies to its answers and to `text_mention` entities.
 
 Generate `TELEGRAM_WEBHOOK_SECRET` with a one-line command.
 
@@ -62,7 +69,7 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
 
 To allow another group later: update `ALLOWED_CHAT_IDS` (comma-separated; no dot separator) and redeploy. A removed group's queued job is ignored instead of posting outside the allowlist.
 
-Keep repository variables `ALLOW_PARTIAL=false` and `BROWSER_ENABLED=false` (Settings → Secrets and variables → Actions → Variables); the public-only Free build rejects `BROWSER_ENABLED=true`. Do not create Queue ID variables: deployment discovers the reserved resources (Worker `tui-bot`, Queues `tui-bot-jobs` and `tui-bot-dlq`) and passes their IDs between steps. Create a GitHub **Environment** named `production` with at least one **required reviewer** — the `production` job waits for this approval.
+Keep repository variables `ALLOW_PARTIAL=false` and `BROWSER_ENABLED=false` (Settings → Secrets and variables → Actions → Variables); the public-only Free build rejects `BROWSER_ENABLED=true`. Add the optional variable `AI_BLOCKED_USER_IDS` (positive Telegram user IDs, comma-separated, e.g. `123456789,987654321`) to make those users ignored for every AI trigger — they can still download media and use `/giavang`. Do not create Queue ID variables: deployment discovers the reserved resources (Worker `tui-bot`, Queues `tui-bot-jobs` and `tui-bot-dlq`) and passes their IDs between steps. Create a GitHub **Environment** named `production` with at least one **required reviewer** — the `production` job waits for this approval.
 
 ## Deploy with GitHub Actions
 
@@ -72,7 +79,7 @@ There is no local build/deploy step. Push the reviewed code to **`main`** and dr
 
 1. Push code to `main`; the **Build and deploy production** workflow runs its `validate` job first (pinned packages, TypeScript check, Workers Vitest, workflow rehearsals, Wrangler dry-run; unit tests mock all outbound network and need no production secrets).
 2. The `production` job waits at the protected **`production`** environment gate. Open the run and **approve the deployment** when prompted.
-3. The pipeline validates secret formats and checks the Telegram bot with `getMe`, **automatically creates any missing reserved queues** (`tui-bot-jobs`, `tui-bot-dlq`) or reuses existing ones, generates `wrangler.generated.json`, uploads a not-yet-live Worker version with its secrets, activates that exact version at 100%, deploys the workers.dev route, checks `/healthz`, registers `https://…/telegram/webhook` with `allowed_updates=["message"]`, and checks `getWebhookInfo`.
+3. The pipeline validates secret formats, checks the AI secrets (with all three set it logs `AI feature is enabled.`; with any missing it logs `AI feature is not activated: missing GitHub secret(s): …` and keeps AI off), resolves the bot username with `getMe`, **automatically creates any missing reserved queues** (`tui-bot-jobs`, `tui-bot-dlq`) or reuses existing ones, generates `wrangler.generated.json`, uploads a not-yet-live Worker version with its secrets, activates that exact version at 100%, deploys the workers.dev route, checks `/healthz`, registers `https://…/telegram/webhook` with `allowed_updates=["message"]`, and checks `getWebhookInfo`.
 4. After the workflow is green, post a supported public link in an allowlisted forum group. It should reply with the loading placeholder, then media in the same topic replying to the link, then remove the placeholder.
 
 ### Subsequent updates and manual deploys

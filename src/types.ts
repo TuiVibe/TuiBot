@@ -1,5 +1,5 @@
 export interface Env {
-  JOBS: Queue<LinkJob>;
+  JOBS: Queue<QueueJob>;
   TELEGRAM_BOT_TOKEN: string;
   TELEGRAM_WEBHOOK_SECRET: string;
   TELEGRAM_ADMIN_ID: string;
@@ -7,6 +7,12 @@ export interface Env {
   FACEBED_BASE_URL?: string;
   ALLOW_PARTIAL?: string;
   BROWSER_ENABLED?: string;
+  AI_API_KEY?: string;
+  AI_BASE_URL?: string;
+  AI_MODEL?: string;
+  AI_SYSTEM_PROMPT?: string;
+  AI_BLOCKED_USER_IDS?: string;
+  TELEGRAM_BOT_USERNAME?: string;
 }
 
 export type SourceKind = "photo_post" | "reel" | "story";
@@ -21,6 +27,7 @@ export interface SourceLink {
 }
 
 export interface LinkJob {
+  kind?: "media";
   id: string;
   chatId: string;
   messageId: number;
@@ -29,6 +36,22 @@ export interface LinkJob {
   links: SourceLink[];
   loadingMessageId?: number;
 }
+
+/** One AI chat turn queued from the webhook; the answer replaces the placeholder. */
+export interface AiJob {
+  kind: "ai";
+  id: string;
+  chatId: string;
+  threadId: number | null;
+  messageId: number;
+  updateId: number;
+  loadingMessageId?: number;
+  prompt: string;
+  senderName?: string;
+  replyContext?: string;
+}
+
+export type QueueJob = LinkJob | AiJob;
 
 export interface MediaCandidate {
   url: string;

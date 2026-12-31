@@ -1,4 +1,4 @@
-import { isAdmin, runtimeConfig } from "./config.ts";
+import { isAdmin, runtimeConfig, type RuntimeConfig } from "./config.ts";
 import { normalizeHost } from "./lib/host.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
 import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./sources/shared.ts";
@@ -6,8 +6,17 @@ import { parseTelegramCommand } from "./commands/command.ts";
 import { fetchGoldPriceMessage, GOLD_COMMAND_ERROR_TEXT, GOLD_COMMAND_NAME } from "./commands/giavang.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure } from "./jobs/process.ts";
+import { chatCompletion } from "./ai/ai-client.ts";
+import {
+  AI_NOT_CONFIGURED_TEXT,
+  handleAiJob,
+  isAiBlocked,
+  isBotAddressed,
+  reportAiFailure,
+  startAiReply,
+} from "./ai/chat.ts";
 import { DOWNLOAD_FAILED_TEXT, telegramJson } from "./telegram/client.ts";
-import type { Env, LinkJob, SourceLink } from "./types.ts";
+import type { AiJob, Env, LinkJob, QueueJob, SourceLink } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
 import { deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
 import { captionForPost } from "./telegram/presentation.ts";
@@ -16,8 +25,9 @@ import { resolvePost, type ResolverTrace } from "./resolver/index.ts";
 import { resolveMedia } from "./media/probe.ts";
 
 const MAX_QUEUE_ATTEMPTS = 4; // initial delivery + max_retries (3) from wrangler.template.jsonc
+const MAX_AI_QUEUE_ATTEMPTS = 3; // AI replies retry at most twice to bound API cost
 
-const worker: ExportedHandler<Env, LinkJob> = {
+const worker: ExportedHandler<Env, QueueJob> = {
   fetch: async (request: Request<unknown, IncomingRequestCfProperties<unknown>>, env: Env, ctx?: ExecutionContext): Promise<Response> => {
     try {
       const url = new URL(request.url);
@@ -27,6 +37,9 @@ const worker: ExportedHandler<Env, LinkJob> = {
       if (url.pathname === "/diag/facebook") {
         return request.method === "POST" ? await handleDiagFacebook(request, env) : new Response("Method not allowed", { status: 405 });
       }
+      if (url.pathname === "/diag/ai") {
+        return request.method === "POST" ? await handleDiagAi(request, env) : new Response("Method not allowed", { status: 405 });
+      }
       if (url.pathname !== "/telegram/webhook") return new Response("Not found", { status: 404 });
       return await handleTelegram(request, env, ctx);
     } catch (error) {
@@ -34,10 +47,19 @@ const worker: ExportedHandler<Env, LinkJob> = {
       return new Response("Internal error", { status: 500 });
     }
   },
-  queue: async (batch: MessageBatch<LinkJob>, env: Env) => {
+  queue: async (batch: MessageBatch<QueueJob>, env: Env) => {
     for (const message of batch.messages) {
       const job = message.body;
-      if (!job || !Array.isArray(job.links) || !job.links.length) {
+      if (!job || typeof job !== "object") {
+        console.error("Skipping malformed Queue message");
+        message.ack();
+        continue;
+      }
+      if (job.kind === "ai") {
+        await handleAiQueueMessage(env, message, job);
+        continue;
+      }
+      if (!Array.isArray(job.links) || !job.links.length) {
         console.error("Skipping malformed Queue message");
         message.ack();
         continue;
@@ -63,6 +85,52 @@ const worker: ExportedHandler<Env, LinkJob> = {
     }
   },
 };
+
+/** One queued AI turn: call the configured endpoint, then replace/message the placeholder. */
+async function handleAiQueueMessage(env: Env, message: Message<QueueJob>, job: AiJob): Promise<void> {
+  if (typeof job.prompt !== "string" || !job.prompt.trim() || !Number.isSafeInteger(job.messageId) || typeof job.chatId !== "string") {
+    console.error("Skipping malformed Queue message");
+    message.ack();
+    return;
+  }
+  try {
+    await handleAiJob(env, runtimeConfig(env).ai, job);
+    message.ack();
+  } catch (error) {
+    if (error instanceof OperationError && error.retryable && message.attempts < MAX_AI_QUEUE_ATTEMPTS) {
+      // Keep the thinking placeholder while Queue retries are still available.
+      message.retry(error.retryAfterSeconds === undefined ? {} : { delaySeconds: error.retryAfterSeconds });
+      return;
+    }
+    const code = error instanceof OperationError && error.code === "ai_disabled" ? "ai_disabled" : safePublicError(error);
+    if (code !== "ai_disabled") console.error("AI job failed", code);
+    await reportAiFailure(env, job, code).catch(() => undefined);
+    message.ack();
+  }
+}
+
+/** Secret-protected AI connectivity check: reports only status/timing, never the answer or endpoint. */
+async function handleDiagAi(request: Request, env: Env): Promise<Response> {
+  if (!(await verifySecret(request.headers.get("x-telegram-bot-api-secret-token"), env.TELEGRAM_WEBHOOK_SECRET))) {
+    return new Response("Not found", { status: 404 });
+  }
+  const ai = runtimeConfig(env).ai;
+  if (!ai.enabled || !ai.apiKey || !ai.baseUrl || !ai.model) {
+    return Response.json({ ok: false, code: "ai_disabled" });
+  }
+  const started = Date.now();
+  try {
+    const result = await chatCompletion({ apiKey: ai.apiKey, baseUrl: ai.baseUrl, model: ai.model }, [
+      { role: "user", content: "ping" },
+    ]);
+    console.log("AI diagnostic ok", result.elapsedMs);
+    return Response.json({ ok: true, status: result.status, ms: result.elapsedMs, contentLength: result.content.length });
+  } catch (error) {
+    const code = error instanceof OperationError ? error.code : safePublicError(error);
+    console.error("AI diagnostic failed", code, Date.now() - started);
+    return Response.json({ ok: false, code, ms: Date.now() - started });
+  }
+}
 
 async function handleDiagFacebook(request: Request, env: Env): Promise<Response> {
   if (!(await verifySecret(request.headers.get("x-telegram-bot-api-secret-token"), env.TELEGRAM_WEBHOOK_SECRET))) {
@@ -265,6 +333,10 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
     }
     if (command && (command.name === "start" || command.name === "help")) {
       await adminCommand(env, message, command.name, config.adminUserId);
+      return new Response("OK");
+    }
+    if (!command && !hasSocialUrl(message) && message.from && !message.from.is_bot) {
+      await maybeAiReply(env, config, message, update.update_id, ctx);
     }
     return new Response("OK");
   }
@@ -280,6 +352,10 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
     // A social link that is not supported must not silently disappear.
     if (hasSocialUrl(message)) {
       await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, DOWNLOAD_FAILED_TEXT).catch(() => undefined);
+      return new Response("OK");
+    }
+    if (!command && message.from && !message.from.is_bot) {
+      await maybeAiReply(env, config, message, update.update_id, ctx);
     }
     return new Response("OK");
   }
@@ -295,6 +371,22 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
     throw error;
   }
   return new Response("OK");
+}
+
+/** AI trigger shared by group @mentions, replies to a bot AI answer and private chat text. */
+async function maybeAiReply(env: Env, config: RuntimeConfig, message: TelegramMessage, updateId: number, ctx?: ExecutionContext): Promise<void> {
+  const ai = config.ai;
+  // Blocked users stay silent for every AI trigger, even when AI is disabled.
+  if (isAiBlocked(message, ai)) return;
+  if (message.chat.type !== "private" && !isBotAddressed(message, ai)) return;
+  if (!ai.enabled) {
+    const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+    const task = sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, AI_NOT_CONFIGURED_TEXT).catch(() => undefined);
+    if (ctx) ctx.waitUntil(task);
+    else await task;
+    return;
+  }
+  await startAiReply(env, ai, message, updateId);
 }
 
 /** Run the gold-price reply in the background so the webhook returns immediately. */
@@ -326,7 +418,7 @@ async function adminCommand(env: Env, message: TelegramMessage, command: string,
     await sendTopicMessage(
       env.TELEGRAM_BOT_TOKEN,
       topic,
-      "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nGõ /giavang để xem giá vàng.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel.",
+      "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nGõ /giavang để xem giá vàng.\nTag tên bot hoặc reply câu trả lời AI của bot để chat với AI.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel.",
     );
   }
 }

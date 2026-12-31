@@ -1,2 +1,6 @@
 export const REQUIRED_SECRETS = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_ADMIN_ID"];
 for (const name of REQUIRED_SECRETS) console.log(name);
+
+// Optional AI chat secrets (enable the AI feature only when AI_API_KEY,
+// AI_BASE_URL and AI_MODEL are all set; AI_SYSTEM_PROMPT overrides the
+// built-in prompt). Optional variable: AI_BLOCKED_USER_IDS.

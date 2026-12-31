@@ -12,6 +12,12 @@ src/
   config.ts             runtimeConfig (parse env một lần cho mỗi job/webhook)
   links.ts              nhận diện + canonical hóa + trích link Telegram
   types.ts              kiểu dùng chung
+  ai/
+    ai-client.ts        gọi endpoint chat completions (timeout 30 s, cắt 3 500 ký tự)
+    chat.ts             nhận diện mention/reply, prompt, placeholder, xử lý job AI
+  commands/
+    command.ts          parse /command[@bot]
+    giavang.ts          bảng giá vàng /giavang
   jobs/
     process.ts          xử lý một job Queue (link → resolver → probe → publish)
   media/
@@ -123,6 +129,15 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 - `media/probe.ts`: 429/5xx và lỗi mạng khi probe CDN là `upstream_http_error`/`upstream_timeout` retryable (trước đây 429 bị coi là `invalid_media` không retry).
 
 **Không làm:** đổi lỗi tạm thời thành lỗi cố định hoặc bỏ retry khi chưa gửi media nào.
+
+### 2.13 Chat AI chỉ gọi ở Queue consumer
+
+- Webhook khi có tin kích hoạt AI chỉ gửi placeholder `⏳ Đang suy nghĩ...` (một request Telegram, timeout 8 s) rồi enqueue `AiJob` (`kind: "ai"`); **không gọi API AI trong webhook**. Khi AI tắt, webhook chỉ gửi `⚠️ AI chưa được cấu hình.` qua `ctx.waitUntil`.
+- Mỗi job AI là **một** request tới `{AI_BASE_URL}/v1/chat/completions` (timeout 30 s, `retries` trong invocation = 0); retry do Queue quyết định, tối đa 3 lần nhận (`MAX_AI_QUEUE_ATTEMPTS`) để giới hạn chi phí; 401/403 (`ai_unauthorized`) không retry.
+- Không lưu lịch sử hội thoại: ngữ cảnh chỉ là `reply_to_message` (câu trả lời AI đang được reply, cắt 3 500 ký tự) + câu hỏi mới (cắt 2 000 ký tự). Không có KV/D1, không thêm subrequest cho tin không kích hoạt AI.
+- Không log prompt/câu trả lời/key/model/endpoint; chỉ log mã lỗi an toàn và thời gian. Không hardcode endpoint/model AI trong code/template/test/docs — chỉ lấy từ secret khi `AI_ENABLED=true`.
+
+**Không làm:** gọi API AI trong webhook, lưu lịch sử hội thoại, tăng giới hạn retry AI, hay nhúng endpoint/model vào repo.
 
 ## 3. Giới hạn mạng và Queue cần nhớ
 

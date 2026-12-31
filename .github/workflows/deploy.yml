@@ -57,6 +57,8 @@ jobs:
       - run: node --check scripts/ci/diagnose-media.mjs
       - run: node --check scripts/ci/diagnose-worker.mjs
       - run: node --check scripts/ci/set-webhook.mjs
+      - run: node --check scripts/ci/ai-setup.mjs
+      - run: node --check scripts/ci/bot-identity.mjs
       - run: bash -n scripts/ci/verify-health.sh
       - run: ./node_modules/.bin/wrangler deploy --dry-run --config wrangler.generated.json
 
@@ -77,6 +79,11 @@ jobs:
       JOBS_QUEUE_ID: ${{ vars.JOBS_QUEUE_ID }}
       DLQ_QUEUE_ID: ${{ vars.DLQ_QUEUE_ID }}
       CLOUDFLARE_WORKER_URL: ${{ secrets.CLOUDFLARE_WORKER_URL }}
+      AI_API_KEY: ${{ secrets.AI_API_KEY }}
+      AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+      AI_MODEL: ${{ secrets.AI_MODEL }}
+      AI_SYSTEM_PROMPT: ${{ secrets.AI_SYSTEM_PROMPT }}
+      AI_BLOCKED_USER_IDS: ${{ vars.AI_BLOCKED_USER_IDS || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -94,8 +101,13 @@ jobs:
         run: node scripts/ci/cloudflare-resources.mjs
       # Resolve reserved resources directly in Cloudflare. GITHUB_ENV passes
       # their IDs to following steps; no GitHub PAT or variable writes are needed.
+      # AI chat needs all three secrets (AI_API_KEY, AI_BASE_URL, AI_MODEL).
+      # Missing ones keep the deployment green and log in English that the AI
+      # feature is not activated.
+      - name: Check AI configuration
+        run: node scripts/ci/ai-setup.mjs
       - name: Validate Telegram bot before changing the live Worker
-        run: node --input-type=module -e "import {telegramApi} from './scripts/ci/lib.mjs'; await telegramApi('getMe', {}); console.log('Telegram Bot token is valid.')"
+        run: node scripts/ci/bot-identity.mjs
       - name: Generate production bindings and check the package
         shell: bash
         run: |
@@ -114,6 +126,7 @@ jobs:
             TELEGRAM_WEBHOOK_SECRET
             TELEGRAM_ADMIN_ID
             ALLOWED_CHAT_IDS
+            ${{ secrets.AI_API_KEY != '' && 'AI_API_KEY' || '' }}
           vars: |
             ALLOW_PARTIAL
             BROWSER_ENABLED

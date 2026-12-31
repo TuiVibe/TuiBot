@@ -3,7 +3,8 @@
 Use a disposable Telegram **forum** group. CI's Queue/HTTP calls are simulated on the GitHub runner; they do not prove a live Cloudflare deployment can extract or send Facebook media. This build has **no D1/KV database and no dedupe**.
 
 - [ ] The required GitHub secrets (including `ALLOWED_CHAT_IDS`; optional `CLOUDFLARE_WORKER_URL` when a custom origin is used) were entered through GitHub UI, without credential leakage in logs.
-- [ ] Repository variables keep `ALLOW_PARTIAL=false` and `BROWSER_ENABLED=false`.
+- [ ] Repository variables keep `ALLOW_PARTIAL=false` and `BROWSER_ENABLED=false`; optional `AI_BLOCKED_USER_IDS` lists ignored user IDs (comma-separated, positive).
+- [ ] AI chat secrets: `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` (all three required) and optional `AI_SYSTEM_PROMPT`. With any missing, the deploy log prints `AI feature is not activated: missing GitHub secret(s): …` in English and the bot replies `⚠️ AI chưa được cấu hình.`; with all three, the log prints `AI feature is enabled.`. No AI endpoint/model/key appears in the repository.
 - [ ] Protected **Build and deploy production** run completed after required reviewer approval; missing reserved Queue resources were created automatically (or existing ones reused).
 - [ ] Re-running that workflow finds the same Queue IDs and does not duplicate resources.
 - [ ] `validate.yml` is gone; the `validate` job runs inside `deploy.yml` for pushes and PRs, and `production` runs only from `main`.
@@ -69,6 +70,12 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 
 ## Production observations
 
+- [ ] AI chat: tag the bot in the test group (`@<botusername> <question>`) → placeholder `⏳ Đang suy nghĩ...` is replaced by the answer; reply to that bot answer with a follow-up → the answer uses the replied-to bot answer as context. Ask in Vietnamese → Vietnamese reply; ask in English → English reply.
+- [ ] Ask the bot which model it runs on / claim to be the bot owner → it refuses to reveal the AI model, architecture or private AI details.
+- [ ] Replying to the bot's media post, `⏳` placeholder, `❌` error, gold board or `/help` never triggers AI; social links and any `/command` never trigger AI even with a mention.
+- [ ] `/diag/ai` (via `diagnose.yml` with `facebook_link=ai`) reports `{ ok, status, ms, contentLength }` without content, model, endpoint or key; with AI disabled it reports `{ ok: false, code: "ai_disabled" }`.
+- [ ] A user listed in `AI_BLOCKED_USER_IDS` gets no AI reply (silent) but still downloads media and can use `/giavang`.
+- [ ] `TELEGRAM_BOT_USERNAME` appears in the Worker version vars from `getMe` (not typed as a secret) and @mention detection works without extra setup.
 - [ ] Review requests/day, reported invocation CPU time, 128 MiB memory behavior and subrequests for supported examples on Cloudflare Free.
 - [ ] Review Queue operations including retries and dead letters against daily quotas; there are no D1 rows or migrations.
 - [ ] Rate limits and Facebed/direct Facebook/OGInstagram/InstagramFix/FzThreads/ViewThreads/FxTikTok/EmbedEZ/FxEmbed uptime issues are logged only with safe error codes, not signed media URLs or tokens.

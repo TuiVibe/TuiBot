@@ -15,6 +15,7 @@ Mỗi khi user nhắn link công khai được hỗ trợ trong group forum Tele
 - Chỉ nội dung công khai (không đăng nhập/cookie); video chỉ gửi bằng URL tới 20 MiB. Không có database, không chống trùng: đăng lại link hoặc Telegram/Queue retry có thể gửi media lần nữa. Lệnh admin chỉ `/start`, `/help` trong chat riêng.
 - Runtime là **TypeScript + Cloudflare Workers Free + Queues**. Test, tạo tài nguyên, deploy và set webhook đều chạy trên **GitHub Actions**; không cần build local.
 - **Lệnh giá vàng:** mọi user có thể nhắn `/giavang` trong group được allowlist (hoặc chat riêng), bot sẽ reply đúng tin nhắn đó với bảng giá trang trí emoji lấy từ [vang.today](https://www.vang.today/vi/api): vàng thế giới (XAU/USD), SJC 9999, SJC Vàng nhẫn, DOJI HCM, DOJI Hà Nội, DOJI Nữ Trang, Bảo Tín 9999, PNJ Hà Nội và PNJ 24K (giá mua vào/bán ra, gọi API mới mỗi lần và xử lý nền để webhook luôn nhanh).
+- **Chat AI:** khi tính năng AI được cấu hình, mọi thành viên có thể **@tag tên bot** trong group được allowlist hoặc **reply vào một câu trả lời AI của bot** để chat tiếp; chat riêng dùng văn bản thường. Bot trả lời bằng đúng ngôn ngữ của tin nhắn gần nhất (bot tự xưng TuiBot, gọi user là “Bạn”/“you”), chỉ dùng chính câu trả lời đang được reply làm ngữ cảnh — không lưu lịch sử hội thoại (không KV/D1). Reply vào tin media, placeholder `⏳`, tin lỗi `❌`, bảng giá vàng hay `/help` của bot không bao giờ kích hoạt AI; link mạng xã hội và mọi `/command` cũng không. System prompt mặc định (tiếng Anh) còn cấm tiết lộ model AI, kiến trúc hay thông tin riêng tư về AI. AI tắt cho tới khi đủ cả ba secret `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`.
 
 ## Cấu hình một lần
 
@@ -37,8 +38,14 @@ Vào GitHub: **Settings → Secrets and variables → Actions → Secrets → Ne
 | `TELEGRAM_ADMIN_ID` | **User ID dạng số dương** của bạn trên Telegram (không phải username, ID nhóm hay `sender_chat.id`). |
 | `ALLOWED_CHAT_IDS` | Một hoặc nhiều ID group/supergroup được phép, cách nhau bằng **dấu phẩy**, ví dụ `-1001234567890,-1009876543210`. Từ 1–200 ID. Khoảng trắng/xuống dòng quanh dấu phẩy, dấu phẩy cuối, ID trùng lặp được bỏ qua; mỗi ID phải là ID chat Telegram dạng số âm hợp lệ. |
 | `CLOUDFLARE_WORKER_URL` *(tùy chọn)* | Custom HTTPS origin hiện có của cùng Worker (không kèm path, query hay fragment). Bỏ trống để dùng `https://tui-bot.<account-subdomain>.workers.dev`. |
+| `AI_API_KEY` *(tùy chọn — chat AI)* | Bearer key cho endpoint AI tương thích OpenAI. AI chỉ bật khi có **đủ cả ba** secret `AI_API_KEY`, `AI_BASE_URL` và `AI_MODEL`; thiếu bất kỳ cái nào thì deploy vẫn chạy và log GitHub Actions in tiếng Anh `AI feature is not activated: missing GitHub secret(s): …` (bot trả lời `⚠️ AI chưa được cấu hình.`). Repo không chứa sẵn endpoint, model hay key nào. |
+| `AI_BASE_URL` *(tùy chọn — chat AI)* | Origin HTTPS của API AI (ví dụ `https://<your-ai-host>`, không kèm path/query/credentials). Chỉ được truyền vào Worker khi AI bật. |
+| `AI_MODEL` *(tùy chọn — chat AI)* | Tên model gửi tới API AI (ví dụ `<your-model>`). Chỉ được truyền vào Worker khi AI bật. |
+| `AI_SYSTEM_PROMPT` *(tùy chọn — chat AI)* | Thay hoàn toàn system prompt mặc định (tiếng Anh) khi khác rỗng; bỏ trống để dùng mặc định (TuiBot tự xưng, trả lời theo ngôn ngữ user, chữ thuần, không tiết lộ model/kiến trúc/thông tin riêng tư AI). Prompt tự đặt thay thế hoàn toàn mặc định nên hãy giữ lại các quy tắc ngôn ngữ và không tiết lộ tương đương. |
 
 Tất cả đều là **Secrets** — không đưa vào workflow YAML, Variables hay commit.
+
+`TELEGRAM_BOT_USERNAME` **không** phải secret bạn phải nhập: khi deploy, `scripts/ci/bot-identity.mjs` gọi Telegram `getMe` bằng `TELEGRAM_BOT_TOKEN`, lấy @username của chính bot (không có dấu `@`) rồi truyền vào Worker dưới dạng var để nhận diện @mention và bỏ mention khỏi prompt. Nếu thiếu, AI vẫn phản ứng với reply vào câu trả lời của bot và với entity `text_mention`.
 
 Tạo `TELEGRAM_WEBHOOK_SECRET` bằng một lệnh một dòng.
 
@@ -62,7 +69,7 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
 
 Muốn thêm group sau này: sửa `ALLOWED_CHAT_IDS` (cách nhau dấu phẩy, **không** dùng dấu chấm) rồi deploy lại. Group bị xoá khỏi allowlist sẽ bị bỏ qua nếu còn job trong Queue, không đăng ra ngoài allowlist.
 
-Giữ repository variables `ALLOW_PARTIAL=false` và `BROWSER_ENABLED=false` (Settings → Secrets and variables → Actions → Variables); bản Free public-only từ chối `BROWSER_ENABLED=true`. Không tạo biến Queue ID: deploy tự tìm các tài nguyên cố định (Worker `tui-bot`, Queue `tui-bot-jobs` và `tui-bot-dlq`) và chuyền ID giữa các bước. Tạo GitHub **Environment** tên `production` với ít nhất một **required reviewer** — job `production` chờ cổng duyệt này.
+Giữ repository variables `ALLOW_PARTIAL=false` và `BROWSER_ENABLED=false` (Settings → Secrets and variables → Actions → Variables); bản Free public-only từ chối `BROWSER_ENABLED=true`. Thêm biến tùy chọn `AI_BLOCKED_USER_IDS` (các user ID Telegram dương, cách nhau dấu phẩy, ví dụ `123456789,987654321`) để bỏ qua hoàn toàn các user đó với mọi kích hoạt AI — họ vẫn tải media và dùng `/giavang` bình thường. Không tạo biến Queue ID: deploy tự tìm các tài nguyên cố định (Worker `tui-bot`, Queue `tui-bot-jobs` và `tui-bot-dlq`) và chuyền ID giữa các bước. Tạo GitHub **Environment** tên `production` với ít nhất một **required reviewer** — job `production` chờ cổng duyệt này.
 
 ## Deploy bằng GitHub Actions
 
@@ -72,7 +79,7 @@ Không có bước build/deploy local. Push code đã review lên **`main`** và
 
 1. Push code lên `main`; workflow **Build and deploy production** chạy job `validate` trước (packages ghim phiên bản, typecheck TypeScript, Workers Vitest, rehearsal workflow, Wrangler dry-run; test hoàn toàn mock network, không cần secret production).
 2. Job `production` dừng ở cổng duyệt **`production`**. Mở run và **approve deploy** khi được yêu cầu.
-3. Pipeline kiểm tra định dạng secret và xác thực bot bằng `getMe`, **tự động tạo Queue dự phòng còn thiếu** (`tui-bot-jobs`, `tui-bot-dlq`) hoặc dùng lại Queue đã có, sinh `wrangler.generated.json`, upload Worker version chưa live kèm secrets, kích hoạt đúng version đó 100%, deploy route workers.dev, kiểm tra `/healthz`, đăng ký `https://…/telegram/webhook` với `allowed_updates=["message"]` rồi kiểm tra `getWebhookInfo`.
+3. Pipeline kiểm tra định dạng secret, kiểm tra secret AI (đủ cả ba thì log `AI feature is enabled.`; thiếu thì log `AI feature is not activated: missing GitHub secret(s): …` và AI tắt), lấy username bot bằng `getMe`, **tự động tạo Queue dự phòng còn thiếu** (`tui-bot-jobs`, `tui-bot-dlq`) hoặc dùng lại Queue đã có, sinh `wrangler.generated.json`, upload Worker version chưa live kèm secrets, kích hoạt đúng version đó 100%, deploy route workers.dev, kiểm tra `/healthz`, đăng ký `https://…/telegram/webhook` với `allowed_updates=["message"]` rồi kiểm tra `getWebhookInfo`.
 4. Khi workflow xanh, post một link công khai được hỗ trợ trong group forum thuộc allowlist: bot phải hiện placeholder rồi gửi media vào đúng topic, reply đúng comment, xoá placeholder.
 
 ### Cập nhật và deploy lại

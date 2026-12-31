@@ -1,5 +1,9 @@
 export const REQUIRED_SECRETS = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_ADMIN_ID", "ALLOWED_CHAT_IDS"];
 export const RESOURCE_VARIABLES = ["JOBS_QUEUE_ID", "DLQ_QUEUE_ID"];
+// GITHUB_ENV names helper scripts may hand to later steps. Resource IDs are
+// validated separately by isResourceIdentifier; AI_ENABLED and
+// TELEGRAM_BOT_USERNAME are derived values computed during the protected job.
+export const ENVIRONMENT_VARIABLES = [...RESOURCE_VARIABLES, "AI_ENABLED", "TELEGRAM_BOT_USERNAME"];
 export const TEST_JOBS_QUEUE_ID = "22222222222222222222222222222222";
 export const TEST_DLQ_QUEUE_ID = "33333333333333333333333333333333";
 
@@ -102,8 +106,27 @@ export function setOutput(name, value) {
   }
 }
 
+export const MAX_BLOCKED_USERS = 200;
+
+/**
+ * AI_BLOCKED_USER_IDS: comma-separated positive Telegram user IDs that must
+ * never trigger the AI feature. Whitespace/newlines around commas, trailing
+ * commas and duplicates are ignored; every remaining entry must be a positive
+ * numeric user ID.
+ */
+export function parseBlockedUserIds(value = "") {
+  const ids = [...new Set(String(value ?? "").split(/[,\s]+/).filter(Boolean))];
+  if (ids.length > MAX_BLOCKED_USERS) throw new Error(`AI_BLOCKED_USER_IDS accepts at most ${MAX_BLOCKED_USERS} user IDs`);
+  for (const id of ids) {
+    if (!/^\d{1,20}$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0) {
+      throw new Error("AI_BLOCKED_USER_IDS must be comma-separated positive numeric Telegram user IDs");
+    }
+  }
+  return ids;
+}
+
 export function setEnvironment(name, value) {
-  if (!RESOURCE_VARIABLES.includes(name)) throw new Error(`Refusing to write unapproved environment variable ${name}`);
+  if (!ENVIRONMENT_VARIABLES.includes(name)) throw new Error(`Refusing to write unapproved environment variable ${name}`);
   const output = process.env.GITHUB_ENV;
   if (output) {
     const { appendFileSync } = requireFs();
