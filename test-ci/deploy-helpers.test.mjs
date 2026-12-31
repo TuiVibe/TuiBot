@@ -297,6 +297,7 @@ test("diagnose resolves the Worker origin from the workflow instead of defaultin
   assert.equal(result.status, 1);
   assert.match(result.stdout + result.stderr, /missing_or_invalid_worker_origin/);
   const diagnose = readFileSync(join(root, ".github/workflows/diagnose.yml"), "utf8");
+  const deploy = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
   const diagnoseWorker = readFileSync(join(root, "scripts/ci/diagnose-worker.mjs"), "utf8");
   const workerUrl = readFileSync(join(root, "scripts/ci/worker-url.mjs"), "utf8");
   assert.match(diagnose, /node scripts\/ci\/worker-url\.mjs/);
