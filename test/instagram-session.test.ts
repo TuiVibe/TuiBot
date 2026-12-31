@@ -17,6 +17,12 @@ function info(payload: Parameters<typeof HttpResponse.json>[0]): Response {
   return HttpResponse.json(payload);
 }
 
+/** Reset handlers and keep a deny-all fallback so an unmocked URL can never reach the real network. */
+function resetNetwork(): void {
+  network.resetHandlers();
+  network.use(http.all("*", () => new HttpResponse(null, { status: 503 })));
+}
+
 describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
   it("maps synthetic shortcodes to decimal media ids and rejects invalid codes", () => {
     expect(shortcodeToMediaId("SynthReel001")).toBe("1386527022789743299893");
@@ -135,20 +141,20 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
     await expect(resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE))
       .rejects.toMatchObject({ code: "access_denied", retryable: false });
 
-    network.resetHandlers();
+    resetNetwork();
     onBoth(() => HttpResponse.redirect("https://www.instagram.com/accounts/login/?next=%2Fp%2FDemoPhoto01%2F", 302));
     const wall = await resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE).catch((caught) => caught);
     expect(wall).toMatchObject({ code: "access_denied", retryable: false });
     expect(wall.message).toContain("/accounts/login/");
 
-    network.resetHandlers();
+    resetNetwork();
     onBoth(() => HttpResponse.html(
       '<html><body><form action="/accounts/login/ajax/"><input name="username"><input type="password"></form></body></html>',
     ));
     await expect(resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE))
       .rejects.toMatchObject({ code: "access_denied", retryable: false });
 
-    network.resetHandlers();
+    resetNetwork();
     onBoth(() => HttpResponse.html(
       '<html><head><title>Checkpoint</title></head><body><div id="challenge"></div></body></html>',
     ));
@@ -156,7 +162,7 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
     expect(challenged).toMatchObject({ code: "no_media", retryable: false });
     expect(challenged.message).toContain("HTML page without post data");
 
-    network.resetHandlers();
+    resetNetwork();
     network.use(http.get("https://www.instagram.com/p/DemoPhoto01/", () => HttpResponse.html(
       '<html><body><script>window.__additionalDataLoaded("extra",{"shortcode_media":{"is_video":true,"video_url":"https://scontent.cdninstagram.com/page-first.mp4","owner":{"username":"pagecreator"},"edge_media_to_caption":{"edges":[{"node":{"text":"Page caption"}}]}}})</script></body></html>',
     )));
@@ -167,7 +173,7 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
     expect(fromPage.author).toBe("@pagecreator");
     expect(fromPage.description).toBe("Page caption");
 
-    network.resetHandlers();
+    resetNetwork();
     network.use(http.get("https://www.instagram.com/graphql/query/", () => info({
       data: {
         xdt_shortcode_media: {
@@ -185,7 +191,7 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
     expect(fromGraphql.author).toBe("@graphqlcreator");
     expect(fromGraphql.description).toBe("GraphQL caption");
 
-    network.resetHandlers();
+    resetNetwork();
     onBoth(() => info({
       status: "fail",
       message: "Please wait a few minutes before you try again.",
@@ -194,7 +200,7 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
     await expect(resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE))
       .rejects.toMatchObject({ code: "upstream_http_error", retryable: true });
 
-    network.resetHandlers();
+    resetNetwork();
     onBoth(() => info({
       status: "fail",
       status_code: "200",
@@ -231,7 +237,7 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
     await expect(resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE))
       .rejects.toMatchObject({ code: "upstream_http_error", retryable: true });
 
-    network.resetHandlers();
+    resetNetwork();
     network.use(
       http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", () => new HttpResponse(null, { status: 404 })),
       http.get("https://i.instagram.com/api/v1/media/4010069506989133109/info/", () => new HttpResponse(null, { status: 404 })),
@@ -239,7 +245,7 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
     await expect(resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE))
       .rejects.toMatchObject({ code: "no_media", retryable: false });
 
-    network.resetHandlers();
+    resetNetwork();
     network.use(
       http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", () => info({
         items: [{ media_type: 1, image_versions2: { candidates: [{ url: "https://evil.example/only.jpg", width: 1080 }] } }],
