@@ -13,7 +13,7 @@ function instaLink(path: string, kind: SourceLink["kind"] = "photo_post"): Sourc
 
 const SESSION_COOKIE = "csrf_first=0; sessionid=session-value-1; ds_user_id=42; csrftoken=csrf-token-1";
 
-function info(payload: unknown): Response {
+function info(payload: Parameters<typeof HttpResponse.json>[0]): Response {
   return HttpResponse.json(payload);
 }
 
