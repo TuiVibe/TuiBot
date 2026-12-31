@@ -58,19 +58,24 @@ function longestZeroWidthRun(rawText: string | undefined): string {
   return longest;
 }
 
+/** Only runs that could be an encoded carrier (whole 4-char groups, long enough for the prefix) count. */
+function isPlausibleCarrier(run: string): boolean {
+  return run.length >= 16 && run.length % 4 === 0 && run.length <= AI_CHAIN_MAX_CARRIER_CHARS;
+}
+
 /** Pull the raw carrier out of a message body and return the visible text without zero-width characters. */
 export function extractCarrier(rawText: string | undefined): { carrier: string | undefined; clean: string } {
   const carrier = longestZeroWidthRun(rawText);
   const clean = stripZeroWidth(rawText ?? "").trim();
   return {
-    carrier: carrier.length && carrier.length <= AI_CHAIN_MAX_CARRIER_CHARS ? carrier : undefined,
+    carrier: isPlausibleCarrier(carrier) ? carrier : undefined,
     clean,
   };
 }
 
 export function carrierSummary(rawText: string | undefined): { present: boolean; chars: number } {
-  const chars = longestZeroWidthRun(rawText).length;
-  return { present: chars > 0, chars };
+  const run = longestZeroWidthRun(rawText);
+  return { present: isPlausibleCarrier(run), chars: run.length };
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
