@@ -6,11 +6,12 @@ import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts
 import { validateInstagramMediaUrl } from "../sources/media-url.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
-const SESSION_HOSTS = ["https://i.instagram.com", "https://www.instagram.com"];
+const SESSION_HOSTS = ["https://www.instagram.com", "https://i.instagram.com"];
 const INSTAGRAM_APP_ID = "936619743392459";
 const DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const MAX_RESPONSE_BYTES = 4_000_000;
-const LOGIN_REQUIRED = /require_login|checkpoint_required|login_required|challenge_required|please wait a few minutes/i;
+const COOKIE_REJECTED = /checkpoint|challenge_required|login_required|require_login|not logged|need to log|log in/i;
+const RATE_LIMITED = /please wait|try again|rate.?limit|too many/i;
 const SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /** Instagram shortcode (base64url of the 64-bit media id) to the decimal media id. */
@@ -53,10 +54,10 @@ export async function resolveInstagramSession(
     throw new OperationError("Instagram session resolver could not derive the media id from this link", "no_media", false);
   }
 
-  const response = await fetchSessionInfo(mediaId, cookieHeader, timeoutMs);
+  const response = await fetchSessionInfo(mediaId, code ?? "", cookieHeader, timeoutMs);
   if (!response.ok) {
     const body = await readTextBounded(response, 20_000).catch(() => "");
-    if (response.status === 401 || response.status === 403 || LOGIN_REQUIRED.test(body)) {
+    if (response.status === 401 || response.status === 403 || COOKIE_REJECTED.test(body)) {
       throw new OperationError("Instagram session cookie was rejected; update INSTAGRAM_COOKIE.", "access_denied", false);
     }
     if (response.status === 400 || response.status === 404 || response.status === 410) {
@@ -79,10 +80,19 @@ export async function resolveInstagramSession(
   }
   if (isObject(payload) && payload.status === "fail") {
     const message = typeof payload.message === "string" ? payload.message : "";
-    if (payload.require_login === true || LOGIN_REQUIRED.test(message)) {
+    if (RATE_LIMITED.test(message)) {
+      throw new OperationError("Instagram session API rate-limited this request", "upstream_http_error", true);
+    }
+    if (payload.require_login === true || COOKIE_REJECTED.test(message)) {
       throw new OperationError("Instagram session cookie was rejected; update INSTAGRAM_COOKIE.", "access_denied", false);
     }
-    throw new OperationError("Instagram session API rejected this request", "no_media", false);
+    const statusCode = typeof payload.status_code === "string" ? payload.status_code : "unknown";
+    const detail = message.replace(/\s+/g, " ").trim().slice(0, 120);
+    throw new OperationError(
+      `Instagram session API rejected this request (status ${statusCode}${detail ? `: ${detail}` : ""})`,
+      "no_media",
+      false,
+    );
   }
   const items = isObject(payload) && Array.isArray(payload.items) ? payload.items : [];
   const item = items.find(isObject);
@@ -104,13 +114,18 @@ export async function resolveInstagramSession(
   };
 }
 
-async function fetchSessionInfo(mediaId: string, cookieHeader: string, timeoutMs: number): Promise<Response> {
+async function fetchSessionInfo(mediaId: string, code: string, cookieHeader: string, timeoutMs: number): Promise<Response> {
   const csrf = csrfTokenFromCookie(cookieHeader);
   const headers: Record<string, string> = {
     accept: "*/*",
+    "accept-language": "en-US,en;q=0.9",
     "user-agent": DESKTOP_UA,
     "x-ig-app-id": INSTAGRAM_APP_ID,
-    referer: "https://www.instagram.com/",
+    "x-asbd-id": "129477",
+    "x-ig-www-claim": "0",
+    "x-requested-with": "XMLHttpRequest",
+    origin: "https://www.instagram.com",
+    referer: code ? `https://www.instagram.com/reel/${code}/` : "https://www.instagram.com/",
     cookie: cookieHeader,
     ...(csrf ? { "x-csrftoken": csrf } : {}),
   };
