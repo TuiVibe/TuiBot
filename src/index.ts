@@ -207,7 +207,7 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
         const richInvisible = extractCarrier(richRaw).carrier?.length ?? 0;
         const decoded = await decodeCarrier(richRaw);
         payload.carrierRoundTrip = { ok: richInvisible === expected, invisibleChars: richInvisible, expected };
-        payload.carrierDecodeRoundTrip = { ok: decoded?.length === turns.length && decoded[0]?.[1] === turns[0][1] };
+        payload.carrierDecodeRoundTrip = { ok: decoded?.length === turns.length && decoded[0]?.[1] === turns[0]![1] };
 
         const plainEdited = await editTopicMessage(env.TELEGRAM_BOT_TOKEN, carrierChat, probeId, `TuiBot carrier plain diagnostic\n\n${carrier}`);
         const plainInvisible = extractCarrier(plainEdited?.text).carrier?.length ?? 0;
