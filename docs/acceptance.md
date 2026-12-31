@@ -2,7 +2,8 @@
 
 Use a disposable Telegram **forum** group. CI's Queue/HTTP calls are simulated on the GitHub runner; they do not prove a live Cloudflare deployment can extract or send Facebook media. This build has **no D1/KV database and no dedupe**.
 
-- [ ] The six required GitHub secrets, including `ALLOWED_CHAT_IDS`, were entered through GitHub UI, without credential leakage in logs.
+- [ ] The required GitHub secrets (including `ALLOWED_CHAT_IDS`; optional `CLOUDFLARE_WORKER_URL` when a custom origin is used) were entered through GitHub UI, without credential leakage in logs.
+- [ ] Repository variables keep `ALLOW_PARTIAL=false` and `BROWSER_ENABLED=false`.
 - [ ] Protected manual **Build and deploy production** run with `provision=true` completed after required reviewer approval.
 - [ ] Re-running that workflow finds the same Queue IDs and does not duplicate resources.
 - [ ] `validate.yml` is gone; the `validate` job runs inside `deploy.yml` for pushes and PRs, and `production` runs only from `main`.

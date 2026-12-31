@@ -78,7 +78,7 @@ jobs:
       BROWSER_ENABLED: false
       JOBS_QUEUE_ID: ${{ vars.JOBS_QUEUE_ID }}
       DLQ_QUEUE_ID: ${{ vars.DLQ_QUEUE_ID }}
-      CLOUDFLARE_WORKER_URL: ${{ vars.CLOUDFLARE_WORKER_URL }}
+      CLOUDFLARE_WORKER_URL: ${{ secrets.CLOUDFLARE_WORKER_URL }}
       PROVISION: ${{ inputs.provision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
