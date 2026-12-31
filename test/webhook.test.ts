@@ -531,7 +531,7 @@ describe("AI chat webhook triggers", () => {
     await callWebhook(plain);
     const otherBot = groupUpdate(504_005, 104);
     otherBot.message.text = "@tuibot_test_bot hi";
-    otherBot.message.from = { id: 4242, is_bot: true };
+    Object.assign(otherBot.message, { from: { id: 4242, is_bot: true } });
     await callWebhook(otherBot);
     expect(sent).toHaveLength(0);
     expect(queuedAiJobs()).toHaveLength(0);
