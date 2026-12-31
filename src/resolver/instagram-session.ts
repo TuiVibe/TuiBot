@@ -2,7 +2,7 @@ import type { JsonObject } from "../lib/html.ts";
 import { isObject } from "../lib/json.ts";
 import { MAX_MEDIA_PER_POST } from "../lib/limits.ts";
 import { cleanCaptionText } from "../lib/text.ts";
-import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
+import { OperationError, contentTypeOf, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { validateInstagramMediaUrl } from "../sources/media-url.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
@@ -10,8 +10,10 @@ const SESSION_HOSTS = ["https://www.instagram.com", "https://i.instagram.com"];
 const INSTAGRAM_APP_ID = "936619743392459";
 const DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const MAX_RESPONSE_BYTES = 4_000_000;
-const COOKIE_REJECTED = /checkpoint|challenge_required|login_required|require_login|not logged|need to log|log in/i;
+const MAX_DETAIL_CHARS = 320;
+const COOKIE_REJECTED = /checkpoint|challenge_required|login_required|require_login|not logged|need to log|log in|login/i;
 const RATE_LIMITED = /please wait|try again|rate.?limit|too many/i;
+const LOGIN_WALL_PATH = /login|challenge|checkpoint|signin|accounts\/login/i;
 const SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /** Instagram shortcode (base64url of the 64-bit media id) to the decimal media id. */
@@ -26,14 +28,32 @@ export function shortcodeToMediaId(code: string): string | null {
   return value > 0n ? value.toString() : null;
 }
 
+interface SessionOutcome {
+  post: ResolvedPost;
+}
+
+interface SessionFailure {
+  host: string;
+  detail: string;
+  cookieRejected: boolean;
+  retryable: boolean;
+}
+
 /**
  * Last-resort Instagram resolver for posts that require login (age-restricted,
- * private-to-followers, login-walled reels). It uses the operator-supplied
- * `INSTAGRAM_COOKIE` session over the public web API:
- * `GET /api/v1/media/<mediaId>/info/` on i.instagram.com (www.instagram.com as
- * fallback). The cookie only ever travels in the request header: it is never
- * put into errors, traces or logs. No cookies and no login are used for any
- * other path in this build.
+ * login-walled reels). It uses the operator-supplied `INSTAGRAM_COOKIE` session
+ * over the public web API: `GET /api/v1/media/<mediaId>/info/`, first on
+ * www.instagram.com and then on i.instagram.com. The cookie only ever travels
+ * in the request header: it is never put into errors, traces or logs. No
+ * cookies and no login are used for any other path in this build.
+ *
+ * Each host is tried once per resolve (no per-host retries): when every host
+ * fails transiently the error stays retryable so the Queue retries the job
+ * later. A redirect to a login/challenge page or a `require_login`/checkpoint
+ * payload is reported as a non-retryable `access_denied` telling the operator
+ * to refresh `INSTAGRAM_COOKIE`; the message carries only a short, bounded
+ * summary of what Instagram answered (status codes and generic wording, never
+ * request headers or cookie values).
  */
 export async function resolveInstagramSession(
   link: SourceLink,
@@ -54,67 +74,62 @@ export async function resolveInstagramSession(
     throw new OperationError("Instagram session resolver could not derive the media id from this link", "no_media", false);
   }
 
-  const response = await fetchSessionInfo(mediaId, code ?? "", cookieHeader, timeoutMs);
-  if (!response.ok) {
-    const body = await readTextBounded(response, 20_000).catch(() => "");
-    if (response.status === 401 || response.status === 403 || COOKIE_REJECTED.test(body)) {
-      throw new OperationError("Instagram session cookie was rejected; update INSTAGRAM_COOKIE.", "access_denied", false);
+  const failures: SessionFailure[] = [];
+  for (const host of SESSION_HOSTS) {
+    const attempt = await attemptSession(host, mediaId, code ?? "", cookieHeader, timeoutMs);
+    if ("post" in attempt) {
+      const item = attempt.post;
+      const media = sessionMedia(item);
+      if (!media.length) {
+        failures.push({ host, detail: "no media in response", cookieRejected: false, retryable: false });
+        continue;
+      }
+      const truncated = media.length > MAX_MEDIA_PER_POST;
+      const user = isObject(item.user) ? item.user : null;
+      const username = user && typeof user.username === "string" && user.username ? `@${user.username}` : undefined;
+      const captionNode = isObject(item.caption) ? item.caption : null;
+      const description = cleanCaptionText(captionNode && typeof captionNode.text === "string" ? captionNode.text : undefined);
+      const outcome: SessionOutcome = {
+        post: {
+          link,
+          media: media.slice(0, MAX_MEDIA_PER_POST),
+          completeness: truncated ? "truncated" : "complete",
+          ...(username ? { author: username } : {}),
+          ...(description ? { description } : {}),
+        },
+      };
+      return outcome.post;
     }
-    if (response.status === 400 || response.status === 404 || response.status === 410) {
-      throw new OperationError("Instagram session API did not find this post", "no_media", false);
-    }
-    const retryable = response.status === 429 || response.status >= 500;
-    throw new OperationError(
-      `Instagram session API returned HTTP ${response.status}`,
-      retryable ? "upstream_http_error" : "access_denied",
-      retryable,
-    );
+    failures.push(attempt);
   }
 
-  const raw = await readTextBounded(response, MAX_RESPONSE_BYTES);
-  let payload: unknown;
-  try {
-    payload = JSON.parse(raw);
-  } catch {
-    throw new OperationError("Instagram session API returned malformed JSON", "no_media", false);
-  }
-  if (isObject(payload) && payload.status === "fail") {
-    const message = typeof payload.message === "string" ? payload.message : "";
-    if (RATE_LIMITED.test(message)) {
-      throw new OperationError("Instagram session API rate-limited this request", "upstream_http_error", true);
-    }
-    if (payload.require_login === true || COOKIE_REJECTED.test(message)) {
-      throw new OperationError("Instagram session cookie was rejected; update INSTAGRAM_COOKIE.", "access_denied", false);
-    }
-    const statusCode = typeof payload.status_code === "string" ? payload.status_code : "unknown";
-    const detail = message.replace(/\s+/g, " ").trim().slice(0, 120);
+  const summary = failures.map((failure) => `${hostLabel(failure.host)}: ${failure.detail}`).join("; ").slice(0, MAX_DETAIL_CHARS);
+  const rejected = failures.some((failure) => failure.cookieRejected);
+  const definitive = failures.some((failure) => !failure.cookieRejected && !failure.retryable);
+  const transient = failures.some((failure) => failure.retryable);
+  if (rejected) {
     throw new OperationError(
-      `Instagram session API rejected this request (status ${statusCode}${detail ? `: ${detail}` : ""})`,
-      "no_media",
+      `Instagram session cookie was rejected by Instagram (${summary}). Update INSTAGRAM_COOKIE from a fresh browser login.`,
+      "access_denied",
       false,
     );
   }
-  const items = isObject(payload) && Array.isArray(payload.items) ? payload.items : [];
-  const item = items.find(isObject);
-  if (!item) throw new OperationError("Instagram session API did not expose this post", "no_media", false);
-
-  const media = sessionMedia(item);
-  if (!media.length) throw new OperationError("Instagram session API returned no media for this post", "no_media", false);
-  const truncated = media.length > MAX_MEDIA_PER_POST;
-  const user = isObject(item.user) ? item.user : null;
-  const username = user && typeof user.username === "string" && user.username ? `@${user.username}` : undefined;
-  const captionNode = isObject(item.caption) ? item.caption : null;
-  const description = cleanCaptionText(captionNode && typeof captionNode.text === "string" ? captionNode.text : undefined);
-  return {
-    link,
-    media: media.slice(0, MAX_MEDIA_PER_POST),
-    completeness: truncated ? "truncated" : "complete",
-    ...(username ? { author: username } : {}),
-    ...(description ? { description } : {}),
-  };
+  if (definitive) {
+    throw new OperationError(`Instagram session API did not expose this post (${summary})`, "no_media", false);
+  }
+  if (transient) {
+    throw new OperationError(`Instagram session API is temporarily unavailable (${summary})`, "upstream_http_error", true);
+  }
+  throw new OperationError(`Instagram session API did not expose this post (${summary})`, "no_media", false);
 }
 
-async function fetchSessionInfo(mediaId: string, code: string, cookieHeader: string, timeoutMs: number): Promise<Response> {
+async function attemptSession(
+  host: string,
+  mediaId: string,
+  code: string,
+  cookieHeader: string,
+  timeoutMs: number,
+): Promise<{ post: JsonObject } | SessionFailure> {
   const csrf = csrfTokenFromCookie(cookieHeader);
   const headers: Record<string, string> = {
     accept: "*/*",
@@ -129,16 +144,98 @@ async function fetchSessionInfo(mediaId: string, code: string, cookieHeader: str
     cookie: cookieHeader,
     ...(csrf ? { "x-csrftoken": csrf } : {}),
   };
-  let lastError: OperationError | null = null;
-  for (const origin of SESSION_HOSTS) {
-    try {
-      return await fetchWithBudget(`${origin}/api/v1/media/${mediaId}/info/`, { headers }, { timeoutMs, retries: 1 });
-    } catch (error) {
-      lastError = error instanceof OperationError ? error : new OperationError("Instagram session request failed", "upstream_timeout", true);
-      if (!lastError.retryable) throw lastError;
-    }
+  let response: Response;
+  try {
+    response = await fetchWithBudget(
+      `${host}/api/v1/media/${mediaId}/info/`,
+      { headers, redirect: "manual" },
+      { timeoutMs, retries: 0 },
+    );
+  } catch (error) {
+    const retryable = !(error instanceof OperationError) || error.retryable;
+    return {
+      host,
+      detail: error instanceof OperationError ? `HTTP error (${error.code})` : "network error",
+      cookieRejected: false,
+      retryable,
+    };
   }
-  throw lastError ?? new OperationError("Instagram session request failed", "upstream_timeout", true);
+
+  if (response.status >= 300 && response.status < 400) {
+    const location = response.headers.get("location") || "";
+    await response.body?.cancel().catch(() => {});
+    const target = safePath(location);
+    if (LOGIN_WALL_PATH.test(target)) {
+      return { host, detail: `redirected to ${target} (login wall)`, cookieRejected: true, retryable: false };
+    }
+    return { host, detail: `HTTP ${response.status} redirect to ${target || "unknown"}`, cookieRejected: false, retryable: false };
+  }
+  if (!response.ok) {
+    const body = await readTextBounded(response, 20_000).catch(() => "");
+    if (response.status === 401 || response.status === 403 || COOKIE_REJECTED.test(body)) {
+      return { host, detail: `HTTP ${response.status} (login required)`, cookieRejected: true, retryable: false };
+    }
+    if (response.status === 400 || response.status === 404 || response.status === 410) {
+      return { host, detail: `HTTP ${response.status}`, cookieRejected: false, retryable: false };
+    }
+    return {
+      host,
+      detail: `HTTP ${response.status}`,
+      cookieRejected: false,
+      retryable: response.status === 429 || response.status >= 500,
+    };
+  }
+
+  const contentType = contentTypeOf(response);
+  const raw = await readTextBounded(response, MAX_RESPONSE_BYTES);
+  if (!/json/i.test(contentType) && raw.trimStart().startsWith("<")) {
+    // An HTML login/challenge page served with HTTP 200: Instagram did not
+    // accept the session for this request.
+    return { host, detail: "HTML page instead of JSON (login wall)", cookieRejected: true, retryable: false };
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return { host, detail: "malformed JSON response", cookieRejected: false, retryable: false };
+  }
+  if (isObject(payload) && payload.status === "fail") {
+    const message = typeof payload.message === "string" ? payload.message.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+    if (RATE_LIMITED.test(message)) {
+      return { host, detail: `rate limited (${message})`, cookieRejected: false, retryable: true };
+    }
+    if (payload.require_login === true || COOKIE_REJECTED.test(message)) {
+      return { host, detail: `login required (${message || "require_login"})`, cookieRejected: true, retryable: false };
+    }
+    const statusCode = typeof payload.status_code === "string" ? payload.status_code : "unknown";
+    return {
+      host,
+      detail: `status ${statusCode}${message ? `: ${message}` : ""}`,
+      cookieRejected: false,
+      retryable: false,
+    };
+  }
+  const items = isObject(payload) && Array.isArray(payload.items) ? payload.items : [];
+  const item = items.find(isObject);
+  if (!item) return { host, detail: "no item in response", cookieRejected: false, retryable: false };
+  return { post: item };
+}
+
+function hostLabel(host: string): string {
+  try {
+    return new URL(host).hostname;
+  } catch {
+    return host;
+  }
+}
+
+function safePath(location: string): string {
+  if (!location) return "";
+  try {
+    return new URL(location).pathname.slice(0, 80);
+  } catch {
+    return "";
+  }
 }
 
 function csrfTokenFromCookie(header: string): string | undefined {

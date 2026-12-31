@@ -132,6 +132,19 @@ describe("Instagram session resolver (INSTAGRAM_COOKIE fallback)", () => {
       .rejects.toMatchObject({ code: "access_denied", retryable: false });
 
     network.resetHandlers();
+    network.use(
+      http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", () => HttpResponse.redirect("https://www.instagram.com/accounts/login/?next=%2Fp%2FDemoPhoto01%2F", 302)),
+    );
+    const wall = await resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE).catch((caught) => caught);
+    expect(wall).toMatchObject({ code: "access_denied", retryable: false });
+    expect(wall.message).toContain("/accounts/login/");
+
+    network.resetHandlers();
+    network.use(http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", () => HttpResponse.html("<!DOCTYPE html><html><body>Log in</body></html>")));
+    await expect(resolveInstagramSession(instaLink("/p/DemoPhoto01/"), SESSION_COOKIE))
+      .rejects.toMatchObject({ code: "access_denied", retryable: false });
+
+    network.resetHandlers();
     network.use(http.get("https://www.instagram.com/api/v1/media/4010069506989133109/info/", () => info({
       status: "fail",
       message: "Please wait a few minutes before you try again.",
