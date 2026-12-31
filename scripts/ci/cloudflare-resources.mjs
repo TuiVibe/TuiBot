@@ -21,7 +21,7 @@ async function namedResource(variable, path, resourceName, nameField, idField) {
   const configured = process.env[variable];
   if (!existing) {
     if (configured) throw new Error(`${variable} refers to a resource that was not found. Reconcile it in Cloudflare UI instead of silently changing ownership.`);
-    if (!setup) throw new Error(`Resource ${resourceName} does not exist. Run Setup workflow with bootstrap permission.`);
+    if (!setup) throw new Error(`Resource ${resourceName} does not exist. Run the Build and deploy production workflow manually with provision=true.`);
     const created = await cloudflareApi(path.split('?')[0], { method: 'POST', body: { queue_name: resourceName } });
     if (!created || !isResourceIdentifier(variable, created[idField])) throw new Error(`Cloudflare did not return a valid identifier for ${resourceName}. Identifier metadata: ${JSON.stringify(resourceMetadata(created))}`);
     return { name: variable, id: created[idField] };

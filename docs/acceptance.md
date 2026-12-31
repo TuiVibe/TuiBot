@@ -3,8 +3,8 @@
 Use a disposable Telegram **forum** group. CI's Queue/HTTP calls are simulated on the GitHub runner; they do not prove a live Cloudflare deployment can extract or send Facebook media. This build has **no D1/KV database and no dedupe**.
 
 - [ ] The six required GitHub secrets, including `ALLOWED_CHAT_IDS`, were entered through GitHub UI, without credential leakage in logs.
-- [ ] Protected **Bootstrap TuiBot from GitHub** completed after required reviewer approval.
-- [ ] Re-running Bootstrap finds the same Queue IDs and does not duplicate resources.
+- [ ] Protected manual **Build and deploy production** run with `provision=true` completed after required reviewer approval.
+- [ ] Re-running that workflow finds the same Queue IDs and does not duplicate resources.
 - [ ] `https://tui-bot.<account-subdomain>.workers.dev/healthz` (or verified custom origin) returns exactly `{"status":"ok"}`.
 - [ ] The Telegram `getWebhookInfo` URL is the chosen worker origin + `/telegram/webhook`, and `allowed_updates` contains only `message`.
 - [ ] The bot can read normal member messages and send photos/video in the original test forum topic.

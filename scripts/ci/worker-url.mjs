@@ -14,7 +14,7 @@ export async function workerOrigin() {
   }
   const result = await cloudflareApi('/workers/subdomain');
   if (!result.subdomain || !/^[A-Za-z\d-]{1,63}$/.test(result.subdomain)) {
-    throw new Error('This account has no valid workers.dev subdomain. Configure it in Cloudflare Dashboard, then rerun Bootstrap on GitHub.');
+    throw new Error('This account has no valid workers.dev subdomain. Configure it in Cloudflare Dashboard, then run the Build and deploy production workflow manually with provision=true.');
   }
   const workerName = required('TUI_BOT_WORKER_NAME');
   if (!/^[a-zA-Z\d_-]{1,63}$/.test(workerName)) throw new Error('Worker name contains unsupported URL characters');

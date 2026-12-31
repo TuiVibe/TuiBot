@@ -87,10 +87,10 @@ To allow another group later: update `ALLOWED_CHAT_IDS` (comma-separated; no dot
 
 There is no local build/deploy step. Push the reviewed code to **`main`** and drive everything from GitHub Actions (or `gh` CLI).
 
-### First deployment (Bootstrap)
+### First deployment (create missing resources if needed)
 
 1. Push code to `main` and wait for **Validate TuiBot on GitHub Actions** to pass (pinned packages, TypeScript check, Workers Vitest, workflow rehearsals, Wrangler dry-run; unit tests mock all outbound network and need no production secrets).
-2. Open **Actions → Bootstrap TuiBot from GitHub → Run workflow**, select branch `main`, run it. This first run is the only one meant to create missing reserved Queue resources.
+2. Open **Actions → Build and deploy production → Run workflow** on `main`, keep `provision` enabled (`true`, the default), and run it. This manual run is the initial deployment: it can create missing reserved Queue resources (`tui-bot-jobs`, `tui-bot-dlq`). A push-triggered deploy only uses existing resources. From the CLI: `gh workflow run deploy.yml -f provision=true`.
 3. Open the run and **approve the protected `production` environment** when prompted.
 4. The pipeline validates secret formats and checks the Telegram bot with `getMe`, locates/creates `tui-bot-jobs` and `tui-bot-dlq`, generates `wrangler.generated.json`, uploads a not-yet-live Worker version with its secrets, activates that exact version at 100%, deploys the workers.dev route, checks `/healthz`, registers `https://…/telegram/webhook` with `allowed_updates=["message"]`, and checks `getWebhookInfo`.
 5. After the workflow is green, post a supported public link in an allowlisted forum group. It should reply with the loading placeholder, then media in the same topic replying to the link, then remove the placeholder.
@@ -98,7 +98,7 @@ There is no local build/deploy step. Push the reviewed code to **`main`** and dr
 ### Subsequent updates and manual deploys
 
 - Push any reviewed change to **`main`**. **Validate TuiBot on GitHub Actions** runs, then **Build and deploy production** runs automatically on push and waits for the `production` environment approval. On push it only locates existing Queue resources.
-- To redeploy without a code change: **Actions → Build and deploy production → Run workflow** on `main` (keep the `provision` input enabled — it is required for manual dispatch and also lets the run create missing reserved Queue resources), then approve.
+- To redeploy without a code change: **Actions → Build and deploy production → Run workflow** on `main` (toggle `provision` on only when you need to create missing reserved Queue resources; with it off the run only locates existing resources), then approve.
 - Production runs are serialized (`concurrency: tuibot-production`) and never cancelled midway. All third-party Actions are pinned to reviewed commit hashes; Dependabot proposes updates.
 
 ## Verify, operate and troubleshoot

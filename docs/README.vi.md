@@ -87,10 +87,10 @@ Muốn thêm group sau này: sửa `ALLOWED_CHAT_IDS` (cách nhau dấu phẩy, 
 
 Không có bước build/deploy local. Push code đã review lên **`main`** và thao tác hoàn toàn trên GitHub Actions (hoặc `gh` CLI).
 
-### Deploy lần đầu (Bootstrap)
+### Deploy lần đầu (tạo tài nguyên còn thiếu nếu cần)
 
 1. Push code lên `main` và chờ **Validate TuiBot on GitHub Actions** xanh (packages ghim phiên bản, typecheck TypeScript, Workers Vitest, rehearsal workflow, Wrangler dry-run; test hoàn toàn mock network, không cần secret production).
-2. Vào **Actions → Bootstrap TuiBot from GitHub → Run workflow**, chọn nhánh `main`, chạy. Đây là lần đầu dùng để tạo các Queue dự phòng còn thiếu.
+2. Vào **Actions → Build and deploy production → Run workflow** trên `main`, giữ bật `provision` (`true`, mặc định), rồi chạy. Lần chạy thủ công này là deploy đầu tiên: nó có thể tạo các Queue dự phòng còn thiếu (`tui-bot-jobs`, `tui-bot-dlq`). Deploy do push chỉ dùng tài nguyên đã tồn tại. Bằng CLI: `gh workflow run deploy.yml -f provision=true`.
 3. Mở run và **approve environment `production`** khi được yêu cầu.
 4. Pipeline kiểm tra định dạng secret và xác thực bot bằng `getMe`, tìm/tạo `tui-bot-jobs` và `tui-bot-dlq`, sinh `wrangler.generated.json`, upload Worker version chưa live kèm secrets, kích hoạt đúng version đó 100%, deploy route workers.dev, kiểm tra `/healthz`, đăng ký `https://…/telegram/webhook` với `allowed_updates=["message"]` rồi kiểm tra `getWebhookInfo`.
 5. Khi workflow xanh, post một link công khai được hỗ trợ trong group forum thuộc allowlist: bot phải hiện placeholder rồi gửi media vào đúng topic, reply đúng comment, xoá placeholder.
@@ -98,7 +98,7 @@ Không có bước build/deploy local. Push code đã review lên **`main`** và
 ### Cập nhật và deploy lại
 
 - Push thay đổi đã review lên **`main`**: **Validate TuiBot on GitHub Actions** chạy, sau đó **Build and deploy production** tự chạy và chờ duyệt `production`. Khi trigger bằng push, workflow chỉ dùng Queue đã tồn tại.
-- Deploy lại không cần đổi code: **Actions → Build and deploy production → Run workflow** trên `main` (giữ bật input `provision` — bắt buộc cho chạy thủ công và cũng cho phép tạo Queue dự phòng còn thiếu), rồi approve.
+- Deploy lại không cần đổi code: **Actions → Build and deploy production → Run workflow** trên `main` (chỉ bật `provision` khi cần tạo Queue dự phòng còn thiếu; tắt đi thì chỉ tìm tài nguyên đã có), rồi approve.
 - Các lần deploy production được xếp hàng (`concurrency: tuibot-production`), không bị cancel giữa chừng. Action bên thứ ba đều ghim commit SHA; Dependabot đề xuất cập nhật.
 
 ## Kiểm tra, vận hành và xử lý sự cố

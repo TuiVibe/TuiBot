@@ -3,17 +3,11 @@ name: Build and deploy production
 on:
   push:
     branches: [main]
-  workflow_call:
-    inputs:
-      provision:
-        type: boolean
-        required: false
-        default: false
   workflow_dispatch:
     inputs:
       provision:
         type: boolean
-        description: Create missing reserved Queue resources after approval
+        description: Create missing reserved Queue resources after approval (first deployment)
         required: true
         default: true
 
@@ -31,7 +25,7 @@ jobs:
 
   production:
     needs: validate
-    if: needs.validate.result == 'success' && github.ref == 'refs/heads/main' && (inputs.provision == true || github.event_name == 'push')
+    if: needs.validate.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -58,7 +52,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Validate protected configuration before creating resources
         run: node scripts/ci/validate-setup.mjs
-      - name: Authenticate and provision existing or reserved resources
+      - name: Authenticate and locate or provision reserved resources
         id: resources
         shell: bash
         run: |
