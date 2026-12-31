@@ -6,7 +6,8 @@ import { threadsPostCodeFromPath } from "../lib/post-code.ts";
 import { cleanCaptionText, stripSuffix, stripTrailingStats } from "../lib/text.ts";
 import { validateThreadsMediaUrl } from "../sources/media-url.ts";
 import { collectNodeMedia, hasNodeMedia, type NodeMediaOptions } from "../sources/node-media.ts";
-import { fetchHtmlPage, PUBLIC_BOT_UA } from "../sources/shared.ts";
+import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
+import { fetchHtmlPage } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const MAX_HTML_BYTES = 4_000_000;

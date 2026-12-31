@@ -36,6 +36,7 @@ src/
     text.ts             cleanText/Caption, lọc thống kê, thông báo unavailable, clipChars/codePointLength
     host.ts             normalizeHost, hostIs, hostInSet + hằng host/origin dùng chung (INSTAGRAM_*, THREADS_HOSTS)
     post-code.ts        shortcodeToMediaId, instagramPostFromPath, threadsPostCodeFromPath
+    user-agent.ts       TELEGRAM_BOT_UA, PUBLIC_BOT_UA, SHORT_BOT_UA, DESKTOP_BROWSER_UA (nguồn duy nhất; CI mirror scripts/ci/lib.mjs)
     concurrency.ts      mapLimit (chạy việc độc lập có giới hạn, giữ thứ tự)
     limits.ts           MAX_MEDIA_PER_POST / MAX_MEDIA_PER_JOB và perLinkMediaLimit cho album lớn
   sources/              tiện ích dùng chung cho các nguồn/resolver
@@ -164,6 +165,7 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
   - `scopeRegions` trong `src/resolver/facebook-direct.ts` tính vùng bài chính (`mainPostRegions`) **một lần cho mỗi lần resolve** và dùng chung cho quét text, video, attachment — trước đây mỗi bước quét lại toàn trang 1–5 MB và cắt lại các vùng 40 KB.
   - Hoist regex `/"post_id":"(\d+)"/g` ra module thay vì tạo lại trong vòng lặp; thay hai chỗ dedup `media.some(...)` O(n²) bằng `Set`.
 - **Telegram reply**: `sendLoadingReply` gọi lại `sendSourceReply` (bỏ bản sao payload/tham số).
+- **User-Agent một chỗ duy nhất** (`src/lib/user-agent.ts`): `TELEGRAM_BOT_UA`, `PUBLIC_BOT_UA`, `SHORT_BOT_UA`, `DESKTOP_BROWSER_UA` — trước đây `facebook-direct` tự đặt `FACEBOOK_PUBLIC_UA`, `fxembed`/`vxtwitter` viết thẳng `"TuiBot/1.0"`, `index.ts` viết thẳng `"TelegramBot (like TwitterBot)"`, `diagnose-media.mjs` lặp 4 lần. Nay mọi resolver/helper/CI import từ một file (mirror `scripts/ci/lib.mjs`); `test-ci` chặn cứng việc hardcode UA ở file Worker khác.
 - **Tách theo chức năng, không lặp ở CI**: phần chuẩn hoá cookie trong `scripts/ci/lib.mjs` vẫn là bản mirror có chủ đích của `src/config.ts` vì CI chạy Node thuần, không import TS từ Worker; hai bên được test đối chiếu cùng hành vi.
 
 ## 3. Giới hạn mạng và Queue cần nhớ

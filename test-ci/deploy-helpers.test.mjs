@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -308,6 +308,30 @@ test("diagnose resolves the Worker origin from the workflow instead of defaultin
   // No hardcoded deployment hostname anywhere: the origin must come from the workflow step.
   assert.doesNotMatch(diagnose, /tui-bot\.[a-z0-9-]+\.workers\.dev/);
   assert.doesNotMatch(diagnoseWorker, /workers\.dev/);
+});
+
+test("User-Agent strings live in one Worker module and the CI mirror matches it", async () => {
+  const { TELEGRAM_BOT_UA, PUBLIC_BOT_UA, SHORT_BOT_UA, DESKTOP_BROWSER_UA } = await import("../scripts/ci/lib.mjs");
+  const source = readFileSync(join(root, "src/lib/user-agent.ts"), "utf8");
+  const valueOf = (name) => source.match(new RegExp(`export const ${name} = "([^"]+)"`))?.[1];
+  assert.equal(TELEGRAM_BOT_UA, valueOf("TELEGRAM_BOT_UA"));
+  assert.equal(PUBLIC_BOT_UA, valueOf("PUBLIC_BOT_UA"));
+  assert.equal(SHORT_BOT_UA, valueOf("SHORT_BOT_UA"));
+  assert.equal(DESKTOP_BROWSER_UA, valueOf("DESKTOP_BROWSER_UA"));
+
+  // No other Worker file may hardcode a User-Agent string: import it from src/lib/user-agent.ts.
+  const files = readdirSync(join(root, "src"), { recursive: true })
+    .map((name) => String(name).replaceAll("\\", "/"))
+    .filter((name) => name.endsWith(".ts") && name !== "lib/user-agent.ts");
+  assert.ok(files.length > 20);
+  for (const name of files) {
+    const text = readFileSync(join(root, "src", name), "utf8");
+    assert.doesNotMatch(text, /TelegramBot \(like TwitterBot\)|TuiBot\/1\.0|Mozilla\/5\.0|Chrome\/\d/, `${name} hardcodes a User-Agent; import it from src/lib/user-agent.ts`);
+  }
+  const diagnoseMedia = readFileSync(join(root, "scripts/ci/diagnose-media.mjs"), "utf8");
+  assert.doesNotMatch(diagnoseMedia, /TelegramBot \(like TwitterBot\)|TuiBot\/1\.0|Mozilla\/5\.0/, "diagnose-media must import the UA constants from scripts/ci/lib.mjs");
+  assert.match(diagnoseMedia, /TELEGRAM_BOT_UA/);
+  assert.match(diagnoseMedia, /PUBLIC_BOT_UA/);
 });
 
 test("Dependabot version updates stay weekly on Saturday", () => {

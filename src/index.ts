@@ -2,7 +2,7 @@ import { isAdmin, runtimeConfig, type RuntimeConfig } from "./config.ts";
 import { normalizeHost } from "./lib/host.ts";
 import { perLinkMediaLimit } from "./lib/limits.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
-import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./sources/shared.ts";
+import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./lib/user-agent.ts";
 import { parseTelegramCommand } from "./commands/command.ts";
 import { fetchGoldPriceMessage, GOLD_COMMAND_ERROR_TEXT, GOLD_COMMAND_NAME } from "./commands/giavang.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
@@ -341,7 +341,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
   const first = Array.isArray(resolved.media) ? resolved.media[0] as { url?: string } | undefined : undefined;
   if (first?.url) {
     try {
-      const response = await fetch(first.url, { method: "HEAD", headers: { "user-agent": "TelegramBot (like TwitterBot)" }, redirect: "follow", signal: AbortSignal.timeout(15_000) });
+      const response = await fetch(first.url, { method: "HEAD", headers: { "user-agent": TELEGRAM_BOT_UA }, redirect: "follow", signal: AbortSignal.timeout(15_000) });
       probe = {
         status: response.status,
         contentType: response.headers.get("content-type"),

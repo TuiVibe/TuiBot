@@ -4,6 +4,13 @@ export const RESOURCE_VARIABLES = ["JOBS_QUEUE_ID", "DLQ_QUEUE_ID"];
 // validated separately by isResourceIdentifier; AI_ENABLED and
 // TELEGRAM_BOT_USERNAME are derived values computed during the protected job.
 export const ENVIRONMENT_VARIABLES = [...RESOURCE_VARIABLES, "AI_ENABLED", "TELEGRAM_BOT_USERNAME"];
+// Mirror of src/lib/user-agent.ts (the Worker is TypeScript, CI runs plain
+// Node). Keep the values identical; test-ci/deploy-helpers.test.mjs asserts
+// they match the Worker file.
+export const TELEGRAM_BOT_UA = "TelegramBot (like TwitterBot)";
+export const PUBLIC_BOT_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
+export const SHORT_BOT_UA = "TuiBot/1.0";
+export const DESKTOP_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 export const TEST_JOBS_QUEUE_ID = "22222222222222222222222222222222";
 export const TEST_DLQ_QUEUE_ID = "33333333333333333333333333333333";
 

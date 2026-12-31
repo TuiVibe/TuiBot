@@ -1,7 +1,7 @@
 import { isObject } from "../lib/json.ts";
 import { clipChars } from "../lib/text.ts";
 import { OperationError, readTextBounded } from "../lib/util.ts";
-import { PUBLIC_BOT_UA } from "../sources/shared.ts";
+import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
 
 export type AiChatRole = "system" | "user" | "assistant";
 

@@ -4,7 +4,8 @@ import { OperationError } from "../lib/util.ts";
 import { parseOpenGraph } from "../lib/html.ts";
 import { cleanCaptionText } from "../lib/text.ts";
 import { validateInstagramMediaUrl } from "../sources/media-url.ts";
-import { fetchHtmlPage, PUBLIC_BOT_UA } from "../sources/shared.ts";
+import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
+import { fetchHtmlPage } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const MAX_HTML_BYTES = 2_000_000;

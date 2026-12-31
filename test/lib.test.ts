@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mapLimit } from "../src/lib/concurrency.ts";
 import { hostInSet, hostIs, normalizeHost } from "../src/lib/host.ts";
+import { DESKTOP_BROWSER_UA, PUBLIC_BOT_UA, SHORT_BOT_UA, TELEGRAM_BOT_UA } from "../src/lib/user-agent.ts";
 import { instagramPostFromPath, shortcodeToMediaId, threadsPostCodeFromPath } from "../src/lib/post-code.ts";
 import { cleanCaptionText, cleanText, clipChars, codePointLength } from "../src/lib/text.ts";
 import { collectNodeMedia, hasNodeMedia } from "../src/sources/node-media.ts";
@@ -43,6 +44,15 @@ describe("Shared library helpers", () => {
     expect(cleanText("  spaces \t around \uFFFC\t stay tidy  ")).toBe("spaces around stay tidy");
     expect(cleanCaptionText("\uFFFC\uFFFC")).toBeUndefined();
     expect(cleanText("a\uFFFD\uFFFCb")).toBe("ab");
+  });
+
+  it("keeps every outbound User-Agent in the single user-agent module", () => {
+    expect(TELEGRAM_BOT_UA).toBe("TelegramBot (like TwitterBot)");
+    expect(PUBLIC_BOT_UA).toBe("TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)");
+    expect(SHORT_BOT_UA).toBe("TuiBot/1.0");
+    expect(PUBLIC_BOT_UA.startsWith(SHORT_BOT_UA)).toBe(true);
+    expect(DESKTOP_BROWSER_UA).toContain("Mozilla/5.0");
+    expect(DESKTOP_BROWSER_UA).toContain("Chrome/");
   });
 
   it("clips text by Unicode code points without splitting emoji and only adds the ellipsis when cut", () => {

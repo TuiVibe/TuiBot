@@ -3,11 +3,11 @@ import { MAX_MEDIA_PER_POST } from "../lib/limits.ts";
 import { parseOpenGraph, type JsonObject } from "../lib/html.ts";
 import { balancedObject, jsonStringLiteral, positiveInt } from "../lib/json.ts";
 import { cleanCaptionText, isUnavailableNotice } from "../lib/text.ts";
+import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
 import { validateFacebookMediaUrl } from "../sources/media-url.ts";
 import { facebookAuthorFromTitle } from "../sources/metadata.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
-const FACEBOOK_PUBLIC_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
 const MAX_HTML_BYTES = 5_000_000;
 const MAX_ALBUM_ITEMS = 50;
 const NATIVE_VIDEO_KEYS = [
@@ -171,7 +171,7 @@ function facebookSourceUrl(link: SourceLink): URL {
 
 async function fetchPublicHtml(url: URL, timeoutMs: number): Promise<PublicPage> {
   const response = await fetchWithBudget(url, {
-    headers: { "user-agent": FACEBOOK_PUBLIC_UA, accept: "text/html" },
+    headers: { "user-agent": PUBLIC_BOT_UA, accept: "text/html" },
     redirect: "follow",
   }, { timeoutMs, retries: 1 });
   const finalUrl = new URL(response.url || url.href);

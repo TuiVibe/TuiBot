@@ -6,6 +6,7 @@
 // those posts, including every photo and video URL, so it is used as the
 // last-resort fallback after the direct crawl and FxEmbed.
 
+import { SHORT_BOT_UA } from "../lib/user-agent.ts";
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { cleanCaptionText } from "../lib/text.ts";
 import { validateTwitterMediaUrl } from "../sources/media-url.ts";
@@ -49,7 +50,7 @@ export async function resolveVxTwitter(
   if (!id) throw new OperationError("Invalid X/Twitter post URL", "invalid_media", false);
   const endpoint = new URL(`/i/status/${id}`, origin);
   const response = await fetchWithBudget(endpoint, {
-    headers: { accept: "application/json", "user-agent": "TuiBot/1.0" },
+    headers: { accept: "application/json", "user-agent": SHORT_BOT_UA },
     redirect: "follow",
   }, { timeoutMs, retries: 0 });
   if (response.status === 401 || response.status === 403) {

@@ -1,7 +1,7 @@
 import type { JsonObject } from "../lib/html.ts";
 import { isObject } from "../lib/json.ts";
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
-import { PUBLIC_BOT_UA } from "../sources/shared.ts";
+import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
 
 export const GOLD_COMMAND_NAME = "giavang";
 export const GOLD_API_URL = "https://www.vang.today/api/prices";

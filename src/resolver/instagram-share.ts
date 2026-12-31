@@ -1,7 +1,7 @@
 import { INSTAGRAM_PAGE_HOSTS, normalizeHost, PUBLIC_INSTAGRAM_ORIGIN } from "../lib/host.ts";
 import { instagramPostFromPath } from "../lib/post-code.ts";
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
-import { PUBLIC_BOT_UA } from "../sources/shared.ts";
+import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
 import type { SourceLink } from "../types.ts";
 
 const SIMPLE_SHARE_PATH = /^\/share\/([A-Za-z0-9_-]+)\/?$/;

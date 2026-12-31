@@ -2,7 +2,8 @@ import { OperationError, contentTypeOf } from "../lib/util.ts";
 import { mapLimit } from "../lib/concurrency.ts";
 import { validateMediaUrl } from "../sources/media-url.ts";
 import { videoFieldRank } from "../sources/video-policy.ts";
-import { mediaKindFor, TELEGRAM_BOT_UA } from "../sources/shared.ts";
+import { TELEGRAM_BOT_UA } from "../lib/user-agent.ts";
+import { mediaKindFor } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedMedia, ResolvedPost, SourceProvider } from "../types.ts";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;

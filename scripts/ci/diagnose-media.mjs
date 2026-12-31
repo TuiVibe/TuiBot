@@ -1,4 +1,4 @@
-import { parseAllowedChats, required } from "./lib.mjs";
+import { parseAllowedChats, PUBLIC_BOT_UA, required, TELEGRAM_BOT_UA } from "./lib.mjs";
 
 const rawLink = (process.env.DIAGNOSE_LINK || "").trim();
 if (!rawLink) {
@@ -33,7 +33,7 @@ let directMedia = [];
 let directSummary;
 try {
   const response = await fetch(direct, {
-    headers: { "user-agent": "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)", accept: "text/html" },
+    headers: { "user-agent": PUBLIC_BOT_UA, accept: "text/html" },
     redirect: "follow",
     signal: AbortSignal.timeout(45_000),
   });
@@ -68,7 +68,7 @@ facebedUrl.hostname = "facebed.com";
 let facebedMedia = [];
 try {
   const response = await fetch(facebedUrl, {
-    headers: { "user-agent": "TelegramBot (like TwitterBot)", accept: "text/html" },
+    headers: { "user-agent": TELEGRAM_BOT_UA, accept: "text/html" },
     redirect: "follow",
     signal: AbortSignal.timeout(30_000),
   });
@@ -99,11 +99,11 @@ const probes = [];
 for (const [label, list] of [["direct_original", directMedia], ["facebed", facebedMedia]]) {
   for (const [index, item] of list.slice(0, 4).entries()) {
     try {
-      const head = await fetch(item.url, { method: "HEAD", headers: { "user-agent": "TelegramBot (like TwitterBot)" }, redirect: "follow", signal: AbortSignal.timeout(20_000) });
+      const head = await fetch(item.url, { method: "HEAD", headers: { "user-agent": TELEGRAM_BOT_UA }, redirect: "follow", signal: AbortSignal.timeout(20_000) });
       const probe = { set: label, index, kind: item.kind, status: head.status, contentType: head.headers.get("content-type"), length: head.headers.get("content-length"), finalHost: new URL(head.url).hostname };
       await head.body?.cancel().catch(() => {});
       if (!head.ok) {
-        const get = await fetch(item.url, { headers: { range: "bytes=0-0", "user-agent": "TelegramBot (like TwitterBot)" }, redirect: "follow", signal: AbortSignal.timeout(20_000) });
+        const get = await fetch(item.url, { headers: { range: "bytes=0-0", "user-agent": TELEGRAM_BOT_UA }, redirect: "follow", signal: AbortSignal.timeout(20_000) });
         probe.getStatus = get.status;
         probe.getContentType = get.headers.get("content-type");
         probe.getFinalHost = new URL(get.url).hostname;

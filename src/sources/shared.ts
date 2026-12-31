@@ -1,9 +1,6 @@
 import { contentTypeOf, fetchWithBudget, OperationError, readTextBounded } from "../lib/util.ts";
 import { normalizeHost } from "../lib/host.ts";
-
-export const TELEGRAM_BOT_UA = "TelegramBot (like TwitterBot)";
-export const PUBLIC_BOT_UA = "TuiBot/1.0 (+https://github.com/TuiVibe/TuiBot)";
-export const DESKTOP_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+import { DESKTOP_BROWSER_UA, TELEGRAM_BOT_UA } from "../lib/user-agent.ts";
 
 export interface SessionHeaderOptions {
   origin: string;

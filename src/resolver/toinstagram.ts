@@ -1,7 +1,7 @@
 import { firstMeta, parseOpenGraph } from "../lib/html.ts";
 import { cleanCaptionText, isInstagramUnavailable } from "../lib/text.ts";
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
-import { PUBLIC_BOT_UA } from "../sources/shared.ts";
+import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
 import { enumerateInstaFixMedia } from "./instagramfix.ts";
 import type { ResolvedPost, SourceLink } from "../types.ts";
 

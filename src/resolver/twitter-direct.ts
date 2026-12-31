@@ -19,7 +19,7 @@ import { firstMeta, metaDimension, parseOpenGraph } from "../lib/html.ts";
 import { cleanCaptionText } from "../lib/text.ts";
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { validateTwitterMediaUrl } from "../sources/media-url.ts";
-import { TELEGRAM_BOT_UA } from "../sources/shared.ts";
+import { TELEGRAM_BOT_UA } from "../lib/user-agent.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const TWITTER_AGE_REASON = /status:"unavailable",reason:"sensitiveMedia"/;

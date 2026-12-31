@@ -5,7 +5,8 @@ import { threadsPostCodeFromPath } from "../lib/post-code.ts";
 import { cleanCaptionText, stripTrailingStats } from "../lib/text.ts";
 import { validateThreadsMediaUrl } from "../sources/media-url.ts";
 import { ogImageValues, ogVideoValues } from "../sources/metadata.ts";
-import { fetchProviderPage, probeRangeEndpoint, PUBLIC_BOT_UA, urlOnOrigin } from "../sources/shared.ts";
+import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
+import { fetchProviderPage, probeRangeEndpoint, urlOnOrigin } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 export const FZTHREADS_ORIGIN = "https://fzthreads.com";
