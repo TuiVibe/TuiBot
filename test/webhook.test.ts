@@ -252,6 +252,7 @@ describe("Telegram webhook enqueue and admin isolation", () => {
         headers: { "content-type": "image/jpeg", "content-length": "1234" },
       })),
       http.get("https://www.instagram.com/p/SynthPost001/embed/", () => HttpResponse.html("<html>embed</html>")),
+      http.get("https://www.vang.today/api/prices", () => HttpResponse.json({ success: true, prices: {} })),
     );
     const ctx = createExecutionContext();
     const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/facebook", {
@@ -259,7 +260,7 @@ describe("Telegram webhook enqueue and admin isolation", () => {
       headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
       body: JSON.stringify({
         link: "https://www.facebook.com/share/p/1DemoGrpDd/",
-        probe: ["https://www.instagram.com/p/SynthPost001/embed/", "public:https://example.com/probe"],
+        probe: ["https://www.instagram.com/p/SynthPost001/embed/", "public:https://www.vang.today/api/prices", "public:https://example.com/probe"],
       }),
     }), testEnv, ctx);
     expect(response.status).toBe(200);
@@ -267,6 +268,7 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     await waitOnExecutionContext(ctx);
     expect(payload.egress).toEqual([
       { url: "https://www.instagram.com/p/SynthPost001/embed/", ua: "bot", status: 200, location: null, contentType: "text/html" },
+      { url: "https://www.vang.today/api/prices", ua: "public", status: 200, location: null, contentType: "application/json" },
       { url: "https://example.com/probe", error: "host_not_allowed" },
     ]);
   });

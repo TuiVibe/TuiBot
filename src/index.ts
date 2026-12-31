@@ -203,6 +203,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "facebook.com", "www.facebook.com", "facebed.com",
   "threads.com", "www.threads.com", "fzthreads.com", "viewthreads.com",
   "tiktok.com", "www.tiktok.com", "tnktok.com", "tiktokez.com", "embedez.com",
+  "vang.today", "www.vang.today",
 ]);
 
 async function probeEgress(input: unknown): Promise<Record<string, unknown>[]> {
