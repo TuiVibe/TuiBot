@@ -34,9 +34,20 @@ const IMAGE_SRC = /\bsrc="(https:\/\/(?:i|preview)\.redd\.it\/[^"]+)"/g;
 const TITLE_H1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i;
 const AUTHOR_LINK = /https:\/\/www\.reddit\.com\/user\/([A-Za-z0-9_-]{3,32})\//;
 
-export type RedditTarget =
-  | { kind: "share"; subreddit: string; token: string }
-  | { kind: "post"; subreddit: string | null; postId: string; slug: string | null };
+export interface RedditPostTarget {
+  kind: "post";
+  subreddit: string | null;
+  postId: string;
+  slug: string | null;
+}
+
+export interface RedditShareTarget {
+  kind: "share";
+  subreddit: string;
+  token: string;
+}
+
+export type RedditTarget = RedditPostTarget | RedditShareTarget;
 
 /**
  * Post/share reference from a Reddit pathname: `/r/<sub>/comments/<id>[/<slug>]`,
@@ -79,9 +90,9 @@ export async function resolveRedditEmbed(link: SourceLink, timeoutMs = 20_000): 
   } catch {
     throw new OperationError("Reddit resolver got an invalid link", "no_media", false);
   }
-  let target = parseRedditPath(canonical.pathname);
-  if (!target) throw new OperationError("Unsupported Reddit link", "no_media", false);
-  if (target.kind === "share") target = await resolveShareTarget(canonical, timeoutMs);
+  const parsedTarget = parseRedditPath(canonical.pathname);
+  if (!parsedTarget) throw new OperationError("Unsupported Reddit link", "no_media", false);
+  const target: RedditPostTarget = parsedTarget.kind === "share" ? await resolveShareTarget(canonical, timeoutMs) : parsedTarget;
 
   const embedSubreddit = target.subreddit ?? EMBED_PLACEHOLDER_SUBREDDIT;
   const embed = new URL(
@@ -126,7 +137,7 @@ export async function resolveRedditEmbed(link: SourceLink, timeoutMs = 20_000): 
   };
 }
 
-async function resolveShareTarget(source: URL, timeoutMs: number): Promise<RedditTarget> {
+async function resolveShareTarget(source: URL, timeoutMs: number): Promise<RedditPostTarget> {
   let response: Response;
   try {
     response = await fetchWithBudget(source, {
