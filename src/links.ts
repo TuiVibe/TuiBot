@@ -222,7 +222,34 @@ export function canonicalFacebookUrl(value: string): { url: string; kind: Source
   return parsed ? { url: parsed.url, kind: parsed.kind } : null;
 }
 
+/**
+ * Hashtag/tag/search pages on the supported social hosts are navigation
+ * pages, not posts. Telegram clients turn a hashtag (or pasted markdown like
+ * `[#tag](url)`) into a `text_link` entity whose URL can be a hashtag page —
+ * e.g. `https://www.facebook.com/hashtag/iosmanager?__cft__[0]=...` — so a
+ * plain post that merely mentions hashtags must never be mistaken for a social
+ * post link (which would show the download-failed notice and block AI replies).
+ */
+export function isHashtagPageUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  const host = normalizeHost(url.hostname);
+  const path = url.pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+  if (FACEBOOK_HOSTS.has(host)) return /^\/hashtag\/[^/]+$/i.test(path) || /^\/search(?:\/.*)?$/i.test(path);
+  if (INSTAGRAM_HOSTS.has(host)) return /^\/explore\/tags\/[^/]+$/i.test(path) || /^\/explore\/search\//i.test(path);
+  if (THREADS_HOSTS.has(host)) return /^\/search$/i.test(path) || /^\/tag\/[^/]+$/i.test(path);
+  if (TIKTOK_HOSTS.has(host)) return /^\/tag\/[^/]+$/i.test(path) || /^\/search$/i.test(path);
+  if (TWITTER_HOSTS.has(host)) return /^\/hashtag\/[^/]+$/i.test(path) || /^\/search$/i.test(path);
+  if (REDDIT_HOSTS.has(host)) return /^\/search$/i.test(path) || /^\/r\/[^/]+\/search$/i.test(path);
+  return false;
+}
+
 export function canonicalSocialUrl(value: string): ParsedLink | null {
+  if (isHashtagPageUrl(value)) return null;
   return parseFacebookUrl(value) ?? parseInstagramUrl(value) ?? parseThreadsUrl(value) ?? parseTikTokUrl(value) ?? parseTwitterUrl(value) ?? parseRedditUrl(value);
 }
 
@@ -292,8 +319,10 @@ export interface LinkCandidateDetails {
   source: "text" | "text_link" | "caption" | "caption_text_link";
   /** Lower-case hostname, or null when the candidate is not a parseable http(s) URL. */
   host: string | null;
-  /** True when the host is a supported social network host (any path). */
+  /** True when the host is a supported social network host and the path is not a hashtag/tag/search page. */
   social: boolean;
+  /** True when the candidate is a hashtag/tag/search page on a social host (ignored as a post link). */
+  hashtagPage: boolean;
   /** Provider when the candidate parses to a supported post link. */
   provider: SourceProvider | null;
   /** Post kind when the candidate parses to a supported post link. */
@@ -304,11 +333,13 @@ export interface LinkCandidateDetails {
 
 function candidateDetails(value: string, source: LinkCandidateDetails["source"]): LinkCandidateDetails {
   const host = candidateHost(value);
+  const hashtagPage = isHashtagPageUrl(value);
   const parsed = canonicalSocialUrl(value);
   return {
     source,
     host,
-    social: Boolean(host && isSocialHost(host)),
+    social: Boolean(host && isSocialHost(host) && !hashtagPage),
+    hashtagPage,
     provider: parsed?.provider ?? null,
     kind: parsed?.kind ?? null,
     length: value.length,
@@ -337,6 +368,7 @@ export function describeLinkCandidates(message: MessageLinks): LinkCandidateDeta
 
 export function hasSocialUrl(message: MessageLinks): boolean {
   for (const candidate of messageUrlCandidates(message)) {
+    if (isHashtagPageUrl(candidate)) continue;
     const host = candidateHost(candidate);
     if (host && isSocialHost(host)) return true;
   }
@@ -345,6 +377,7 @@ export function hasSocialUrl(message: MessageLinks): boolean {
 
 export function hasFacebookUrl(message: MessageLinks): boolean {
   for (const candidate of messageUrlCandidates(message)) {
+    if (isHashtagPageUrl(candidate)) continue;
     const host = candidateHost(candidate);
     if (host && FACEBOOK_HOSTS.has(host)) return true;
   }

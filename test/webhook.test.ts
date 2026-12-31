@@ -830,7 +830,7 @@ describe("AI chat webhook triggers", () => {
     expect(summary.entityTypes).toEqual({ url: 1, hashtag: 2 });
     expect(summary.candidateCount).toBe(1);
     expect(summary.candidates).toEqual([
-      { source: "text", host: "demo-user.github.io", social: false, provider: null, kind: null, length: "https://demo-user.github.io/DemoApp-releases/".length },
+      { source: "text", host: "demo-user.github.io", social: false, hashtagPage: false, provider: null, kind: null, length: "https://demo-user.github.io/DemoApp-releases/".length },
     ]);
     expect(String(sent[0]!.text)).not.toContain("DemoApp-releases");
     expect(String(sent[0]!.text)).not.toContain("Tải miễn phí");
@@ -854,7 +854,7 @@ describe("AI chat webhook triggers", () => {
     const hiddenSummary = JSON.parse(String(sent[1]!.text)) as Record<string, any>;
     expect(hiddenSummary).toMatchObject({ hasSocialUrl: true, linkCount: 1, links: [{ provider: "facebook", kind: "photo_post" }] });
     expect(hiddenSummary.candidates).toEqual([
-      { source: "text_link", host: "www.facebook.com", social: true, provider: "facebook", kind: "photo_post", length: "https://www.facebook.com/share/p/1DemoFbPost/".length },
+      { source: "text_link", host: "www.facebook.com", social: true, hashtagPage: false, provider: "facebook", kind: "photo_post", length: "https://www.facebook.com/share/p/1DemoFbPost/".length },
     ]);
     expect(String(sent[1]!.text)).not.toContain("1DemoFbPost");
 
@@ -869,6 +869,63 @@ describe("AI chat webhook triggers", () => {
     await callWebhook(bare);
     expect(sent).toHaveLength(3);
     expect(JSON.parse(String(sent[2]!.text))).toMatchObject({ inspected: "command_message", candidateCount: 0, hasSocialUrl: false, linkCount: 0, command: "linkdebug" });
+  });
+
+  it("stays silent for a hashtag post carrying hidden Facebook hashtag links and lets the bot answer when mentioned", async () => {
+    const sent = captureSendMessage();
+    const text = "Tải miễn phí: https://demo-user.github.io/DemoApp-releases/\n#DemoApp #DemoPhone #demo_tag";
+    const entities = [
+      { type: "url" },
+      { type: "text_link", offset: text.indexOf("#DemoApp"), length: 8, url: "https://www.facebook.com/hashtag/demoapp?__cft__[0]=AZhOKDemoToken&__tn__=*NK-R" },
+      { type: "text_link", offset: text.indexOf("#DemoPhone"), length: 10, url: "https://www.facebook.com/hashtag/demophone?__cft__[0]=AZhOKDemoToken&__tn__=*NK-R" },
+      { type: "text_link", offset: text.indexOf("#demo_tag"), length: 9, url: "https://www.facebook.com/hashtag/demo_tag?__cft__[0]=AZhOKDemoToken&__tn__=*NK-R" },
+    ];
+    // Plain post: no placeholder, no notice, no media job, no AI job.
+    const post = groupUpdate(504_950, 121);
+    post.message.text = text;
+    Object.assign(post.message, { entities });
+    expect((await callWebhook(post)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(queuedAiJobs()).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+
+    // Admin /linkdebug on it reports the hidden hashtag links as ignored hashtag pages.
+    const debug = groupUpdate(504_951, 121);
+    Object.assign(debug.message, { from: { id: 123456789, is_bot: false } });
+    debug.message.text = "/linkdebug";
+    Object.assign(debug.message, {
+      reply_to_message: {
+        message_id: 950,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 987654321, is_bot: false },
+        text,
+        entities,
+      },
+    });
+    await callWebhook(debug);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(queuedAiJobs()).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    const summary = JSON.parse(String(sent[0]!.text)) as Record<string, any>;
+    expect(summary).toMatchObject({ hasSocialUrl: false, linkCount: 0, links: [], candidateCount: 4 });
+    expect(summary.candidates.map((item: any) => [item.source, item.host, item.social, item.hashtagPage])).toEqual([
+      ["text", "demo-user.github.io", false, false],
+      ["text_link", "www.facebook.com", false, true],
+      ["text_link", "www.facebook.com", false, true],
+      ["text_link", "www.facebook.com", false, true],
+    ]);
+    expect(String(sent[0]!.text)).not.toContain("__cft__");
+    expect(String(sent[0]!.text)).not.toContain("demo_tag");
+
+    // The same hashtag post addressed to the bot reaches the AI (hashtags no longer block AI).
+    const mention = groupUpdate(504_952, 121);
+    mention.message.text = "@tuibot_test_bot Tóm tắt bài này giúp mình";
+    Object.assign(mention.message, { entities });
+    expect((await callWebhook(mention)).status).toBe(200);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedAiJobs()[0]).toMatchObject({ prompt: "Tóm tắt bài này giúp mình" });
+    expect(queuedMessages()).toHaveLength(0);
   });
 
   it("protects and reports the AI diagnostic route", async () => {

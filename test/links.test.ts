@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalFacebookUrl, canonicalSocialUrl, describeLinkCandidates, extractFacebookLinks, extractSocialLinks, hasFacebookUrl, hasSocialUrl, trimTrailingPunctuation } from "../src/links.ts";
+import { canonicalFacebookUrl, canonicalSocialUrl, describeLinkCandidates, extractFacebookLinks, extractSocialLinks, hasFacebookUrl, hasSocialUrl, isHashtagPageUrl, trimTrailingPunctuation } from "../src/links.ts";
 import type { TelegramMessage } from "../src/links.ts";
 
 const message: Pick<TelegramMessage, "text" | "caption" | "entities" | "caption_entities"> = {
@@ -226,17 +226,61 @@ describe("Facebook URL extraction", () => {
     const text = "Tải miễn phí: https://demo-user.github.io/DemoApp-releases/ và bài https://www.facebook.com/share/p/1DemoFbPost/";
     const details = describeLinkCandidates({ text });
     expect(details).toEqual([
-      { source: "text", host: "demo-user.github.io", social: false, provider: null, kind: null, length: "https://demo-user.github.io/DemoApp-releases/".length },
-      { source: "text", host: "www.facebook.com", social: true, provider: "facebook", kind: "photo_post", length: "https://www.facebook.com/share/p/1DemoFbPost/".length },
+      { source: "text", host: "demo-user.github.io", social: false, hashtagPage: false, provider: null, kind: null, length: "https://demo-user.github.io/DemoApp-releases/".length },
+      { source: "text", host: "www.facebook.com", social: true, hashtagPage: false, provider: "facebook", kind: "photo_post", length: "https://www.facebook.com/share/p/1DemoFbPost/".length },
     ]);
     expect(JSON.stringify(details)).not.toContain("DemoApp-releases");
     expect(JSON.stringify(details)).not.toContain("1DemoFbPost");
     // A text_link entity (hidden hyperlink) is reported with its own source.
     expect(describeLinkCandidates({ text: "Tải miễn phí tại đây", entities: [{ type: "text_link", url: "https://www.facebook.com/share/p/1DemoFbPost/" }] }))
-      .toEqual([{ source: "text_link", host: "www.facebook.com", social: true, provider: "facebook", kind: "photo_post", length: "https://www.facebook.com/share/p/1DemoFbPost/".length }]);
+      .toEqual([{ source: "text_link", host: "www.facebook.com", social: true, hashtagPage: false, provider: "facebook", kind: "photo_post", length: "https://www.facebook.com/share/p/1DemoFbPost/".length }]);
     // Caption candidates are reported separately.
     expect(describeLinkCandidates({ text: undefined, caption: "https://demo-user.github.io/DemoApp-releases/" })[0])
       .toMatchObject({ source: "caption", host: "demo-user.github.io", social: false });
+  });
+
+  it("ignores hashtag/tag/search pages (e.g. a Facebook hashtag hidden in a text_link entity) as post links", () => {
+    const hashtag = "https://www.facebook.com/hashtag/iosmanager?__cft__[0]=AZhOKDemoToken&__tn__=*NK-R";
+    expect(isHashtagPageUrl(hashtag)).toBe(true);
+    expect(isHashtagPageUrl("https://www.facebook.com/hashtag/iosmanager/")).toBe(true);
+    expect(isHashtagPageUrl("https://www.instagram.com/explore/tags/demo/")).toBe(true);
+    expect(isHashtagPageUrl("https://www.threads.com/search")).toBe(true);
+    expect(isHashtagPageUrl("https://www.tiktok.com/tag/demo")).toBe(true);
+    expect(isHashtagPageUrl("https://x.com/hashtag/demo")).toBe(true);
+    expect(isHashtagPageUrl("https://www.reddit.com/r/demo_sub/search/")).toBe(true);
+    expect(isHashtagPageUrl("https://www.facebook.com/share/p/1DemoFbPost/")).toBe(false);
+    expect(isHashtagPageUrl("https://www.facebook.com/DemoPage")).toBe(false);
+    expect(isHashtagPageUrl("not a url")).toBe(false);
+
+    expect(canonicalSocialUrl(hashtag)).toBeNull();
+    // A hashtag typed in the text or hidden in a text_link entity is not a social post link.
+    expect(hasSocialUrl({ text: hashtag })).toBe(false);
+    expect(hasFacebookUrl({ text: hashtag })).toBe(false);
+    expect(hasSocialUrl({
+      text: "#iOSManager #iPhone #iPad",
+      entities: [
+        { type: "text_link", url: hashtag },
+        { type: "text_link", url: "https://www.facebook.com/hashtag/iphone?__cft__[0]=AZhOKDemoToken" },
+        { type: "hashtag" },
+      ],
+    })).toBe(false);
+    expect(extractSocialLinks({
+      text: "#iOSManager #iPhone",
+      entities: [{ type: "text_link", url: hashtag }],
+    })).toEqual([]);
+    // A hidden link that really points at a post is still detected next to hashtags.
+    const mixed = {
+      text: "#iOSManager xem bài này",
+      entities: [
+        { type: "text_link", url: hashtag },
+        { type: "text_link", url: "https://www.facebook.com/share/p/1DemoFbPost/" },
+      ],
+    };
+    expect(hasSocialUrl(mixed)).toBe(true);
+    expect(extractSocialLinks(mixed).map((link) => link.canonicalUrl)).toEqual(["https://www.facebook.com/share/p/1DemoFbPost/"]);
+    expect(describeLinkCandidates({ text: "#iOSManager", entities: [{ type: "text_link", url: hashtag }] })).toEqual([
+      { source: "text_link", host: "www.facebook.com", social: false, hashtagPage: true, provider: null, kind: null, length: hashtag.length },
+    ]);
   });
 
   it("limits a message to three distinct links", () => {
