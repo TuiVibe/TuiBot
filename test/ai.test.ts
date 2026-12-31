@@ -25,6 +25,7 @@ import {
 } from "../src/ai/chat.ts";
 import { AI_MAX_RESPONSE_CHARS, chatCompletion } from "../src/ai/ai-client.ts";
 import { AI_RICH_MARKDOWN_MAX_CHARS, messageBodyText, quoteText, richMessageMarkdown, richTextToText, sanitizeRichMarkdown, stripBotOpening } from "../src/ai/rich.ts";
+import { decodeCarrier, encodeCarrier, extractCarrier, stripZeroWidth } from "../src/ai/chain.ts";
 import { OperationError } from "../src/lib/util.ts";
 import type { TelegramMessage } from "../src/links.ts";
 import type { AiJob, Env } from "../src/types.ts";
@@ -455,6 +456,7 @@ describe("AI trigger detection", () => {
       quote: null,
       recognizedAsAiAnswer: true,
       contextLen: "## Thời tiết\n\nNắng.".length,
+      carrier: { present: false, chars: 0 },
     });
     const serialized = JSON.stringify(summary);
     expect(serialized).not.toContain("Thời tiết");
@@ -577,7 +579,7 @@ describe("AI webhook start and queue consumer", () => {
     expect(queuedAiJobs()).toHaveLength(0);
   });
 
-  it("replaces the placeholder with the AI answer as a Telegram rich message", async () => {
+  it("replaces the placeholder with the AI answer as a Telegram rich message plus the hidden chain carrier", async () => {
     let edited: Record<string, any> = {};
     const content = "TuiBot trả lời: \n## Hôm nay\n**Nắng** đẹp.";
     network.use(
@@ -588,11 +590,13 @@ describe("AI webhook start and queue consumer", () => {
       }),
     );
     await handleAiJob(testEnv, runtimeConfig(testEnv).ai, aiJob());
-    expect(edited).toEqual({
-      chat_id: "-1001234567890",
-      message_id: 777,
-      rich_message: { markdown: "## Hôm nay\n**Nắng** đẹp." },
-    });
+    expect(edited.chat_id).toBe("-1001234567890");
+    expect(edited.message_id).toBe(777);
+    const markdown = String(edited.rich_message.markdown);
+    const { carrier, clean } = extractCarrier(markdown);
+    expect(clean).toBe("## Hôm nay\n**Nắng** đẹp.");
+    expect(carrier).toBeTruthy();
+    expect(await decodeCarrier(carrier)).toEqual([["Hôm nay thế nào?", "## Hôm nay\n**Nắng** đẹp."]]);
   });
 
   it("sends a new rich reply and removes the placeholder when it can no longer be edited", async () => {
@@ -610,13 +614,15 @@ describe("AI webhook start and queue consumer", () => {
     await handleAiJob(testEnv, runtimeConfig(testEnv).ai, aiJob());
     expect(sent).toMatchObject({
       chat_id: "-1001234567890",
-      rich_message: { markdown: "Trả lời mới." },
       reply_parameters: { message_id: 555, allow_sending_without_reply: true },
     });
+    const markdown = String(sent.rich_message.markdown);
+    expect(extractCarrier(markdown).clean).toBe("Trả lời mới.");
+    expect(await decodeCarrier(extractCarrier(markdown).carrier)).toEqual([["Hôm nay thế nào?", "Trả lời mới."]]);
     expect(deleted).toBe(true);
   });
 
-  it("falls back to a plain reply when Telegram rejects rich messages", async () => {
+  it("falls back to a plain reply (still carrying the chain when it fits) when Telegram rejects rich messages", async () => {
     let sent: Record<string, any> = {};
     network.use(
       http.post(API_URL, () => HttpResponse.json({ choices: [{ message: { content: "Trả lời mới." } }] })),
@@ -630,9 +636,83 @@ describe("AI webhook start and queue consumer", () => {
     await handleAiJob(testEnv, runtimeConfig(testEnv).ai, aiJob());
     expect(sent).toMatchObject({
       chat_id: "-1001234567890",
-      text: "Trả lời mới.",
       reply_parameters: { message_id: 555, allow_sending_without_reply: true },
     });
+    const text = String(sent.text);
+    expect(text.length).toBeLessThanOrEqual(4_096);
+    expect(extractCarrier(text).clean).toBe("Trả lời mới.");
+    expect(await decodeCarrier(extractCarrier(text).carrier)).toEqual([["Hôm nay thế nào?", "Trả lời mới."]]);
+  });
+
+  it("continues the conversation from the replied-to bot answer's chain carrier", async () => {
+    const history = await encodeCarrier([
+      ["Hôm nay thế nào?", "Hôm nay nắng."],
+      ["Thế còn Hà Nội?", "Hà Nội mưa."],
+    ]);
+    let apiMessages: { role: string; content: string }[] = [];
+    let edited: Record<string, any> = {};
+    network.use(
+      http.post(API_URL, async ({ request }) => {
+        apiMessages = (await request.json() as { messages: { role: string; content: string }[] }).messages;
+        return HttpResponse.json({ choices: [{ message: { content: "Huế cũng nắng." } }] });
+      }),
+      http.post(editUrl, async ({ request }) => {
+        edited = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+      }),
+    );
+    await handleAiJob(testEnv, runtimeConfig(testEnv).ai, aiJob({ prompt: "Thế còn Huế?", historyCarrier: history, replyContext: "Hà Nội mưa." }));
+    expect(apiMessages.map((item) => item.role)).toEqual(["system", "user", "assistant", "user", "assistant", "user"]);
+    expect(apiMessages[1]!.content).toBe("Hôm nay thế nào?");
+    expect(apiMessages[2]!.content).toBe("Hôm nay nắng.");
+    expect(apiMessages[3]!.content).toBe("Thế còn Hà Nội?");
+    expect(apiMessages[5]!.content).toBe("An: Thế còn Huế?");
+    const { carrier, clean } = extractCarrier(String(edited.rich_message.markdown));
+    expect(clean).toBe("Huế cũng nắng.");
+    expect(await decodeCarrier(carrier)).toEqual([
+      ["Hôm nay thế nào?", "Hôm nay nắng."],
+      ["Thế còn Hà Nội?", "Hà Nội mưa."],
+      ["Thế còn Huế?", "Huế cũng nắng."],
+    ]);
+  });
+
+  it("ignores a corrupt carrier and falls back to the legacy one-turn reply context", async () => {
+    let apiMessages: { role: string; content: string }[] = [];
+    let edited: Record<string, any> = {};
+    network.use(
+      http.post(API_URL, async ({ request }) => {
+        apiMessages = (await request.json() as { messages: { role: string; content: string }[] }).messages;
+        return HttpResponse.json({ choices: [{ message: { content: "Trả lời." } }] });
+      }),
+      http.post(editUrl, async ({ request }) => {
+        edited = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+      }),
+    );
+    const corrupt = "\u200B\u200C\u200D".repeat(20);
+    await handleAiJob(testEnv, runtimeConfig(testEnv).ai, aiJob({ prompt: "Còn Huế?", historyCarrier: corrupt, replyContext: "Hà Nội mưa." }));
+    expect(apiMessages.map((item) => item.role)).toEqual(["system", "user"]);
+    expect(apiMessages[1]!.content).toContain("Hà Nội mưa.");
+    expect(apiMessages[1]!.content).toContain("An: Còn Huế?");
+    expect((await decodeCarrier(extractCarrier(String(edited.rich_message.markdown)).carrier))?.length).toBe(1);
+  });
+
+  it("strips zero-width characters the model emits and never doubles the carrier", async () => {
+    let edited: Record<string, any> = {};
+    const content = "Xin chào\u200B\u200C thế giới";
+    network.use(
+      http.post(API_URL, () => HttpResponse.json({ choices: [{ message: { content } }] })),
+      http.post(editUrl, async ({ request }) => {
+        edited = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 777 } });
+      }),
+    );
+    await handleAiJob(testEnv, runtimeConfig(testEnv).ai, aiJob());
+    const markdown = String(edited.rich_message.markdown);
+    const runs = markdown.match(/[\u200B\u200C\u200D\u2060]+/g) ?? [];
+    expect(runs).toHaveLength(1);
+    expect(stripZeroWidth(markdown).trim()).toBe("Xin chào thế giới");
+    expect(await decodeCarrier(runs[0])).toEqual([["Hôm nay thế nào?", "Xin chào thế giới"]]);
   });
 
   it("reports failures into the placeholder (and not-configured when the feature is off)", async () => {

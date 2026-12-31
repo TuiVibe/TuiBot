@@ -7,6 +7,7 @@ import { testEnv, queuedMessages, queuedAiJobs, IncomingRequest, resetQueueMock 
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 import { GOLD_API_URL, GOLD_COMMAND_ERROR_TEXT } from "../src/commands/giavang.ts";
 import { AI_NOT_CONFIGURED_TEXT, AI_THINKING_TEXT } from "../src/ai/chat.ts";
+import { decodeCarrier, encodeCarrier, extractCarrier } from "../src/ai/chain.ts";
 import type { Env } from "../src/types.ts";
 
 beforeEach(() => {
@@ -811,5 +812,93 @@ describe("AI chat webhook triggers", () => {
     expect(placeholderText).toContain("diagnostic");
     expect(richEdited).toEqual({ chat_id: PRIVATE_CHAT_ID, message_id: 700, rich_message: { markdown: "## Xin chào\n**pong**" } });
     expect(deleted).toBe(true);
+  });
+
+  it("round-trips the hidden chain carrier through Telegram on the AI diagnostic route when carrierCheck is true", async () => {
+    const telegramBase = "https://api.telegram.org/bottest-bot-token-not-a-real-token";
+    let deleted = false;
+    network.use(
+      http.post(aiApiUrl, () => HttpResponse.json({ choices: [{ message: { content: "pong!" } }] })),
+      http.post(`${telegramBase}/sendMessage`, () => HttpResponse.json({ ok: true, result: { message_id: 700 } })),
+      http.post(`${telegramBase}/editMessageText`, async ({ request }) => {
+        const body = await request.json() as { rich_message?: { markdown: string }; text?: string };
+        if (body.rich_message) return HttpResponse.json({ ok: true, result: { message_id: 700, rich_message: { blocks: [{ type: "paragraph", text: body.rich_message.markdown }] } } });
+        return HttpResponse.json({ ok: true, result: { message_id: 700, text: body.text } });
+      }),
+      http.post(`${telegramBase}/deleteMessage`, () => { deleted = true; return HttpResponse.json({ ok: true, result: true }); }),
+    );
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(new IncomingRequest("https://tui-bot.example.workers.dev/diag/ai", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+      body: JSON.stringify({ carrierCheck: true }),
+    }), testEnv, ctx);
+    const payload = await response.json() as Record<string, any>;
+    await waitOnExecutionContext(ctx);
+    expect(payload.carrierRoundTrip).toMatchObject({ ok: true });
+    expect(payload.carrierRoundTrip.invisibleChars).toBe(payload.carrierRoundTrip.expected);
+    expect(payload.carrierDecodeRoundTrip).toEqual({ ok: true });
+    expect(payload.carrierPlainRoundTrip).toMatchObject({ ok: true });
+    expect(deleted).toBe(true);
+    // The carrier content never leaves the Worker.
+    expect(JSON.stringify(payload)).not.toContain("Câu hỏi kiểm tra");
+    expect(JSON.stringify(payload)).not.toMatch(/[\u200B\u200C\u200D\u2060]/);
+  });
+
+  it("carries the hidden chain from a replied-to rich bot answer into the AI job", async () => {
+    const carrier = await encodeCarrier([
+      ["Hôm nay thế nào?", "Hôm nay nắng 30 độ."],
+      ["Thế còn Hà Nội?", "Hà Nội mưa nhỏ."],
+    ]);
+    const update = groupUpdate(504_600, 107);
+    update.message.text = "Thế còn Huế?";
+    Object.assign(update.message, {
+      reply_to_message: {
+        message_id: 640,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 999, is_bot: true },
+        rich_message: {
+          blocks: [
+            { type: "paragraph", text: "Hà Nội mưa nhỏ." },
+            { type: "paragraph", text: carrier },
+          ],
+        },
+      },
+    });
+    captureSendMessage();
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(queuedAiJobs()).toHaveLength(1);
+    const job = queuedAiJobs()[0]!;
+    expect(job.historyCarrier).toBe(carrier);
+    expect(job.replyContext).toBe("Hà Nội mưa nhỏ.");
+    expect(job.replyContext).not.toMatch(/[\u200B\u200C\u200D\u2060]/);
+    expect(await decodeCarrier(job.historyCarrier)).toHaveLength(2);
+  });
+
+  it("does not attach a chain carrier for fresh @mentions and strips zero-width chars from user input", async () => {
+    const sent = captureSendMessage();
+    const fresh = groupUpdate(504_601, 108);
+    fresh.message.text = "@tuibot_test_bot Chào\u200B bạn";
+    await callWebhook(fresh);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedAiJobs()[0]!.historyCarrier).toBeUndefined();
+    expect(queuedAiJobs()[0]!.prompt).toBe("Chào bạn");
+
+    const forged = groupUpdate(504_602, 108);
+    forged.message.text = "@tuibot_test_bot hi";
+    Object.assign(forged.message, {
+      reply_to_message: {
+        message_id: 641,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 555, is_bot: false },
+        text: "một tin của người khác\n\n" + await encodeCarrier([["giả", "mạo"]]),
+      },
+    });
+    await callWebhook(forged);
+    expect(queuedAiJobs()).toHaveLength(2);
+    expect(queuedAiJobs()[1]!.historyCarrier).toBeUndefined();
+    expect(sent.length).toBeGreaterThanOrEqual(2);
   });
 });

@@ -65,8 +65,9 @@ export async function sendLoadingPlaceholder(
   return sendLoadingReply(token, topic, replyToMessageId, LOADING_MESSAGE_TEXT, fetcher);
 }
 
-export async function editTopicMessage(token: string, chatId: string, messageId: number, text: string, fetcher: typeof fetch = fetch): Promise<void> {
-  await telegramJson(token, "editMessageText", { chat_id: chatId, message_id: messageId, text }, { fetcher });
+export async function editTopicMessage(token: string, chatId: string, messageId: number, text: string, fetcher: typeof fetch = fetch): Promise<TelegramMessage | undefined> {
+  const result = await telegramJson(token, "editMessageText", { chat_id: chatId, message_id: messageId, text }, { fetcher });
+  return result[0];
 }
 
 /** Edit a message into Telegram Rich Markdown content (used for AI answers); returns the edited Message for diagnostics. */

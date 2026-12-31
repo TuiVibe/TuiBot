@@ -15,13 +15,14 @@ if (rawLink.toLowerCase() === "ai") {
   const response = await fetch(`${origin}/diag/ai`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
-    body: JSON.stringify({ send: true, contextCheck: true }),
+    body: JSON.stringify({ send: true, contextCheck: true, carrierCheck: true }),
     signal: AbortSignal.timeout(180_000),
   });
   const payload = await response.json().catch(() => null);
   console.log(JSON.stringify({ stage: "worker_ai_diag", httpStatus: response.status, ...(payload || {}) }, null, 2));
   const richOk = payload?.telegramRich ? payload.telegramRich.ok === true : false;
-  process.exit(response.ok && payload?.ok === true && richOk ? 0 : 1);
+  const carrierOk = payload?.carrierRoundTrip ? payload.carrierRoundTrip.ok !== false : true;
+  process.exit(response.ok && payload?.ok === true && richOk && carrierOk ? 0 : 1);
 }
 // Optional comma-separated allowlisted URLs the Worker fetches itself to show
 // what this Cloudflare egress actually receives (prefix `public:` switches to PUBLIC_BOT_UA).

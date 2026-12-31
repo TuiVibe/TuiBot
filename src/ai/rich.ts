@@ -4,6 +4,7 @@
 // or quotes a bot answer (`reply_to_message.rich_message` has no `text` field).
 
 import type { RichMessage, TelegramMessage, TextQuote } from "../links.ts";
+import { stripZeroWidth } from "./chain.ts";
 
 export const AI_RICH_MARKDOWN_MAX_CHARS = 3_800;
 
@@ -31,7 +32,9 @@ export function stripBotOpening(input: string): string {
  * markdown into normal links and cap the length using code points.
  */
 export function sanitizeRichMarkdown(input: string): string {
-  let text = stripBotOpening(input);
+  // Zero-width characters are reserved for the hidden conversation carrier the
+  // Worker appends after this function; strip any the model produced itself.
+  let text = stripBotOpening(stripZeroWidth(input));
   // Keep answers text-only: drop raw HTML tags that could embed or load media.
   text = text.replace(
     /<\/?(?:img|video|audio|figure|figcaption|source|track|picture|tg-document|tg-collage|tg-slideshow|tg-map|script|style|iframe|object|embed)\b[^>]*>/gi,
@@ -176,16 +179,23 @@ export function quoteText(quote: TextQuote | undefined): string {
 }
 
 /**
- * Readable body of a message the bot may have sent. Rich message blocks win
- * over `text`: an edited placeholder can keep its old plain `text` next to the
- * new rich content, so reading `text` first would lose the actual answer. Plain
- * `text` is used for text-only answers, and the quote supplied on the replying
- * message is the last resort when Telegram omitted the replied body.
+ * Raw message body used to read the hidden conversation carrier back: rich
+ * message blocks win over `text` (an edited placeholder can keep its old plain
+ * `text` next to the rich content), then plain `text`, then the quote supplied
+ * on the replying message. Zero-width characters are preserved here.
  */
-export function messageBodyText(message: TelegramMessage, quote?: TextQuote): string {
+export function messageBodyTextRaw(message: TelegramMessage, quote?: TextQuote): string {
   const rich = richMessageMarkdown(message.rich_message);
   if (rich) return rich;
   const text = message.text?.trim();
   if (text) return text;
   return quoteText(quote);
+}
+
+/**
+ * Readable body of a message the bot may have sent for display/context: the
+ * raw body with zero-width carrier characters removed.
+ */
+export function messageBodyText(message: TelegramMessage, quote?: TextQuote): string {
+  return stripZeroWidth(messageBodyTextRaw(message, quote)).trim();
 }

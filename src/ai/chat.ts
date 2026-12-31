@@ -3,7 +3,18 @@ import type { AiJob, Env, Topic } from "../types.ts";
 import { OperationError } from "../lib/util.ts";
 import { deleteTopicMessage, editTopicMessage, editTopicRichMessage, sendLoadingReply, sendSourceReply, sendSourceRichReply } from "../telegram/publisher.ts";
 import { chatCompletion, type AiChatMessage } from "./ai-client.ts";
-import { messageBodyText, quoteText, sanitizeRichMarkdown } from "./rich.ts";
+import {
+  AI_CHAIN_MAX_CARRIER_CHARS,
+  appendCarrier,
+  carrierSummary,
+  decodeCarrier,
+  extractCarrier,
+  fitChain,
+  fitPlainText,
+  stripZeroWidth,
+  type ChainTurn,
+} from "./chain.ts";
+import { messageBodyText, messageBodyTextRaw, quoteText, sanitizeRichMarkdown } from "./rich.ts";
 
 /** AI settings resolved once per webhook/job from the Worker environment. */
 export interface AiRuntimeConfig {
@@ -111,6 +122,19 @@ export function extractReplyContext(message: TelegramMessage, botId: string | nu
   return context ? clip(context, AI_CONTEXT_MAX_CHARS) : undefined;
 }
 
+/**
+ * Raw hidden conversation-chain carrier from the replied-to bot AI answer.
+ * Only messages recognised as bot AI answers are read, so other users cannot
+ * inject a forged chain. The webhook never decodes it; the Queue consumer does.
+ */
+export function extractReplyCarrier(message: TelegramMessage, botId: string | null): string | undefined {
+  const reply = message.reply_to_message;
+  if (!reply || !isAiAnswerMessage(reply, botId, message.quote)) return undefined;
+  const raw = messageBodyTextRaw(reply, message.quote);
+  const { carrier } = extractCarrier(raw);
+  return carrier && carrier.length <= AI_CHAIN_MAX_CARRIER_CHARS ? carrier : undefined;
+}
+
 /** True when the message addresses the bot: @mention (entity/text) or a reply/quote to a bot AI answer. */
 export function isBotAddressed(message: TelegramMessage, ai: Pick<AiRuntimeConfig, "botId" | "botUsername">): boolean {
   const entities: TelegramEntity[] = [...(message.entities ?? []), ...(message.caption_entities ?? [])];
@@ -129,7 +153,8 @@ export function stripBotMention(text: string, username: string | null): string {
 
 /** Text sent to the AI: message text/caption without the bot mention, capped; `null` when empty. */
 export function extractPrompt(message: TelegramMessage, ai: Pick<AiRuntimeConfig, "botUsername">): string | null {
-  const raw = (message.text ?? message.caption ?? "").trim();
+  // Zero-width characters are reserved for the carrier; strip any the user typed.
+  const raw = stripZeroWidth(message.text ?? message.caption ?? "").trim();
   if (!raw) return null;
   const without = stripBotMention(raw, ai.botUsername);
   return without ? clip(without, AI_PROMPT_MAX_CHARS) : null;
@@ -143,7 +168,7 @@ function senderNameFor(message: TelegramMessage): string | undefined {
   if (message.chat.type === "private") return undefined;
   const parts = [message.from?.first_name, message.from?.last_name]
     .filter((part): part is string => Boolean(part && part.trim()))
-    .map((part) => part.trim());
+    .map((part) => stripZeroWidth(part).trim());
   const name = parts.join(" ");
   return name ? clip(name, 64) : undefined;
 }
@@ -151,6 +176,7 @@ function senderNameFor(message: TelegramMessage): string | undefined {
 export const AI_INLINE_CONTEXT_HEADER = "The user is replying to your previous answer. The previous answer (quoted context) is:";
 export const AI_INLINE_HIGHLIGHT_HEADER = "The user highlighted this part of your previous answer (the text they quoted):";
 export const AI_INLINE_PROMPT_HEADER = "New message from the user:";
+export const AI_CHAIN_HIGHLIGHT_NOTE = "(The user highlighted this part of your previous answer: ";
 
 /**
  * Messages for the chat completion. The replied-to bot answer is embedded in
@@ -181,9 +207,31 @@ export function buildMessages(
   ];
 }
 
+/**
+ * Messages for a multi-turn conversation decoded from the hidden carrier:
+ * system prompt, every stored (user, assistant) pair in order, then the new
+ * user turn (with the highlighted quote fragment when the user quoted a part).
+ */
+export function buildChainMessages(
+  systemPrompt: string,
+  turns: readonly ChainTurn[],
+  prompt: string,
+  senderName: string | undefined,
+  replyQuote?: string,
+): AiChatMessage[] {
+  const messages: AiChatMessage[] = [{ role: "system", content: systemPrompt }];
+  for (const [question, answer] of turns) {
+    messages.push({ role: "user", content: question }, { role: "assistant", content: answer });
+  }
+  const current = senderName ? `${senderName}: ${prompt}` : prompt;
+  const highlight = replyQuote ? `\n\n${AI_CHAIN_HIGHLIGHT_NOTE}"${replyQuote}")` : "";
+  messages.push({ role: "user", content: `${current}${highlight}` });
+  return messages;
+}
+
 /** The fragment the user manually highlighted in the quoted bot answer, if any. */
 export function extractReplyQuote(message: TelegramMessage): string | undefined {
-  const quote = quoteText(message.quote);
+  const quote = stripZeroWidth(quoteText(message.quote)).trim();
   return quote ? clip(quote, 1_000) : undefined;
 }
 
@@ -199,6 +247,7 @@ export async function startAiReply(env: Env, ai: AiRuntimeConfig, message: Teleg
   const senderName = senderNameFor(message);
   const replyContext = extractReplyContext(message, ai.botId);
   const replyQuote = extractReplyQuote(message);
+  const historyCarrier = extractReplyCarrier(message, ai.botId);
   const job: AiJob = {
     kind: "ai",
     id: crypto.randomUUID(),
@@ -211,6 +260,7 @@ export async function startAiReply(env: Env, ai: AiRuntimeConfig, message: Teleg
     ...(senderName ? { senderName } : {}),
     ...(replyContext ? { replyContext } : {}),
     ...(replyQuote ? { replyQuote } : {}),
+    ...(historyCarrier ? { historyCarrier } : {}),
   };
   try {
     await env.JOBS.send(job);
@@ -228,15 +278,24 @@ export async function handleAiJob(env: Env, ai: AiRuntimeConfig, job: AiJob): Pr
   if (!ai.enabled || !ai.apiKey || !ai.baseUrl || !ai.model) {
     throw new OperationError("AI feature is not configured", "ai_disabled", false);
   }
-  const messages = buildMessages(ai.systemPrompt, job.prompt, job.senderName, job.replyContext, job.replyQuote);
+  const decoded = await decodeCarrier(job.historyCarrier);
+  const turns = decoded ?? [];
+  // A decoded chain already carries the replied-to answer and its ancestors;
+  // only the legacy one-turn context is used when no chain is available.
+  const messages = turns.length
+    ? buildChainMessages(ai.systemPrompt, turns, job.prompt, job.senderName, job.replyQuote)
+    : buildMessages(ai.systemPrompt, job.prompt, job.senderName, job.replyContext, job.replyQuote);
   const result = await chatCompletion({ apiKey: ai.apiKey, baseUrl: ai.baseUrl, model: ai.model }, messages);
-  await deliverAiText(env, job, result.content);
+  const cleanAnswer = sanitizeRichMarkdown(result.content);
+  const chain = await fitChain([...turns, [job.prompt, cleanAnswer]]);
+  await deliverAiText(env, job, result.content, chain.carrier);
 }
 
-/** Edit the placeholder into `text`, or send a fresh reply when editing is not possible. */
-export async function deliverAiText(env: Env, job: AiJob, text: string): Promise<void> {
+/** Edit the placeholder into `text` (plus hidden chain carrier), or send a fresh reply. */
+export async function deliverAiText(env: Env, job: AiJob, text: string, carrier = ""): Promise<void> {
   const token = env.TELEGRAM_BOT_TOKEN;
-  const markdown = sanitizeRichMarkdown(text);
+  const visible = sanitizeRichMarkdown(text);
+  const markdown = appendCarrier(visible, carrier);
   if (job.loadingMessageId !== undefined) {
     try {
       await editTopicRichMessage(token, job.chatId, job.loadingMessageId, markdown);
@@ -255,7 +314,7 @@ export async function deliverAiText(env: Env, job: AiJob, text: string): Promise
   } catch {
     // Rich messages are unavailable; fall back to the plain-text delivery path.
   }
-  await deliverPlainText(env, job, text);
+  await deliverPlainText(env, job, fitPlainText(visible, carrier));
 }
 
 async function deliverPlainText(env: Env, job: AiJob, text: string): Promise<void> {
@@ -302,5 +361,6 @@ export function quoteDebugSummary(message: TelegramMessage, ai: Pick<AiRuntimeCo
     quote: quote ? { textLen: quote.text?.length ?? 0, richTexts: quote.rich_texts?.length ?? 0 } : null,
     recognizedAsAiAnswer: reply ? isAiAnswerMessage(reply, ai.botId, quote) : false,
     contextLen: extractReplyContext(message, ai.botId)?.length ?? 0,
+    carrier: reply ? carrierSummary(messageBodyTextRaw(reply, quote)) : { present: false, chars: 0 },
   });
 }

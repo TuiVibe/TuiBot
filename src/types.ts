@@ -50,6 +50,8 @@ export interface AiJob {
   senderName?: string;
   replyContext?: string;
   replyQuote?: string;
+  /** Raw zero-width conversation-chain carrier read from the replied-to bot answer. */
+  historyCarrier?: string;
 }
 
 export type QueueJob = LinkJob | AiJob;

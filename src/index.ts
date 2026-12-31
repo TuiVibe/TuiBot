@@ -20,9 +20,10 @@ import {
 import { DOWNLOAD_FAILED_TEXT, telegramJson } from "./telegram/client.ts";
 import type { AiJob, Env, LinkJob, QueueJob, SourceLink } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
-import { editTopicRichMessage, deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
+import { editTopicMessage, editTopicRichMessage, deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
 import { captionForPost } from "./telegram/presentation.ts";
-import { sanitizeRichMarkdown } from "./ai/rich.ts";
+import { sanitizeRichMarkdown, richMessageMarkdown } from "./ai/rich.ts";
+import { decodeCarrier, encodeCarrier, extractCarrier } from "./ai/chain.ts";
 import { inspectFacebookDirect } from "./resolver/facebook-direct.ts";
 import { resolvePost, type ResolverTrace } from "./resolver/index.ts";
 import { resolveMedia } from "./media/probe.ts";
@@ -120,13 +121,16 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
   const raw = await readTextBounded(request, 1_000).catch(() => "");
   let send = false;
   let contextCheck = false;
+  let carrierCheck = false;
   try {
-    const body = raw ? JSON.parse(raw) as { send?: unknown; contextCheck?: unknown } : {};
+    const body = raw ? JSON.parse(raw) as { send?: unknown; contextCheck?: unknown; carrierCheck?: unknown } : {};
     send = body?.send === true;
     contextCheck = body?.contextCheck === true;
+    carrierCheck = body?.carrierCheck === true;
   } catch {
     send = false;
     contextCheck = false;
+    carrierCheck = false;
   }
   const config = runtimeConfig(env);
   const ai = config.ai;
@@ -179,6 +183,42 @@ async function handleDiagAi(request: Request, env: Env): Promise<Response> {
       inlineContext = false;
     }
     payload.contextCheck = { assistantFirst, inlineContext };
+  }
+  if (carrierCheck) {
+    // Round-trip probe for the hidden zero-width conversation carrier: does
+    // Telegram return the invisible characters inside the edited Message? Both
+    // the rich-markdown path and the plain-text path are measured.
+    const carrierChat = [...config.allowedChats][0];
+    const turns: [string, string][] = [
+      ["Câu hỏi kiểm tra một", "Trả lời kiểm tra một"],
+      ["Câu hỏi kiểm tra hai", "Trả lời kiểm tra hai"],
+    ];
+    const carrier = await encodeCarrier(turns);
+    if (!carrier || !carrierChat) {
+      payload.carrierRoundTrip = { ok: false, code: carrier ? "no_allowed_chat" : "carrier_encode_failed" };
+    } else {
+      const expected = carrier.length;
+      let probeId: number | undefined;
+      try {
+        probeId = await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, { chatId: carrierChat, threadId: null }, "TuiBot carrier diagnostic (auto-delete)").catch(() => undefined);
+        if (probeId === undefined) throw new OperationError("Telegram placeholder failed", "telegram_retryable", true);
+        const richEdited = await editTopicRichMessage(env.TELEGRAM_BOT_TOKEN, carrierChat, probeId, `TuiBot carrier rich diagnostic\n\n${carrier}`);
+        const richRaw = richMessageMarkdown(richEdited?.rich_message);
+        const richInvisible = extractCarrier(richRaw).carrier?.length ?? 0;
+        const decoded = await decodeCarrier(richRaw);
+        payload.carrierRoundTrip = { ok: richInvisible === expected, invisibleChars: richInvisible, expected };
+        payload.carrierDecodeRoundTrip = { ok: decoded?.length === turns.length && decoded[0]?.[1] === turns[0][1] };
+
+        const plainEdited = await editTopicMessage(env.TELEGRAM_BOT_TOKEN, carrierChat, probeId, `TuiBot carrier plain diagnostic\n\n${carrier}`);
+        const plainInvisible = extractCarrier(plainEdited?.text).carrier?.length ?? 0;
+        payload.carrierPlainRoundTrip = { ok: plainInvisible === expected, invisibleChars: plainInvisible, expected };
+      } catch (error) {
+        const code = error instanceof OperationError ? error.code : safePublicError(error);
+        payload.carrierRoundTrip = { ...(payload.carrierRoundTrip as Record<string, unknown> ?? {}), ok: false, code };
+      } finally {
+        if (probeId !== undefined) await deleteTopicMessage(env.TELEGRAM_BOT_TOKEN, carrierChat, probeId).catch(() => undefined);
+      }
+    }
   }
   if (send) {
     // Optional Telegram check: send a silent placeholder, edit it into the rich
