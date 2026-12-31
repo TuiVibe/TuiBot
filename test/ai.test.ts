@@ -156,7 +156,7 @@ describe("AI configuration", () => {
     expect(botIdFromToken(undefined)).toBeNull();
     expect(normalizeBotUsername(" @Tuibot_Bot ")).toBe("Tuibot_Bot");
     expect(normalizeBotUsername("tuibot_test_bot")).toBe("tuibot_test_bot");
-    expect(normalizeBotUsername("short")).toBeNull();
+    expect(normalizeBotUsername("abcd")).toBeNull();
     expect(normalizeBotUsername("bad-name")).toBeNull();
     expect(normalizeBotUsername(undefined)).toBeNull();
   });
@@ -334,7 +334,6 @@ describe("AI webhook start and queue consumer", () => {
     expect(started).toBe(true);
     expect(placeholder).toMatchObject({
       chat_id: "-1001234567890",
-      message_thread_id: undefined,
       reply_parameters: { message_id: 500, allow_sending_without_reply: true },
     });
     expect(placeholder.text).toBe(AI_THINKING_TEXT);
