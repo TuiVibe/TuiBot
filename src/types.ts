@@ -51,6 +51,14 @@ export interface AiJob {
   prompt: string;
   senderName?: string;
   replyContext?: string;
+  /**
+   * "message" when replyContext comes from any message other than the bot's
+   * own AI answer (another member's text/caption, another bot, a non-answer
+   * bot post); omitted / "bot_answer" keeps the legacy bot-answer context.
+   */
+  replyContextKind?: "bot_answer" | "message";
+  /** Display name of the replied message's sender when replyContextKind is "message". */
+  replyContextAuthor?: string;
   replyQuote?: string;
   /** Raw zero-width conversation-chain carrier read from the replied-to bot answer. */
   historyCarrier?: string;

@@ -179,16 +179,20 @@ export function quoteText(quote: TextQuote | undefined): string {
 }
 
 /**
- * Raw message body used to read the hidden conversation carrier back: rich
- * message blocks win over `text` (an edited placeholder can keep its old plain
- * `text` next to the rich content), then plain `text`, then the quote supplied
- * on the replying message. Zero-width characters are preserved here.
+ * Raw message body used for display/context (and to read the hidden
+ * conversation carrier back): rich message blocks win over `text` (an edited
+ * placeholder can keep its old plain `text` next to the rich content), then
+ * plain `text`, then `caption` (another member's photo/video post), then the
+ * quote supplied on the replying message. Zero-width characters are preserved
+ * here.
  */
 export function messageBodyTextRaw(message: TelegramMessage, quote?: TextQuote): string {
   const rich = richMessageMarkdown(message.rich_message);
   if (rich) return rich;
   const text = message.text?.trim();
   if (text) return text;
+  const caption = message.caption?.trim();
+  if (caption) return caption;
   return quoteText(quote);
 }
 

@@ -1030,6 +1030,68 @@ describe("AI chat webhook triggers", () => {
     expect(queuedAiJobs()).toHaveLength(2);
   });
 
+  it("queues the replied-to member message (text or caption) as quoted context when the bot is @mentioned", async () => {
+    captureSendMessage();
+    const update = groupUpdate(504_710, 111);
+    update.message.text = "@tuibot_test_bot Dịch đoạn văn trên";
+    Object.assign(update.message, {
+      reply_to_message: {
+        message_id: 660,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 555, is_bot: false, first_name: "Bình", last_name: "Nguyễn" },
+        text: "The quick brown fox jumps over the lazy dog.",
+      },
+    });
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedAiJobs()[0]).toMatchObject({
+      prompt: "Dịch đoạn văn trên",
+      replyContext: "The quick brown fox jumps over the lazy dog.",
+      replyContextKind: "message",
+      replyContextAuthor: "Bình Nguyễn",
+    });
+    expect(queuedAiJobs()[0]!.historyCarrier).toBeUndefined();
+
+    // A photo post with a caption by another member: the caption is the text context, the photo goes to vision.
+    const photoPost = groupUpdate(504_711, 111);
+    photoPost.message.text = "@tuibot_test_bot Phân tích bức ảnh này";
+    Object.assign(photoPost.message, {
+      reply_to_message: {
+        message_id: 661,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 555, is_bot: false, first_name: "Bình" },
+        caption: "Ảnh chụp hoàng hôn ở Đà Nẵng",
+        photo: [{ file_id: "member-post-photo-001", width: 1280, height: 960, file_size: 300_000 }],
+      },
+    });
+    await callWebhook(photoPost);
+    expect(queuedAiJobs()).toHaveLength(2);
+    expect(queuedAiJobs()[1]).toMatchObject({
+      prompt: "Phân tích bức ảnh này",
+      replyContext: "Ảnh chụp hoàng hôn ở Đà Nẵng",
+      replyContextKind: "message",
+      replyContextAuthor: "Bình",
+      imageFileIds: ["member-post-photo-001"],
+    });
+
+    // Replying to another member's message WITHOUT addressing the bot still stays silent.
+    const silent = groupUpdate(504_712, 111);
+    silent.message.text = "hay quá";
+    Object.assign(silent.message, {
+      reply_to_message: {
+        message_id: 662,
+        date: 1_767_000_000,
+        chat: { id: Number(PRIVATE_CHAT_ID), type: "supergroup" },
+        from: { id: 555, is_bot: false },
+        text: "Hello",
+      },
+    });
+    await callWebhook(silent);
+    expect(queuedAiJobs()).toHaveLength(2);
+  });
+
   it("queues both the new photo and the replied-to photo when a member replies with a photo and a bot request", async () => {
     const update = groupUpdate(504_704, 110);
     Object.assign(update.message, {

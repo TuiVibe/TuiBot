@@ -313,6 +313,7 @@ export interface TelegramUser {
   is_bot?: boolean;
   first_name?: string;
   last_name?: string;
+  username?: string;
 }
 
 export interface TelegramChat {
@@ -405,7 +406,7 @@ export interface TelegramMessage {
   rich_message?: RichMessage;
   chat: TelegramChat;
   from?: TelegramUser;
-  sender_chat?: { id: number; type: string };
+  sender_chat?: { id: number; type: string; title?: string; username?: string };
 }
 
 export interface TelegramUpdate {
