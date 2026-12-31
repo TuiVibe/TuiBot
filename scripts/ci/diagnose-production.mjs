@@ -12,7 +12,7 @@ console.log(JSON.stringify({
     can_read_all_group_messages: bot.can_read_all_group_messages ?? null,
   },
   webhook: {
-    url: webhook.url ?? null,
+    url_configured: typeof webhook.url === "string" && webhook.url.length > 0,
     pending_update_count: webhook.pending_update_count ?? null,
     last_error_date: webhook.last_error_date ?? null,
     last_error_category: errorCategory(webhook.last_error_message),

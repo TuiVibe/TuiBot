@@ -2,7 +2,7 @@ import { cloudflareApi, setOutput, required } from './lib.mjs';
 
 const origin = await workerOrigin();
 setOutput('worker-origin', origin);
-console.log(`Verified Worker origin: ${origin}`);
+console.log('Worker origin resolved and validated.');
 
 export async function workerOrigin() {
   if (process.env.CLOUDFLARE_WORKER_URL) {

@@ -15,7 +15,7 @@ if (info.url !== url || !Array.isArray(info.allowed_updates) || info.allowed_upd
   throw new Error('Telegram webhook verification does not match the verified Worker origin and allowed update type');
 }
 setOutput('webhook-url', url);
-console.log(`Telegram webhook is live at ${url}; pending updates: ${info.pending_update_count ?? 'not reported'}.`);
+console.log(`Telegram webhook is live; pending updates: ${info.pending_update_count ?? 'not reported'}.`);
 console.log(`Last webhook error reported by Telegram: ${info.last_error_message ? 'present; inspect getWebhookInfo from an approved admin workflow' : 'none'}.`);
 
 async function callIdempotentTelegram(method, body) {

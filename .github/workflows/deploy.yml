@@ -156,4 +156,4 @@ jobs:
       - name: Publish verified backend to the step summary
         shell: bash
         run: |
-          printf 'Live bot backend: %s\n' "${{ steps.webhook.outputs.webhook-url }}" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Live bot backend verified; Telegram webhook registered for the resolved origin.\n' >> "$GITHUB_STEP_SUMMARY"

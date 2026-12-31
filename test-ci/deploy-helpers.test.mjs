@@ -297,8 +297,11 @@ test("diagnose resolves the Worker origin from the workflow instead of defaultin
   assert.equal(result.status, 1);
   assert.match(result.stdout + result.stderr, /missing_or_invalid_worker_origin/);
   const diagnose = readFileSync(join(root, ".github/workflows/diagnose.yml"), "utf8");
+  const diagnoseWorker = readFileSync(join(root, "scripts/ci/diagnose-worker.mjs"), "utf8");
   assert.match(diagnose, /DIAGNOSE_WORKER_ORIGIN: \$\{\{ steps\.origin\.outputs\.worker-origin \}\}/);
-  assert.doesNotMatch(diagnose + readFileSync(join(root, "scripts/ci/diagnose-worker.mjs"), "utf8"), /tui-bot\.example\.workers\.dev/);
+  // No hardcoded deployment hostname anywhere: the origin must come from the workflow step.
+  assert.doesNotMatch(diagnose, /tui-bot\.[a-z0-9-]+\.workers\.dev/);
+  assert.doesNotMatch(diagnoseWorker, /workers\.dev/);
 });
 
 test("Dependabot version updates stay weekly on Saturday", () => {
