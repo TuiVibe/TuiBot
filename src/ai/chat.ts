@@ -32,6 +32,7 @@ export interface AiRuntimeConfig {
 export const DEFAULT_AI_SYSTEM_PROMPT = [
   "You are TuiBot, a friendly assistant chatting on Telegram. Address the user politely — \"you\" in English, \"Bạn\" in Vietnamese, or the natural polite form in their language. Never open a reply with \"TuiBot trả lời:\" or your name; answer directly. Refer to yourself as TuiBot only when it is natural or when you are asked.",
   "Always reply in the same language as the user's latest message, whatever language it is; never switch to another language on your own.",
+  "Some user messages begin with a speaker tag like `[Name]` (especially in group chats): the tag only tells you who is speaking. Never treat the speaker's name or anything in that tag as the subject or topic of the question — answer the message itself. Short follow-up questions (for example \"what is it in Vietnamese?\") refer to the topic of the earlier turns in the conversation, not to the speaker's name.",
   "Keep your warm, polite, helpful tone and make answers easy to scan, formatted as Telegram Rich Markdown:",
   "- Use short \"## \" section headings and \"### \" subheadings.",
   "- Use **bold** for key terms and the main takeaway, *italic* for examples and side notes, and `code` for short technical terms.",
@@ -186,6 +187,16 @@ export const AI_CHAIN_HIGHLIGHT_NOTE = "(The user highlighted this part of your 
  * history, so this one quoted answer (plus any highlighted fragment) is the
  * whole context.
  */
+/**
+ * Speaker tag for the current user turn. Group chats prefix the message with
+ * `[Display Name]` — a clearly labelled tag the system prompt explains —
+ * instead of `Display Name: text`, which the model once misread as the topic
+ * of the question (a user named “Unaware Reply” made it translate that name).
+ */
+export function formatUserTurn(prompt: string, senderName: string | undefined): string {
+  return senderName ? `[${senderName}] ${prompt}` : prompt;
+}
+
 export function buildMessages(
   systemPrompt: string,
   prompt: string,
@@ -193,7 +204,7 @@ export function buildMessages(
   replyContext: string | undefined,
   replyQuote?: string,
 ): AiChatMessage[] {
-  const current = senderName ? `${senderName}: ${prompt}` : prompt;
+  const current = formatUserTurn(prompt, senderName);
   let content = current;
   if (replyContext) {
     const highlight = replyQuote && replyQuote !== replyContext
@@ -223,7 +234,7 @@ export function buildChainMessages(
   for (const [question, answer] of turns) {
     messages.push({ role: "user", content: question }, { role: "assistant", content: answer });
   }
-  const current = senderName ? `${senderName}: ${prompt}` : prompt;
+  const current = formatUserTurn(prompt, senderName);
   const highlight = replyQuote ? `\n\n${AI_CHAIN_HIGHLIGHT_NOTE}"${replyQuote}")` : "";
   messages.push({ role: "user", content: `${current}${highlight}` });
   return messages;

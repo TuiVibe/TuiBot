@@ -90,6 +90,10 @@ describe("Default AI system prompt", () => {
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("strictly confidential");
     // Rich Telegram design: headings, bold/italic, blockquote, tables, bullets, emoji; keep the friendly tone.
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("friendly assistant");
+    // Speaker tags `[Name]` only identify the speaker, never the topic of the question.
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("speaker tag like `[Name]`");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("Never treat the speaker's name");
+    expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("refer to the topic of the earlier turns");
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("warm, polite, helpful tone");
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("Telegram Rich Markdown");
     expect(DEFAULT_AI_SYSTEM_PROMPT).toContain("## ");
@@ -393,7 +397,7 @@ describe("AI trigger detection", () => {
       { role: "system", content: "sys" },
       {
         role: "user",
-        content: `${AI_INLINE_CONTEXT_HEADER}\n"""\ncâu trả lời trước\n"""\n\n${AI_INLINE_PROMPT_HEADER}\nAn: câu hỏi`,
+        content: `${AI_INLINE_CONTEXT_HEADER}\n"""\ncâu trả lời trước\n"""\n\n${AI_INLINE_PROMPT_HEADER}\n[An] câu hỏi`,
       },
     ]);
     expect(buildMessages("sys", "câu hỏi", undefined, undefined)).toEqual([
@@ -411,7 +415,7 @@ describe("AI trigger detection", () => {
     const highlighted = buildMessages("sys", "Cái này là gì?", "An", "## Đo lường\n\n3.75 grams là một chỉ.", "3.75 grams");
     expect(highlighted[1]!.content).toContain(`${AI_INLINE_CONTEXT_HEADER}\n"""\n## Đo lường\n\n3.75 grams là một chỉ.\n"""`);
     expect(highlighted[1]!.content).toContain(`The user highlighted this part of your previous answer (the text they quoted):\n"3.75 grams"`);
-    expect(highlighted[1]!.content).toContain("New message from the user:\nAn: Cái này là gì?");
+    expect(highlighted[1]!.content).toContain("New message from the user:\n[An] Cái này là gì?");
     // When the quoted text equals the whole context, it is not repeated.
     const identical = buildMessages("sys", "hỏi", undefined, "cùng nội dung", "cùng nội dung");
     expect(identical[1]!.content).not.toContain("highlighted");
@@ -666,7 +670,7 @@ describe("AI webhook start and queue consumer", () => {
     expect(apiMessages[1]!.content).toBe("Hôm nay thế nào?");
     expect(apiMessages[2]!.content).toBe("Hôm nay nắng.");
     expect(apiMessages[3]!.content).toBe("Thế còn Hà Nội?");
-    expect(apiMessages[5]!.content).toBe("An: Thế còn Huế?");
+    expect(apiMessages[5]!.content).toBe("[An] Thế còn Huế?");
     const { carrier, clean } = extractCarrier(String(edited.rich_message.markdown));
     expect(clean).toBe("Huế cũng nắng.");
     expect(await decodeCarrier(carrier)).toEqual([
@@ -693,7 +697,7 @@ describe("AI webhook start and queue consumer", () => {
     await handleAiJob(testEnv, runtimeConfig(testEnv).ai, aiJob({ prompt: "Còn Huế?", historyCarrier: corrupt, replyContext: "Hà Nội mưa." }));
     expect(apiMessages.map((item) => item.role)).toEqual(["system", "user"]);
     expect(apiMessages[1]!.content).toContain("Hà Nội mưa.");
-    expect(apiMessages[1]!.content).toContain("An: Còn Huế?");
+    expect(apiMessages[1]!.content).toContain("[An] Còn Huế?");
     expect((await decodeCarrier(extractCarrier(String(edited.rich_message.markdown)).carrier))?.length).toBe(1);
   });
 

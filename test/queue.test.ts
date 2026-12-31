@@ -153,7 +153,7 @@ describe("Queue AI chat job handling", () => {
     expect(apiPayloads[1]!.map((item) => item.role)).toEqual(["system", "user", "assistant", "user"]);
     expect(apiPayloads[1]![1]!.content).toBe("Hôm nay thế nào?");
     expect(apiPayloads[1]![2]!.content).toBe("Hôm nay nắng 30 độ.");
-    expect(apiPayloads[1]![3]!.content).toBe("An: Thế còn Huế?");
+    expect(apiPayloads[1]![3]!.content).toBe("[An] Thế còn Huế?");
     const { clean } = extractCarrier(markdowns[1]!);
     expect(clean).toBe("Huế cũng nắng.");
     expect(await decodeCarrier(extractCarrier(markdowns[1]!).carrier)).toEqual([
