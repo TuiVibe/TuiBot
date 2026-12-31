@@ -4,7 +4,7 @@ Use a disposable Telegram **forum** group. CI's Queue/HTTP calls are simulated o
 
 - [ ] The required GitHub secrets (including `ALLOWED_CHAT_IDS`; optional `CLOUDFLARE_WORKER_URL` when a custom origin is used) were entered through GitHub UI, without credential leakage in logs.
 - [ ] Repository variables keep `ALLOW_PARTIAL=false` and `BROWSER_ENABLED=false`.
-- [ ] Protected manual **Build and deploy production** run with `provision=true` completed after required reviewer approval.
+- [ ] Protected **Build and deploy production** run completed after required reviewer approval; missing reserved Queue resources were created automatically (or existing ones reused).
 - [ ] Re-running that workflow finds the same Queue IDs and does not duplicate resources.
 - [ ] `validate.yml` is gone; the `validate` job runs inside `deploy.yml` for pushes and PRs, and `production` runs only from `main`.
 - [ ] Jobs are skipped on forks (`github.repository == 'TuiVibe/TuiBot'`); Dependabot updates are enabled only on `TuiVibe/TuiBot` and scheduled weekly on Saturday (Asia/Ho_Chi_Minh).

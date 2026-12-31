@@ -67,18 +67,17 @@ Giữ repository variables `ALLOW_PARTIAL=false` và `BROWSER_ENABLED=false` (Se
 
 Không có bước build/deploy local. Push code đã review lên **`main`** và thao tác hoàn toàn trên GitHub Actions (hoặc `gh` CLI). Workflow duy nhất `.github/workflows/deploy.yml` (**Build and deploy production**) chứa cả job `validate` và job `production`. Các job chỉ chạy khi `github.repository == 'TuiVibe/TuiBot'`, nên fork bị bỏ qua.
 
-### Deploy lần đầu (tạo tài nguyên còn thiếu nếu cần)
+### Deploy lần đầu (Queue được tạo tự động)
 
 1. Push code lên `main`; workflow **Build and deploy production** chạy job `validate` trước (packages ghim phiên bản, typecheck TypeScript, Workers Vitest, rehearsal workflow, Wrangler dry-run; test hoàn toàn mock network, không cần secret production).
-2. Vào **Actions → Build and deploy production → Run workflow** trên `main`, giữ bật `provision` (`true`, mặc định), rồi chạy. Lần chạy thủ công này là deploy đầu tiên: nó có thể tạo các Queue dự phòng còn thiếu (`tui-bot-jobs`, `tui-bot-dlq`). Deploy do push chỉ dùng tài nguyên đã tồn tại. Bằng CLI: `gh workflow run deploy.yml -f provision=true`.
-3. Mở run và **approve environment `production`** khi được yêu cầu.
-4. Pipeline kiểm tra định dạng secret và xác thực bot bằng `getMe`, tìm/tạo `tui-bot-jobs` và `tui-bot-dlq`, sinh `wrangler.generated.json`, upload Worker version chưa live kèm secrets, kích hoạt đúng version đó 100%, deploy route workers.dev, kiểm tra `/healthz`, đăng ký `https://…/telegram/webhook` với `allowed_updates=["message"]` rồi kiểm tra `getWebhookInfo`.
-5. Khi workflow xanh, post một link công khai được hỗ trợ trong group forum thuộc allowlist: bot phải hiện placeholder rồi gửi media vào đúng topic, reply đúng comment, xoá placeholder.
+2. Job `production` dừng ở cổng duyệt **`production`**. Mở run và **approve deploy** khi được yêu cầu.
+3. Pipeline kiểm tra định dạng secret và xác thực bot bằng `getMe`, **tự động tạo Queue dự phòng còn thiếu** (`tui-bot-jobs`, `tui-bot-dlq`) hoặc dùng lại Queue đã có, sinh `wrangler.generated.json`, upload Worker version chưa live kèm secrets, kích hoạt đúng version đó 100%, deploy route workers.dev, kiểm tra `/healthz`, đăng ký `https://…/telegram/webhook` với `allowed_updates=["message"]` rồi kiểm tra `getWebhookInfo`.
+4. Khi workflow xanh, post một link công khai được hỗ trợ trong group forum thuộc allowlist: bot phải hiện placeholder rồi gửi media vào đúng topic, reply đúng comment, xoá placeholder.
 
 ### Cập nhật và deploy lại
 
-- Push thay đổi đã review lên **`main`**: workflow **Build and deploy production** chạy job `validate`, sau đó job `production` tự chạy và chờ duyệt `production`. Khi trigger bằng push, workflow chỉ dùng Queue đã tồn tại. Pull request chỉ chạy job `validate`.
-- Deploy lại không cần đổi code: **Actions → Build and deploy production → Run workflow** trên `main` (chỉ bật `provision` khi cần tạo Queue dự phòng còn thiếu; tắt đi thì chỉ tìm tài nguyên đã có), rồi approve.
+- Push thay đổi đã review lên **`main`**: workflow **Build and deploy production** chạy job `validate`, sau đó job `production` tự chạy và chờ duyệt `production`. Queue dự phòng còn thiếu được tạo tự động sau khi approve; Queue đã có được dùng lại. Pull request chỉ chạy job `validate`.
+- Deploy lại không cần đổi code: **Actions → Build and deploy production → Run workflow** trên `main` (không cần nhập thêm input), rồi approve.
 - Các lần deploy production được xếp hàng (`concurrency: tuibot-production`), không bị cancel giữa chừng; validate cho PR dùng nhóm riêng `tuibot-pr-*`. Action bên thứ ba đều ghim commit SHA. Dependabot kiểm tra cập nhật **hằng tuần vào thứ Bảy** (Asia/Ho_Chi_Minh) và chỉ dành cho repo gốc `TuiVibe/TuiBot` — không bật Dependabot trên fork.
 
 ## Kiểm tra, vận hành và xử lý sự cố

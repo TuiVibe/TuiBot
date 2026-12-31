@@ -18,7 +18,7 @@ const secretsForTest = {
   ALLOWED_CHAT_IDS: "-1001234567890",
 };
 
-function validation(provision, missingIds = false, invalidId = false) {
+function validation({ missingIds = false, invalidId = false } = {}) {
   const output = execFileSync(process.execPath, ["scripts/ci/validate-setup.mjs"], {
     cwd: root,
     encoding: "utf8",
@@ -28,9 +28,8 @@ function validation(provision, missingIds = false, invalidId = false) {
       ...secretsForTest,
       BROWSER_ENABLED: "false",
       ALLOW_PARTIAL: "false",
-      PROVISION: provision ? "true" : "false",
-      JOBS_QUEUE_ID: invalidId ? "not-a-cloudflare-id" : provision || missingIds ? "" : jobsId,
-      DLQ_QUEUE_ID: provision || missingIds ? "" : dlqId,
+      JOBS_QUEUE_ID: invalidId ? "not-a-cloudflare-id" : missingIds ? "" : jobsId,
+      DLQ_QUEUE_ID: missingIds ? "" : dlqId,
       GITHUB_ENV: "",
       GITHUB_OUTPUT: "",
     },
@@ -58,13 +57,13 @@ test("ALLOWED_CHAT_IDS accepts multiple comma-separated group IDs", async () => 
 });
 
 test("resource IDs can be discovered without cached GitHub variables", () => {
-  assert.doesNotThrow(() => validation(true));
-  assert.doesNotThrow(() => validation(false));
+  assert.doesNotThrow(() => validation());
+  assert.doesNotThrow(() => validation({ missingIds: true }));
 });
 
 test("missing resource cache is allowed but an invalid configured ID is rejected", () => {
-  assert.doesNotThrow(() => validation(false, true));
-  assert.throws(() => validation(false, false, true), /JOBS_QUEUE_ID has an invalid Cloudflare resource identifier/);
+  assert.doesNotThrow(() => validation({ missingIds: true }));
+  assert.throws(() => validation({ invalidId: true }), /JOBS_QUEUE_ID has an invalid Cloudflare resource identifier/);
 });
 
 test("generated Wrangler config has queues but no D1 binding", () => {
@@ -111,7 +110,7 @@ function fakeEnvironment() {
   };
 }
 
-test("resource creation writes IDs to the next job and never hits real APIs", async () => {
+test("missing reserved queues are created automatically (no provision input)", async () => {
   const fixture = fakeEnvironment();
   const requests = [];
   try {
@@ -129,7 +128,9 @@ test("resource creation writes IDs to the next job and never hits real APIs", as
       }
       throw new Error(`Unexpected mocked Cloudflare request: ${method} ${target.pathname}`);
     };
-    process.argv = [process.execPath, "cloudflare-resources.mjs", "--setup"];
+    // The workflow runs the script without any flag: creation is automatic and
+    // still gated by the protected production environment in deploy.yml.
+    process.argv = [process.execPath, "cloudflare-resources.mjs"];
     await import("../scripts/ci/cloudflare-resources.mjs?test-first-provision");
 
     assert.equal(requests.filter((entry) => entry.hostname === "api.cloudflare.com" && entry.method === "POST").length, 2);
@@ -138,6 +139,26 @@ test("resource creation writes IDs to the next job and never hits real APIs", as
     assert.match(handoff, new RegExp(`JOBS_QUEUE_ID=${jobsId}`));
     assert.match(handoff, new RegExp(`DLQ_QUEUE_ID=${dlqId}`));
     assert.ok(requests.every((entry) => entry.hostname === "api.cloudflare.com"));
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("a configured Queue ID that does not exist is never silently replaced", async () => {
+  const fixture = fakeEnvironment();
+  const requests = [];
+  try {
+    process.env.JOBS_QUEUE_ID = "dddddddddddddddddddddddddddddddd";
+    globalThis.fetch = async (url, init = {}) => {
+      const target = new URL(url);
+      const method = init.method || "GET";
+      requests.push(method);
+      if (method === "GET") return Response.json({ success: true, result: [] });
+      throw new Error("Unexpected Cloudflare create request");
+    };
+    process.argv = [process.execPath, "cloudflare-resources.mjs"];
+    await assert.rejects(() => import("../scripts/ci/cloudflare-resources.mjs?test-configured-missing"), /was not found|does not match/);
+    assert.equal(requests.includes("POST"), false);
   } finally {
     fixture.cleanup();
   }
