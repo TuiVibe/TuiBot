@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mapLimit } from "../src/lib/concurrency.ts";
 import { hostInSet, hostIs, normalizeHost } from "../src/lib/host.ts";
+import { cleanCaptionText, cleanText } from "../src/lib/text.ts";
 import { contentTypeOf } from "../src/lib/util.ts";
 
 describe("Shared library helpers", () => {
@@ -30,5 +31,14 @@ describe("Shared library helpers", () => {
   it("normalizes content types without parameters", () => {
     expect(contentTypeOf(new Response(null, { headers: { "content-type": "Image/JPEG; charset=utf-8" } }))).toBe("image/jpeg");
     expect(contentTypeOf(new Response(null))).toBe("");
+  });
+
+  it("strips object replacement placeholders (U+FFFC) that Telegram renders as boxed OBJ", () => {
+    const raw = "Line one.\uFFFC\n\nLine two with \uFFFC an inline object.\n\nLine three\uFEFF.";
+    expect(cleanText(raw)).toBe("Line one.\n\nLine two with an inline object.\n\nLine three.");
+    expect(cleanText("no placeholders here")).toBe("no placeholders here");
+    expect(cleanText("  spaces \t around \uFFFC\t stay tidy  ")).toBe("spaces around stay tidy");
+    expect(cleanCaptionText("\uFFFC\uFFFC")).toBeUndefined();
+    expect(cleanText("a\uFFFD\uFFFCb")).toBe("ab");
   });
 });

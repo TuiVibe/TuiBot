@@ -1,7 +1,18 @@
+/**
+ * Characters that stand for an inline object Facebook/Threads stripped from the
+ * text (U+FFFC OBJECT REPLACEMENT CHARACTER) or invisible placeholders
+ * (U+FEFF, U+FFFD). Telegram renders U+FFFC as a boxed "OBJ" glyph, so they
+ * are removed; runs of spaces/tabs left behind are collapsed to one space
+ * (newlines are kept).
+ */
+const OBJECT_PLACEHOLDERS = /[\uFFFC\uFEFF\uFFFD]/g;
+
 /** Normalize caption/post text while keeping line breaks readable. */
 export function cleanText(value: string | undefined): string {
   return (value || "")
     .replaceAll("\r", "")
+    .replace(OBJECT_PLACEHOLDERS, "")
+    .replace(/[ \t]{2,}/g, " ")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

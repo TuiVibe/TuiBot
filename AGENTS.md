@@ -41,7 +41,7 @@ Do not duplicate these behaviors — import from the canonical module:
 | Parse Open Graph `<meta>` tags / HTML entities | `parseOpenGraph`, `firstMeta`, `metaDimension`, `decodeHtmlEntities`, `attribute` in `src/lib/html.ts` |
 | Collect OG video/image values across keys | `ogVideoValues`, `ogImageValues`, `collectMeta` in `src/sources/metadata.ts` |
 | Extract embedded JSON from HTML, check objects | `balancedObject`, `jsonStringLiteral`, `isObject`, `positiveInt` in `src/lib/json.ts` |
-| Clean text/captions, strip stats lines, detect unavailable notices | `cleanText`, `cleanCaptionText`, `stripLeadingStats`, `stripTrailingStats`, `isUnavailableNotice`, `isInstagramUnavailable`, `stripSuffix` in `src/lib/text.ts` |
+| Clean text/captions, strip stats lines, detect unavailable notices | `cleanText`, `cleanCaptionText`, `stripLeadingStats`, `stripTrailingStats`, `isUnavailableNotice`, `isInstagramUnavailable`, `stripSuffix` in `src/lib/text.ts` (`cleanText` also drops U+FFFC object-replacement placeholders Facebook/Threads put where an inline object was — Telegram renders U+FFFC as boxed “OBJ”; never bypass `cleanText` for post text) |
 | Hostname matching | `normalizeHost`, `hostIs`, `hostInSet` in `src/lib/host.ts` |
 | Run independent work with bounded concurrency, preserving order | `mapLimit` in `src/lib/concurrency.ts` |
 | Validate platform media CDN URLs | `validateMediaUrl` / `validate*MediaUrl` in `src/sources/media-url.ts` |
