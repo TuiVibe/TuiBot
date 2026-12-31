@@ -103,4 +103,4 @@ Xem [AGENTS.md › Verify, operate and troubleshoot](../AGENTS.md#verify-operate
 
 ## Giấy phép
 
-Giấy phép GNU GPL trong repo áp dụng cho dự án. Các dịch vụ công khai bên thứ ba (Facebed, OGInstagram, InstagramFix, FzThreads, ViewThreads, FxTikTok, EmbedEZ, FxEmbed) được dùng qua giao thức HTTP/embed công khai, không copy mã vào Worker.
+Giấy phép GNU GPL trong repo áp dụng cho dự án. Các dịch vụ công khai bên thứ ba (Facebed, OGInstagram, InstagramFix, toinstagram, FzThreads, ViewThreads, FxTikTok, EmbedEZ, FxEmbed) được dùng qua giao thức HTTP/embed công khai, không copy mã vào Worker.

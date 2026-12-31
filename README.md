@@ -103,4 +103,4 @@ See [AGENTS.md › Verify, operate and troubleshoot](AGENTS.md#verify-operate-an
 
 ## License
 
-The GNU GPL license in this repository applies. Third-party public resolvers (Facebed, OGInstagram, InstagramFix, FzThreads, ViewThreads, FxTikTok, EmbedEZ, FxEmbed) are used over their public HTTP/embed protocols, not copied into this Worker.
+The GNU GPL license in this repository applies. Third-party public resolvers (Facebed, OGInstagram, InstagramFix, toinstagram, FzThreads, ViewThreads, FxTikTok, EmbedEZ, FxEmbed) are used over their public HTTP/embed protocols, not copied into this Worker.

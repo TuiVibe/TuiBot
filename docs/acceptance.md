@@ -16,7 +16,7 @@ Use a disposable Telegram **forum** group. CI's Queue/HTTP calls are simulated o
 
 ## Two example links
 
-Use live tests manually/infrequently, without abusing Facebed, OGInstagram, InstagramFix, FzThreads, ViewThreads, FxTikTok or EmbedEZ's free shared services.
+Use live tests manually/infrequently, without abusing Facebed, OGInstagram, InstagramFix, toinstagram, FzThreads, ViewThreads, FxTikTok or EmbedEZ's free shared services.
 
 ### Photos
 
@@ -47,7 +47,7 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 
 ## Instagram, Threads, TikTok and X/Twitter
 
-- [ ] Post a public Instagram single-photo post, carousel and reel. Confirm the direct public HTML is tried first and used for a confirmed single FEED photo; `CAROUSEL_ITEM`/`CLIPS` previews fall back to OGInstagram (caption/stats cleaned), and InstagramFix is used only as the next fallback (an unavailable/private link or a reel whose video is not exposed produces a clear error rather than sending a thumbnail as a video).
+- [ ] Post a public Instagram single-photo post, carousel and reel. Confirm the direct public HTML is tried first and used for a confirmed single FEED photo; `CAROUSEL_ITEM`/`CLIPS` previews fall back to the embed page, then toinstagram (InstaFix: `/images/<code>/<n>` — no media when it redirects back to Instagram), then OGInstagram (caption/stats cleaned), and InstagramFix last (an unavailable/private link or a reel whose video is not exposed produces a clear error rather than sending a thumbnail as a video). A login-restricted reel reports `❌ Không tải được nội dung.` + access-denied reason; the bot never uses cookies or a login session.
 - [ ] Post public Threads photo, video and mixed video galleries. Confirm direct Threads JSON (`data.media`) is preferred and FzThreads (`fzthreads.com`, then `l.fzthreads.com`) / ViewThreads are fallbacks; media order is preserved, stats are removed from captions, and both videos in a gallery are sent.
 - [ ] Post a public TikTok video and a public TikTok photo slideshow. Confirm FxTikTok (`tnktok.com`) is preferred and EmbedEZ (`tiktokez.com`) is fallback; confirm MP4 playback and every slideshow image.
 - [ ] Post a public X/Twitter photo tweet and a public video tweet. Confirm media publishes into the original topic, captions include author/text/source link where available, and the video is the highest compatible MP4 rendition. Confirm resolver order: a single-photo post is resolved by the direct public x.com crawler page, multi-photo/video posts fall through to FxEmbed, and an age-restricted (sensitive media) post that FxEmbed tombstones still resolves through vxTwitter (or reports `access_denied` if every resolver fails).
@@ -86,5 +86,5 @@ Post `https://www.facebook.com/share/r/1DemoFbReel/` in topic B.
 - [ ] `TELEGRAM_BOT_USERNAME` appears in the Worker version vars from `getMe` (not typed as a secret) and @mention detection works without extra setup.
 - [ ] Review requests/day, reported invocation CPU time, 128 MiB memory behavior and subrequests for supported examples on Cloudflare Free.
 - [ ] Review Queue operations including retries and dead letters against daily quotas; there are no D1 rows or migrations.
-- [ ] Rate limits and Facebed/direct Facebook/OGInstagram/InstagramFix/FzThreads/ViewThreads/FxTikTok/EmbedEZ/FxEmbed/vxTwitter/direct X uptime issues are logged only with safe error codes, not signed media URLs or tokens.
+- [ ] Rate limits and Facebed/direct Facebook/OGInstagram/InstagramFix/toinstagram/FzThreads/ViewThreads/FxTikTok/EmbedEZ/FxEmbed/vxTwitter/direct X uptime issues are logged only with safe error codes, not signed media URLs or tokens.
 - [ ] Only after these checks should `ALLOWED_CHAT_IDS` be expanded to regular groups (comma-separated negative group IDs, e.g. `-1001234567890,-1009876543210`, 1–200 entries).

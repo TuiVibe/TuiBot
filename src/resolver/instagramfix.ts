@@ -27,9 +27,9 @@ export async function resolveInstagramfix(
     return pageResult;
   }
 
-  const direct = await resolveDirectMedia(link, base, timeoutMs);
+  const direct = await enumerateInstaFixMedia(link, base, timeoutMs);
   if (direct) {
-    return { ...direct, author: pageResult?.author, description: pageResult?.description };
+    return { ...direct, link, author: pageResult?.author, description: pageResult?.description };
   }
   if (pageResult) {
     throw new OperationError("InstagramFix did not expose the reel video", "access_denied", false);
@@ -69,7 +69,17 @@ async function resolveFromPage(link: SourceLink, base: URL, timeoutMs: number): 
   return { link, media, completeness: "complete", author, description };
 }
 
-async function resolveDirectMedia(link: SourceLink, base: URL, timeoutMs: number): Promise<ResolvedPost | null> {
+/**
+ * Enumerate media through the InstaFix-compatible `/images/<code>/<n>`
+ * endpoint (1-based; each entry redirects to the Instagram CDN). Shared by
+ * InstagramFix and toinstagram, which speak the same protocol. Returns null
+ * when the link is not a post/reel or the endpoint exposes nothing.
+ */
+export async function enumerateInstaFixMedia(
+  link: SourceLink,
+  base: URL,
+  timeoutMs: number,
+): Promise<{ media: MediaCandidate[]; completeness: "complete" | "truncated" } | null> {
   if (link.kind === "story") return null;
   const canonical = new URL(link.canonicalUrl);
   const code = canonical.pathname.match(/\/(?:p|reel)\/([A-Za-z0-9_-]+)/)?.[1];
@@ -95,7 +105,6 @@ async function resolveDirectMedia(link: SourceLink, base: URL, timeoutMs: number
   }
   if (!media.length) return null;
   return {
-    link,
     media,
     completeness: link.kind !== "reel" && media.length >= limit ? "truncated" : "complete",
   };

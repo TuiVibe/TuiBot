@@ -5,6 +5,7 @@ import { resolveFacebookDirect } from "./facebook-direct.ts";
 import { resolveInstagramDirect } from "./instagram-direct.ts";
 import { resolveInstagramEmbed } from "./instagram-embed.ts";
 import { resolveInstagramfix } from "./instagramfix.ts";
+import { resolveToInstagram } from "./toinstagram.ts";
 import { resolveOgInstagram } from "./oginstagram.ts";
 import { resolveInstagramShareLink } from "./instagram-share.ts";
 import { resolveThreadsDirect } from "./threads-direct.ts";
@@ -43,6 +44,7 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string, trace
     return resolveWithFallback([
       { name: "instagram_direct", run: () => resolveInstagramDirect(instagram) },
       { name: "instagram_embed", run: () => resolveInstagramEmbed(instagram) },
+      { name: "toinstagram", run: () => resolveToInstagram(instagram) },
       { name: "oginstagram", run: () => resolveOgInstagram(instagram) },
       { name: "instagramfix", run: () => resolveInstagramfix(instagram) },
     ], trace);

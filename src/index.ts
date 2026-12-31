@@ -432,6 +432,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "instagram.com", "www.instagram.com", "m.instagram.com",
   "oginstagram.com", "www.oginstagram.com",
   "instagramfix.com", "www.instagramfix.com",
+  "toinstagram.com", "www.toinstagram.com", "d.toinstagram.com",
   "ddinstagram.com", "www.ddinstagram.com", "kkinstagram.com",
   "facebook.com", "www.facebook.com", "facebed.com",
   "threads.com", "www.threads.com", "fzthreads.com", "viewthreads.com",

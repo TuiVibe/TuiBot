@@ -24,6 +24,8 @@ describe("Resolver and source quality policy", () => {
     expect(() => validateFacebookMediaUrl("http://scontent.xx.fbcdn.net/video.mp4")).toThrow();
     expect(validateFacebookMediaUrl("https://scontent.xx.fbcdn.net/video.mp4?token=valid").hostname).toBe("scontent.xx.fbcdn.net");
     expect(validateMediaUrl("instagram", "https://instagramfix.com/images/ABC/1").hostname).toBe("instagramfix.com");
+    expect(validateMediaUrl("instagram", "https://toinstagram.com/images/ABC/1").hostname).toBe("toinstagram.com");
+    expect(() => validateMediaUrl("instagram", "https://toinstagram.com.evil.example/images/ABC/1")).toThrow();
     expect(validateMediaUrl("instagram", "https://oginstagram.com/offload/ABC/1?v=2").hostname).toBe("oginstagram.com");
     expect(validateMediaUrl("instagram", "https://scontent.cdninstagram.com/v/file.jpg").hostname).toBe("scontent.cdninstagram.com");
     expect(validateMediaUrl("threads", "https://fzthreads.com/m/ABC/0").hostname).toBe("fzthreads.com");
