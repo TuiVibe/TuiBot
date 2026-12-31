@@ -3,6 +3,7 @@ import type { ResolvedPost, SourceLink } from "../types.ts";
 import { resolveFacebed } from "./facebed.ts";
 import { resolveFacebookDirect } from "./facebook-direct.ts";
 import { resolveInstagramDirect } from "./instagram-direct.ts";
+import { resolveInstagramEmbed } from "./instagram-embed.ts";
 import { resolveInstagramfix } from "./instagramfix.ts";
 import { resolveOgInstagram } from "./oginstagram.ts";
 import { resolveInstagramShareLink } from "./instagram-share.ts";
@@ -39,6 +40,7 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string, trace
     trace?.push({ resolver: "instagram_share", ok: instagram.canonicalUrl !== link.canonicalUrl, canonicalUrl: instagram.canonicalUrl });
     return resolveWithFallback([
       { name: "instagram_direct", run: () => resolveInstagramDirect(instagram) },
+      { name: "instagram_embed", run: () => resolveInstagramEmbed(instagram) },
       { name: "oginstagram", run: () => resolveOgInstagram(instagram) },
       { name: "instagramfix", run: () => resolveInstagramfix(instagram) },
     ], trace);

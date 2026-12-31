@@ -1,0 +1,163 @@
+import type { JsonObject } from "../lib/html.ts";
+import { isObject, jsonStringLiteral } from "../lib/json.ts";
+import { cleanCaptionText } from "../lib/text.ts";
+import { OperationError } from "../lib/util.ts";
+import { validateInstagramMediaUrl } from "../sources/media-url.ts";
+import { fetchHtmlPage } from "../sources/shared.ts";
+import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
+
+const INSTAGRAM_HOSTS = new Set(["instagram.com", "www.instagram.com", "m.instagram.com"]);
+const MAX_EMBED_BYTES = 2_500_000;
+
+interface EmbedPost {
+  media: MediaCandidate[];
+  author?: string;
+  description?: string;
+}
+
+/**
+ * Direct public Instagram embed resolver. The logged-out `/p/<code>/embed/`
+ * page embeds the post's public GraphQL payload (`contextJSON`), which lists
+ * carousel children and video URLs even when the main page only exposes one
+ * Open Graph preview. It uses no login, cookies or private API.
+ */
+export async function resolveInstagramEmbed(link: SourceLink, timeoutMs = 20_000): Promise<ResolvedPost> {
+  if (link.kind === "story") {
+    throw new OperationError("Instagram embed does not expose stories", "no_media", false);
+  }
+  const code = shortcodeFromPath(new URL(link.canonicalUrl).pathname);
+  if (!code) throw new OperationError("Instagram embed needs a /p/<code>/ or /reel/<code>/ link", "no_media", false);
+  const pageUrl = new URL(`/p/${code}/embed/`, "https://www.instagram.com");
+  const page = await fetchHtmlPage(pageUrl, {
+    timeoutMs,
+    retries: 1,
+    maxBytes: MAX_EMBED_BYTES,
+    expectHost: (host) => INSTAGRAM_HOSTS.has(host),
+  });
+  if (!page.hostOk) throw new OperationError("Instagram embed redirected to an unexpected site", "access_denied", false);
+  if (!page.ok) {
+    throw new OperationError(
+      "Instagram embed page is unavailable",
+      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
+      page.status >= 500 || page.status === 429,
+    );
+  }
+  const post = extractEmbedPost(page.html ?? "");
+  if (!post) throw new OperationError("Instagram embed did not expose this public post", "no_media", false);
+  if (link.kind === "reel" && !post.media.some((item) => item.kind === "video")) {
+    throw new OperationError("Instagram embed returned only a still image for this reel", "no_media", false);
+  }
+  if (!post.media.length) throw new OperationError("Instagram embed did not expose public media", "no_media", false);
+  return {
+    link,
+    media: post.media,
+    completeness: "complete",
+    ...(post.author ? { author: post.author } : {}),
+    ...(post.description ? { description: post.description } : {}),
+  };
+}
+
+function shortcodeFromPath(pathname: string): string | null {
+  const match = pathname.match(/^\/(?:[A-Za-z0-9_.]+\/)?(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?$/i);
+  return match?.[1] ?? null;
+}
+
+function extractEmbedPost(html: string): EmbedPost | null {
+  const shortcodeMedia = findShortcodeMedia(html);
+  if (!shortcodeMedia) return null;
+  return {
+    media: embedMedia(shortcodeMedia),
+    author: embedAuthor(shortcodeMedia),
+    description: embedCaption(shortcodeMedia),
+  };
+}
+
+/** Decode the escaped `contextJSON` string literal that holds the GraphQL payload. */
+function findShortcodeMedia(html: string): JsonObject | null {
+  const marker = "\"contextJSON\":";
+  let cursor = 0;
+  while (cursor < html.length) {
+    const index = html.indexOf(marker, cursor);
+    if (index < 0) return null;
+    let quote = index + marker.length;
+    while (quote < html.length && (html[quote] === " " || html[quote] === "\t")) quote++;
+    cursor = quote + 1;
+    if (html[quote] !== "\"") continue;
+    const literal = jsonStringLiteral(html, quote);
+    if (!literal || !literal.value.includes("shortcode_media")) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(literal.value);
+    } catch {
+      continue;
+    }
+    if (!isObject(parsed) || !isObject(parsed.gql_data) || !isObject(parsed.gql_data.shortcode_media)) continue;
+    return parsed.gql_data.shortcode_media;
+  }
+  return null;
+}
+
+function embedMedia(shortcodeMedia: JsonObject): MediaCandidate[] {
+  const media: MediaCandidate[] = [];
+  const seen = new Set<string>();
+  const add = (value: unknown, kind: "image" | "video"): void => {
+    if (typeof value !== "string" || !value) return;
+    try {
+      const validated = validateInstagramMediaUrl(value);
+      if (seen.has(validated.href)) return;
+      seen.add(validated.href);
+      media.push({
+        url: validated.href,
+        kind,
+        sourceField: kind === "video" ? "instagram_video" : "instagram_photo",
+      });
+    } catch {
+      // Ignore URLs that are not from an allowed Instagram CDN.
+    }
+  };
+
+  const children = sidecarChildren(shortcodeMedia);
+  if (children.length) {
+    for (const node of children) {
+      if (!isObject(node)) continue;
+      if (node.is_video === true) add(node.video_url, "video");
+      else add(bestImageUrl(node), "image");
+    }
+    return media;
+  }
+  if (shortcodeMedia.is_video === true) add(shortcodeMedia.video_url, "video");
+  else add(bestImageUrl(shortcodeMedia), "image");
+  return media;
+}
+
+function sidecarChildren(shortcodeMedia: JsonObject): unknown[] {
+  const sidecar = isObject(shortcodeMedia.edge_sidecar_to_children) ? shortcodeMedia.edge_sidecar_to_children : null;
+  const edges = sidecar && Array.isArray(sidecar.edges) ? sidecar.edges : [];
+  return edges.map((edge) => (isObject(edge) ? edge.node : null)).filter(Boolean);
+}
+
+function bestImageUrl(node: JsonObject): string | undefined {
+  const resources = Array.isArray(node.display_resources) ? node.display_resources : [];
+  let best: { src: string; width: number } | null = null;
+  for (const resource of resources) {
+    if (!isObject(resource) || typeof resource.src !== "string") continue;
+    const width = typeof resource.config_width === "number" ? resource.config_width : 0;
+    if (!best || width > best.width) best = { src: resource.src, width };
+  }
+  if (best) return best.src;
+  return typeof node.display_url === "string" ? node.display_url : undefined;
+}
+
+function embedAuthor(shortcodeMedia: JsonObject): string | undefined {
+  const owner = isObject(shortcodeMedia.owner) ? shortcodeMedia.owner : null;
+  const username = owner && typeof owner.username === "string" ? owner.username : undefined;
+  return username ? `@${username}` : undefined;
+}
+
+function embedCaption(shortcodeMedia: JsonObject): string | undefined {
+  const container = isObject(shortcodeMedia.edge_media_to_caption) ? shortcodeMedia.edge_media_to_caption : null;
+  const edges = container && Array.isArray(container.edges) ? container.edges : [];
+  const first = edges[0];
+  const node = isObject(first) && isObject(first.node) ? first.node : null;
+  return cleanCaptionText(node && typeof node.text === "string" ? node.text : undefined);
+}
