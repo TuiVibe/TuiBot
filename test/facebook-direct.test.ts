@@ -292,7 +292,7 @@ describe("Facebook direct public fallback", () => {
     network.use(http.get(canonical, () => HttpResponse.html(html)));
     const post = await resolveFacebookDirect({ originalUrl: canonical, canonicalUrl: canonical, kind: "photo_post", provider: "facebook", position: 0 });
     expect(post.author).toBe("Demo Author");
-    expect(post.description).toBe("demo post description");
+    expect(post.description).toBe("Demo post description");
     expect(post.completeness).toBe("complete");
     expect(post.media).toHaveLength(1);
     expect(post.media[0]).toMatchObject({ kind: "image", sourceField: "og:image", width: 2048, height: 1570 });
