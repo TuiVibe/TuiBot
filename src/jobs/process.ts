@@ -4,8 +4,8 @@ import type { Env, LinkJob, ResolvedPost, SourceLink } from "../types.ts";
 import { runtimeConfig, type RuntimeConfig } from "../config.ts";
 import { resolvePost } from "../resolver/index.ts";
 import { resolveMedia } from "../media/probe.ts";
-import { deleteTopicMessage, editTopicMessage, publishPost, sendTopicMessage } from "../telegram/publisher.ts";
-import { captionForPost } from "../telegram/presentation.ts";
+import { deleteTopicMessage, editTopicMessage, publishPost, sendSourceReply, sendTopicMessage } from "../telegram/publisher.ts";
+import { captionForPost, textPostMessage } from "../telegram/presentation.ts";
 import { DOWNLOAD_FAILED_TEXT, limitationMessages, partialAlbumNotice } from "../telegram/client.ts";
 
 type LinkResult = { status: "published" } | { status: "failed"; code: string };
@@ -54,6 +54,14 @@ async function processLink(env: Env, config: RuntimeConfig, job: LinkJob, link: 
     const limited = capPostMedia(resolved, mediaLimit);
     if (limited.notice) {
       await sendTopicMessage(env.TELEGRAM_BOT_TOKEN, topic, limited.notice).catch(() => undefined);
+    }
+    if (!limited.post.media.length) {
+      // Text-only post (no photos/videos): publish the whole text as a Telegram
+      // message (up to the 4096-character message limit) instead of failing.
+      const text = textPostMessage(limited.post);
+      if (!text) throw new OperationError("The post exposes neither media nor text", "no_media", false);
+      await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, job.messageId, text);
+      return { status: "published" };
     }
     const media = await resolveMedia(limited.post);
     await publishPost(env.TELEGRAM_BOT_TOKEN, topic, media, fetch, { caption: captionForPost(limited.post), replyToMessageId: job.messageId });

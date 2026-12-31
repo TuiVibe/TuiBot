@@ -48,10 +48,14 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
 
   const page = await fetchPublicHtml(source, timeoutMs);
   const metadata = parseOpenGraph(page.html);
-  const author = parseFacebookAuthor(metadata.get("og:title")?.[0]);
-  const rawDescription = cleanCaptionText(metadata.get("og:description")?.[0]);
-  const description = rawDescription && !isUnavailableNotice(rawDescription) ? rawDescription : undefined;
   const scope = postScope(page.html, link, metadata, page.finalUrl);
+  const author = parseFacebookAuthor(metadata.get("og:title")?.[0]);
+  const ogDescription = cleanCaptionText(metadata.get("og:description")?.[0]);
+  // Prefer the story's own message text from the JSON payload (full post text)
+  // over og:description, which can be shortened for longer posts.
+  const messageText = extractPostMessageText(page.html, scope);
+  const rawDescription = messageText ?? ogDescription;
+  const description = rawDescription && !isUnavailableNotice(rawDescription) ? rawDescription : undefined;
 
   // 1. Public photo album. (Some photo posts also embed unrelated recommended
   // posts/videos in the page, so album/posts are scoped to the main post_id.)
@@ -105,6 +109,11 @@ export async function resolveFacebookDirect(link: SourceLink, timeoutMs = 20_000
   // the post's attachment rather than an album), publish og:image. Use it.
   const preview = previewMediaFromMetadata(metadata);
   if (preview.length) return { link, media: preview, completeness: "complete", author, description };
+  // 4. Text-only post: the public page exposes no photo/video at all but does
+  // expose the post text. Publish the full text instead of failing the link.
+  if (description && (messageText !== undefined || hasEmptyAttachments(page.html, scope))) {
+    return { link, media: [], completeness: "complete", author, description };
+  }
   throw new OperationError("Facebook public HTML did not expose a photo album", "no_media", false);
 }
 
@@ -298,6 +307,33 @@ function mainPostRegions(html: string, mainPostId: string): string[] {
 
 function postHasVideo(html: string, mainPostId: string): boolean {
   return mainPostRegions(html, mainPostId).some((region) => region.includes("\"__typename\":\"Video\""));
+}
+
+/** The story JSON payload carries its own message text: `"message":{"text":"..."}`. */
+function extractPostMessageText(html: string, scope: PostScope): string | undefined {
+  const regions = scope.mainPostId !== null && scope.hasPostMarkers ? mainPostRegions(html, scope.mainPostId) : [html];
+  const needle = '"message":{"text":"';
+  let best: string | undefined;
+  for (const region of regions) {
+    let search = 0;
+    while (search < region.length) {
+      const index = region.indexOf(needle, search);
+      if (index < 0) break;
+      search = index + needle.length;
+      const literal = jsonStringLiteral(region, index + needle.length - 1);
+      if (!literal) continue;
+      const text = cleanCaptionText(literal.value);
+      if (!text || isUnavailableNotice(text)) continue;
+      if (!best || text.length > best.length) best = text;
+    }
+  }
+  return best;
+}
+
+/** True when the main story payload shows an empty attachment list (text-only post). */
+function hasEmptyAttachments(html: string, scope: PostScope): boolean {
+  const regions = scope.mainPostId !== null && scope.hasPostMarkers ? mainPostRegions(html, scope.mainPostId) : [html];
+  return regions.some((region) => region.includes('"attachments":[]'));
 }
 
 function videoIdsInPost(html: string, mainPostId: string): string[] {

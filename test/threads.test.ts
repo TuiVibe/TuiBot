@@ -108,6 +108,30 @@ describe("Threads resolvers", () => {
     expect(result.description).toBe("Direct caption");
   });
 
+  it("returns a text-only Threads post with its full caption and no media", async () => {
+    const text = "Đây là nội dung bài viết chỉ có chữ dùng cho kiểm thử, không kèm ảnh hay video. " + "Nội dung dài hơn 100 ký tự để kiểm tra không bị cắt như caption ảnh.".repeat(2);
+    const post = {
+      code: "TEXTONLY", pk: "3", media_type: 19, product_type: "text_post",
+      user: { username: "demo_threads", full_name: "Demo Threads" },
+      caption: { text },
+      image_versions2: { candidates: [] },
+      video_versions: null,
+      carousel_media: null,
+    };
+    network.use(http.get("https://www.threads.com/@alice/post/TEXTONLY", () => HttpResponse.html(
+      [
+        '<meta property="og:title" content="Demo Threads (@demo_threads) on Threads">',
+        `<meta property="og:description" content="${text}">`,
+        `<script type="application/json" data-sjs>${JSON.stringify({ require: [{ __bbox: { result: { data: { media: post } } } }] })}</script>`,
+      ].join(""),
+    )));
+    const result = await resolvePost(threadsLink("TEXTONLY"), "https://facebed.com");
+    expect(result.author).toBe("Demo Threads (@demo_threads)");
+    expect(result.description).toBe(text);
+    expect(result.media).toEqual([]);
+    expect(result.completeness).toBe("complete");
+  });
+
   it("rejects a Threads direct page without the requested post payload", async () => {
     network.use(http.get("https://www.threads.com/@alice/post/ERROR", () => HttpResponse.html("<html><title>Threads</title></html>")));
     await expect(resolveThreadsDirect(threadsLink("ERROR"))).rejects.toMatchObject({ code: "no_media" });

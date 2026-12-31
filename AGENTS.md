@@ -47,7 +47,7 @@ Do not duplicate these behaviors — import from the canonical module:
 | Validate platform media CDN URLs | `validateMediaUrl` / `validate*MediaUrl` in `src/sources/media-url.ts` |
 | Video HD/SD priority order | `pickHighestVideoCandidate`, `videoFieldRank` in `src/sources/video-policy.ts` |
 | Telegram API calls / topic fields | `telegramCall`, `telegramJson`, `topicFields` in `src/telegram/client.ts` |
-| Caption 👤/📝/🔗 + reply fields | `captionForPost`, `publicationFields` in `src/telegram/presentation.ts` |
+| Caption 👤/📝/🔗 + reply fields | `captionForPost`, `textPostMessage`, `publicationFields` in `src/telegram/presentation.ts` |
 | Safe errors, upstream timeout/retry, bounded body reads | `OperationError`, `fetchWithBudget`, `readTextBounded`, `contentTypeOf`, `safePublicError` in `src/lib/util.ts` |
 
 If a behavior will be used in ≥2 places: **move it into `lib/` (pure) or `sources/` (network/infrastructure)** and import it directly. Do not leave duplicate re-exports or near-copies; delete the old copy completely (as was done for `resolver/policy.ts`, `resolver/text.ts`, `resolver/media-url.ts`).
@@ -92,7 +92,7 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 
 - `sendPhoto`, `sendVideo`, `sendMediaGroup` with public URLs use `timeoutMs: 90_000` and `attempts: 1`: Telegram downloads the media before returning `message_id` (real albums took ~7–15 s). Do not lower the timeout back to 15 s, and do not aggressively retry inside one invocation when Telegram may already have accepted the message.
 - `sendMessage`, `editMessageText`, `deleteMessage` keep short timeouts (8–15 s). Media network/timeout errors become retryable `OperationError`s so the Queue decides retries; retry a job only if no media were sent yet.
-- Captions go through `captionForPost`/`publicationFields`; never hand-build `reply_parameters` again.
+- Captions go through `captionForPost`/`publicationFields`; never hand-build `reply_parameters` again. Media captions keep the 100-character text shortening; text-only posts (`ResolvedPost.media` empty + description) use `textPostMessage` (full text, Telegram 4096-char message ceiling) sent with `sendSourceReply` — never truncate a text-only post to 100 characters and never let it fail with `no_media` just because it has no media.
 - Do not add D1/KV/dedupe caching unless the user explicitly asks and the design handles races; the current design intentionally stores no jobs. AI chat keeps **no history**: its only context is the Telegram `reply_to_message` (the bot answer being replied to) plus the new prompt.
 
 ### AI chat feature

@@ -11,6 +11,7 @@ TuiBot tải ảnh và video từ link công khai của **Facebook, Instagram, T
 Mỗi khi user nhắn link công khai được hỗ trợ trong group forum Telegram thuộc allowlist, TuiBot tải media về và đăng lại vào đúng topic, reply đúng tin nhắn chứa link.
 
 - Bot trả lời ngay `⏳ Đang tải nội dung...`, sau đó gửi ảnh/video kèm caption khi có metadata (`👤 người đăng`, `📝 nội dung tối đa 100 ký tự`, `🔗 link gốc`), rồi xoá tin nhắn đang tải.
+- **Bài chỉ có chữ** (không có ảnh/video công khai, ví dụ một bài chữ Facebook hoặc bài `text_post` của Threads) được đăng thành tin nhắn văn bản với **toàn bộ nội dung** — không cắt còn 100 ký tự — chỉ giới hạn theo trần 4096 ký tự mỗi tin nhắn của Telegram (`👤 người đăng`, `📝 toàn bộ nội dung`, `🔗 link gốc`), reply đúng link trong cùng topic.
 - Album có nhiều ảnh hơn giới hạn (tối đa 20 ảnh mỗi bài; tổng 20 mục cho cả tin nhắn có tối đa 3 link) sẽ được cắt bớt: bot gửi các mục đầu tiên kèm ghi chú ngắn (`📸 Bài này có nhiều ảnh/video hơn mức bot có thể gửi; bot đã gửi N mục đầu tiên.`) thay vì báo lỗi.
 - Nếu lỗi, bot hiện `❌ Không tải được nội dung.` kèm lý do ngắn.
 - Chỉ nội dung công khai (không đăng nhập/cookie); video chỉ gửi bằng URL tới 20 MiB. Không có database, không chống trùng: đăng lại link hoặc Telegram/Queue retry có thể gửi media lần nữa. Lệnh admin chỉ `/start`, `/help` trong chat riêng.

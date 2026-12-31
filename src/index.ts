@@ -22,7 +22,7 @@ import { DOWNLOAD_FAILED_TEXT, telegramJson } from "./telegram/client.ts";
 import type { AiJob, Env, LinkJob, QueueJob, SourceLink } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
 import { editTopicMessage, editTopicRichMessage, deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
-import { captionForPost } from "./telegram/presentation.ts";
+import { captionForPost, textPostMessage } from "./telegram/presentation.ts";
 import { sanitizeRichMarkdown, richMessageMarkdown } from "./ai/rich.ts";
 import { decodeCarrier, encodeCarrier, extractCarrier } from "./ai/chain.ts";
 import { solidColorPngDataUrl } from "./ai/vision.ts";
@@ -314,6 +314,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
       ok: true,
       completeness: cappedPost.completeness,
       partial: Boolean(capped.notice),
+      textOnly: cappedPost.media.length === 0 && Boolean(cappedPost.description),
       canonicalResolved: cappedPost.link.canonicalUrl,
       kindResolved: cappedPost.link.kind,
       mediaCount: cappedPost.media.length,
@@ -348,7 +349,9 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
       probe = { error: error instanceof Error ? error.name : "fetch_error" };
     }
   }
-  if (post) {
+  if (post && post.media.length === 0) {
+    probed = { ok: true, count: 0, textOnly: true };
+  } else if (post) {
     try {
       const media = await resolveMedia(post);
       probedMedia = media;
@@ -383,17 +386,30 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
       let anchorId: number | undefined;
       const started = Date.now();
       try {
-        const media = probedMedia ?? await resolveMedia(post);
         const anchor = await telegramJson(env.TELEGRAM_BOT_TOKEN, "sendMessage", {
           chat_id: chatId, text: "TuiBot worker publish diagnostic (auto-delete)",
           disable_notification: true, disable_web_page_preview: true,
         });
         anchorId = anchor[0]?.message_id;
-        const result = await publishPost(env.TELEGRAM_BOT_TOKEN, { chatId, threadId: null }, media, fetch, {
-          caption: captionForPost(post), replyToMessageId: anchorId, disableNotification: true,
-        });
-        workerSend = { ok: true, count: result.messageIds.length, elapsedMs: Date.now() - started };
-        for (const id of result.messageIds) await deleteTopicMessage(env.TELEGRAM_BOT_TOKEN, chatId, id).catch(() => undefined);
+        if (!post.media.length) {
+          const text = textPostMessage(post);
+          if (!text) throw new OperationError("The post exposes neither media nor text", "no_media", false);
+          const sent = await telegramJson(env.TELEGRAM_BOT_TOKEN, "sendMessage", {
+            chat_id: chatId, text, disable_notification: true, disable_web_page_preview: true,
+            reply_parameters: { message_id: anchorId, allow_sending_without_reply: true },
+          });
+          workerSend = { ok: true, count: sent.length, textOnly: true, elapsedMs: Date.now() - started };
+          for (const message of sent) {
+            if (Number.isSafeInteger(message.message_id)) await deleteTopicMessage(env.TELEGRAM_BOT_TOKEN, chatId, message.message_id).catch(() => undefined);
+          }
+        } else {
+          const media = probedMedia ?? await resolveMedia(post);
+          const result = await publishPost(env.TELEGRAM_BOT_TOKEN, { chatId, threadId: null }, media, fetch, {
+            caption: captionForPost(post), replyToMessageId: anchorId, disableNotification: true,
+          });
+          workerSend = { ok: true, count: result.messageIds.length, elapsedMs: Date.now() - started };
+          for (const id of result.messageIds) await deleteTopicMessage(env.TELEGRAM_BOT_TOKEN, chatId, id).catch(() => undefined);
+        }
       } catch (error) {
         workerSend = {
           ok: false,

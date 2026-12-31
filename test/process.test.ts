@@ -101,8 +101,7 @@ describe("Queue job placeholder replacement", () => {
     expect(calls[0]!.payload.caption).toContain(`🔗 ${twitterUrl}`);
   });
 
-  it("edits the loading placeholder into an error when no media can be resolved", async () => {
-    const calls: { method: string; payload: Record<string, any> }[] = [];
+  it("edits the loading placeholder into an error when no media can be resolved", async () => {    const calls: { method: string; payload: Record<string, any> }[] = [];
     network.use(
       http.get("https://www.facebook.com/share/p/1DemoFbPost/", () => HttpResponse.html("<title>Log into Facebook</title>")),
       http.get("https://facebed.com/share/p/1DemoFbPost/", () => HttpResponse.html("<title>Log into Facebook</title>")),
@@ -316,5 +315,71 @@ describe("Album caps (partial albums are sent with a notice, never as an error)"
     expect(perLinkMediaLimit(3)).toBe(6);
     expect(perLinkMediaLimit(4)).toBe(5);
     expect(perLinkMediaLimit(50)).toBe(1);
+  });
+});
+
+describe("Text-only posts", () => {
+  const LONG_TEXT = "Đây là nội dung bài viết chỉ có chữ dùng cho kiểm thử, không kèm ảnh hay video. "
+    + "Thêm nội dung dài hơn 100 ký tự để chắc chắn bot viết ra toàn bộ nội dung chứ không cắt như caption ảnh. ".repeat(2);
+
+  it("publishes the full post text as a reply when a Facebook post has no media", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const url = "https://www.facebook.com/demo_page/posts/3000000000000009/";
+    network.use(
+      http.get(url, () => HttpResponse.html([
+        '<meta property="og:title" content="Public Author | Facebook">',
+        `<meta property="og:description" content="${LONG_TEXT}">`,
+        `<meta property="og:url" content="${url}">`,
+        `<script type="application/json">${JSON.stringify({ story: { post_id: "3000000000000009", attachments: [] } })}</script>`,
+      ].join("")),
+      http.all(/https:\/\/scontent\.xx\.fbcdn\.net\//, () => { throw new Error("No media probe must run for a text-only post"); }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendMessage`, async ({ request }) => {
+        calls.push({ method: "sendMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: { message_id: 1003 } });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendPhoto`, () => { throw new Error("No photo must be sent for a text-only post"); }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/deleteMessage`, async ({ request }) => {
+        calls.push({ method: "deleteMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: true });
+      }),
+    );
+
+    await processJob(testEnv, job({ links: [{ originalUrl: url, canonicalUrl: url, kind: "photo_post", provider: "facebook", position: 0 }] }));
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "deleteMessage"]);
+    expect(calls[0]!.payload).toMatchObject({
+      chat_id: CHAT_ID,
+      message_thread_id: 42,
+      disable_web_page_preview: true,
+      reply_parameters: { message_id: 555, allow_sending_without_reply: true },
+      text: `👤 Public Author\n\n📝 ${LONG_TEXT}\n\n🔗 ${url}`,
+    });
+    expect(String(calls[0]!.payload.text)).toContain("Thêm nội dung dài hơn 100 ký tự");
+    expect(calls[1]!.payload).toEqual({ chat_id: CHAT_ID, message_id: 777 });
+  });
+
+  it("caps a very long text-only post at 4096 characters and keeps the source link", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const url = "https://www.facebook.com/demo_page/posts/3000000000000010/";
+    const huge = "D".repeat(5000);
+    network.use(
+      http.get(url, () => HttpResponse.html([
+        '<meta property="og:title" content="Public Author | Facebook">',
+        `<meta property="og:url" content="${url}">`,
+        `<script type="application/json">${JSON.stringify({ story: { post_id: "3000000000000010", message: { text: huge }, attachments: [] } })}</script>`,
+      ].join("")),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendMessage`, async ({ request }) => {
+        calls.push({ method: "sendMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: { message_id: 1004 } });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/deleteMessage`, () => HttpResponse.json({ ok: true, result: true })),
+    );
+
+    await processJob(testEnv, job({ links: [{ originalUrl: url, canonicalUrl: url, kind: "photo_post", provider: "facebook", position: 0 }] }));
+
+    const text = String(calls[0]!.payload.text);
+    expect(text.length).toBeLessThanOrEqual(4096);
+    expect(text.endsWith(`\n\n🔗 ${url}`)).toBe(true);
+    expect(text).toContain("...");
   });
 });

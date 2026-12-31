@@ -51,11 +51,14 @@ export async function resolveThreadsDirect(link: SourceLink, timeoutMs = 20_000)
 
   const media: MediaCandidate[] = [];
   collectMedia(post, media);
-  if (!media.length) throw new OperationError("Threads post did not expose public image/video candidates", "no_media", false);
-
   const author = stripSuffix(metadata.get("og:title")?.[0], " on Threads") ?? userLabel(post);
   const caption = threadCaption(post);
   const description = caption ?? stripTrailingStats(metadata.get("og:description")?.[0]);
+  if (!media.length) {
+    // Text-only Threads post (text_post): publish the full text, not an error.
+    if (!description) throw new OperationError("Threads post did not expose public image/video candidates", "no_media", false);
+    return { link, media: [], completeness: "complete", author, description };
+  }
   const limited = media.slice(0, MAX_THREADS_MEDIA);
   return {
     link,
@@ -78,7 +81,6 @@ function findThreadsPost(html: string, code: string): JsonObject | null {
   for (const match of html.matchAll(JSON_SCRIPT)) {
     const content = match[1]!;
     if (!content.includes(needle)) continue;
-    if (!content.includes("image_versions2") && !content.includes("video_versions") && !content.includes("carousel_media")) continue;
     let parsed: unknown;
     try {
       parsed = JSON.parse(content);
@@ -103,7 +105,9 @@ function findPostObject(root: unknown, code: string): JsonObject | null {
       continue;
     }
     const object = current as JsonObject;
-    if (object.code === code && hasMediaCandidates(object)) return object;
+    // Accept media posts and text-only posts (media_type 19 / product_type
+    // "text_post") that expose the caption text but no media candidates.
+    if (object.code === code && (hasMediaCandidates(object) || threadCaption(object))) return object;
     for (const child of Object.values(object)) if (child && typeof child === "object") stack.push(child);
   }
   return null;

@@ -11,6 +11,7 @@ TuiBot downloads photos and videos from public **Facebook, Instagram, Threads an
 Whenever a user sends a supported public link in an allowed Telegram forum group, TuiBot downloads the media and posts it as a reply in the same topic.
 
 - It immediately replies `⏳ Đang tải nội dung...`, then sends the photo(s)/video(s) with a caption when metadata is available (`👤 author`, `📝 post text up to 100 characters`, `🔗 source link`), and removes the loading message.
+- **Text-only posts** (no public photos/videos, e.g. a Facebook text post or a Threads `text_post`) are published as a text message with the **full post text** — no 100-character shortening — capped only at Telegram's 4096-character message limit (`👤 author`, `📝 full text`, `🔗 source link`), replying to the link in the same topic.
 - Albums with more photos than the bot's limit (20 photos per post; 20 media items per message shared across its up-to-3 links) are capped: the bot posts a short note (`📸 Bài này có nhiều ảnh/video hơn mức bot có thể gửi; bot đã gửi N mục đầu tiên.`) and sends the first N items instead of failing the link.
 - On failure it shows `❌ Không tải được nội dung.` with a short reason.
 - Public content only (no login/cookies); video is sent by URL only up to 20 MiB. No database, no dedupe: reposting a link or a Telegram/Queue retry can publish the media again. Admin commands are private `/start` and `/help` only.

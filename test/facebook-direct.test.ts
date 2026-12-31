@@ -370,4 +370,55 @@ describe("Facebook direct public fallback", () => {
     expect(post.media).toHaveLength(20);
     expect(post.completeness).toBe("truncated");
   });
+
+  it("returns a text-only post (no media) with the full story message text instead of failing", async () => {
+    const canonical = "https://www.facebook.com/demo_page/posts/pfbid0DemoTextPost0001/";
+    const fullText = "Đây là nội dung bài viết chỉ có chữ dùng cho kiểm thử, không kèm ảnh hay video. " + "Thêm nội dung dài hơn 100 ký tự để chắc chắn không bị cắt ngắn như caption ảnh.".repeat(2);
+    const html = [
+      '<meta property="og:title" content="Public Author | Facebook">',
+      `<meta property="og:description" content="Short og description only">`,
+      '<meta property="og:url" content="https://www.facebook.com/demo_page/posts/3000000000000005/">',
+      `<script type="application/json">${JSON.stringify({
+        story: {
+          post_id: "3000000000000005",
+          message: { text: fullText },
+          attachments: [],
+        },
+      })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect({ originalUrl: canonical, canonicalUrl: canonical, kind: "photo_post", provider: "facebook", position: 0 });
+    expect(post.author).toBe("Public Author");
+    expect(post.description).toBe(fullText);
+    expect(post.description!.length).toBeGreaterThan(100);
+    expect(post.media).toEqual([]);
+    expect(post.completeness).toBe("complete");
+  });
+
+  it("uses og:description for a text-only post when the story message payload is absent", async () => {
+    const canonical = "https://www.facebook.com/demo_page/posts/3000000000000006/";
+    const html = [
+      '<meta property="og:title" content="Public Author | Facebook">',
+      '<meta property="og:description" content="Một bài chỉ có chữ, không có ảnh hay video.">',
+      '<meta property="og:url" content="https://www.facebook.com/demo_page/posts/3000000000000006/">',
+      `<script type="application/json">${JSON.stringify({ story: { post_id: "3000000000000006", attachments: [] } })}</script>`,
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveFacebookDirect({ originalUrl: canonical, canonicalUrl: canonical, kind: "photo_post", provider: "facebook", position: 0 });
+    expect(post.description).toBe("Một bài chỉ có chữ, không có ảnh hay video.");
+    expect(post.media).toEqual([]);
+  });
+
+  it("still reports no_media when the page has neither media nor usable text", async () => {
+    const canonical = "https://www.facebook.com/demo_page/posts/3000000000000007/";
+    const html = [
+      '<meta property="og:title" content="Public Author | Facebook">',
+      '<meta property="og:description" content="When this happens, it&#x27;s usually because the owner only shared it with a small group of people, changed who can see it, or it&#x27;s been deleted.">',
+      '<meta property="og:url" content="https://www.facebook.com/demo_page/posts/3000000000000007/">',
+      "<html></html>",
+    ].join("");
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    await expect(resolveFacebookDirect({ originalUrl: canonical, canonicalUrl: canonical, kind: "photo_post", provider: "facebook", position: 0 }))
+      .rejects.toMatchObject({ code: "no_media" });
+  });
 });
