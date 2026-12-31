@@ -1,13 +1,15 @@
 import { DEFAULT_NOTICE_LANGUAGE, notice, type NoticeLanguage } from "../i18n/index.ts";
-import { OperationError } from "../lib/util.ts";
+import { OperationError, readBytesBounded } from "../lib/util.ts";
+import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
 import type { TelegramMessage } from "../links.ts";
 import type { ResolvedMedia, Topic } from "../types.ts";
-import { telegramJson, topicFields } from "./client.ts";
+import { telegramCall, telegramJson, topicFields } from "./client.ts";
 import { publicationFields, type PublishOptions } from "./presentation.ts";
 
 // Telegram must fetch remote media before returning the message ids; observed
 // album sends take ~15s and can take longer for larger albums.
 const MEDIA_SEND_TIMEOUT_MS = 90_000;
+const MEDIA_DOWNLOAD_TIMEOUT_MS = 30_000;
 
 function sourceReplyPayload(topic: Topic, replyToMessageId: number, text: string): Record<string, unknown> {
   return {
@@ -153,6 +155,7 @@ const VIDEO_LIMIT = 50 * 1024 * 1024;
 
 async function publishVideo(token: string, topic: Topic, media: ResolvedMedia, fetcher: typeof fetch, options: PublishOptions): Promise<{ messageIds: number[]; fileId?: string }> {
   if (media.size !== null && media.size > VIDEO_LIMIT) throw new OperationError("Video is too large for Telegram", "too_large", false);
+  if (media.referer) return uploadVideo(token, topic, media, fetcher, options);
   if (media.size !== null && media.size <= DIRECT_VIDEO_LIMIT) {
     const payload = withCaption({
       ...publicationFields(topic, options),
@@ -169,6 +172,60 @@ async function publishVideo(token: string, topic: Topic, media: ResolvedMedia, f
     media.size === null ? "invalid_media" : "too_large",
     false,
   );
+}
+
+/**
+ * Download a video that Telegram cannot fetch itself (its host requires a
+ * Referer header, e.g. TikTok's aweme play URL) and upload the bytes to
+ * Telegram as multipart. Bounded to the 20 MiB direct limit so one Worker
+ * invocation never buffers more than that.
+ */
+async function uploadVideo(token: string, topic: Topic, media: ResolvedMedia, fetcher: typeof fetch, options: PublishOptions): Promise<{ messageIds: number[]; fileId?: string }> {
+  if (media.size !== null && media.size > DIRECT_VIDEO_LIMIT) {
+    throw new OperationError("This video exceeds the Telegram direct-URL limit and streaming is not enabled", "too_large", false);
+  }
+  let response: Response;
+  try {
+    response = await fetcher(media.sourceUrl, {
+      headers: { referer: media.referer!, "user-agent": PUBLIC_BOT_UA },
+      redirect: "follow",
+      signal: AbortSignal.timeout(MEDIA_DOWNLOAD_TIMEOUT_MS),
+    });
+  } catch {
+    throw new OperationError("Video download failed", "upstream_timeout", true);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new OperationError(
+      `Video host returned HTTP ${response.status}`,
+      response.status === 429 || response.status >= 500 ? "upstream_http_error" : "invalid_media",
+      response.status === 429 || response.status >= 500,
+    );
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = await readBytesBounded(response, DIRECT_VIDEO_LIMIT);
+  } catch (error) {
+    if (error instanceof OperationError) throw error;
+    throw new OperationError("Video download failed", "invalid_media", false);
+  }
+  const form = new FormData();
+  form.set("chat_id", topic.chatId);
+  if (topic.threadId !== null) form.set("message_thread_id", String(topic.threadId));
+  if (options.caption) form.set("caption", options.caption);
+  if (options.disableNotification) form.set("disable_notification", "true");
+  if (options.replyToMessageId !== undefined) {
+    form.set("reply_parameters", JSON.stringify({ message_id: options.replyToMessageId, allow_sending_without_reply: true }));
+  }
+  form.set("supports_streaming", "true");
+  form.set("video", new File([bytes], "video.mp4", { type: media.contentType || "video/mp4" }));
+  const result = await telegramCall(token, "sendVideo", form, undefined, {
+    fetcher,
+    timeoutMs: MEDIA_SEND_TIMEOUT_MS,
+    attempts: 1,
+    upload: true,
+  });
+  return { messageIds: result.map((item) => item.message_id), fileId: videoFileId(result) };
 }
 
 function videoFileId(messages: { video?: { file_id?: string } }[]): string | undefined {

@@ -5,6 +5,7 @@ import { resolveEmbedEz } from "../src/resolver/embedez.ts";
 import { resolvePost } from "../src/resolver/index.ts";
 import { resolveTikTokShortLink } from "../src/resolver/tiktok-short.ts";
 import { resolveTikwm } from "../src/resolver/tikwm.ts";
+import { resolveTikTokPage, TIKTOK_MEDIA_REFERER } from "../src/resolver/tiktok-page.ts";
 import { limitationMessage } from "../src/telegram/client.ts";
 import type { ResolverTrace } from "../src/resolver/index.ts";
 import { resolveMedia } from "../src/media/probe.ts";
@@ -108,6 +109,7 @@ describe("TikTok resolvers", () => {
       http.get("https://tiktokez.com/@nasa/video/7499999999999999998", () => HttpResponse.html(
         '<meta property="og:title" content="Post unavailable | EmbedEZ"><meta property="og:description" content="This post is private or was deleted.">',
       )),
+      http.get("https://www.tiktok.com/@nasa/video/7499999999999999998", () => HttpResponse.html("<html><title>challenge</title></html>")),
       http.all(/tikwm\.com/, () => HttpResponse.json({ code: -1, msg: "Url parsing is failed!" })),
     );
     await expect(resolvePost(link, "https://facebed.com")).rejects.toMatchObject({ code: "access_denied" });
@@ -294,5 +296,101 @@ describe("TikTok resolvers", () => {
     expect(post.media[0]).toMatchObject({ url: "https://v16m.tiktokcdn-us.com/hd/fallback.mp4", kind: "video" });
     expect(post.author).toBe("DemoClip (@demo_clip)");
     expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual(["fxtiktok:false", "embedez:false", "tikwm:true"]);
+  });
+
+  it("resolves a TikTok video from the official page payload with Referer-carrying candidates", async () => {
+    const canonical = "https://www.tiktok.com/@demo_clip/video/7000000000000000001";
+    const payload = {
+      __DEFAULT_SCOPE__: {
+        "webapp.video-detail": {
+          statusCode: 0,
+          itemInfo: {
+            itemStruct: {
+              id: "7000000000000000001",
+              desc: "Demo page caption #fyp",
+              author: { uniqueId: "demo_clip", nickname: "DemoClip" },
+              video: {
+                width: 576, height: 1024,
+                playAddr: "https://v16-webapp-prime.tiktok.com/video/sd.mp4",
+                downloadAddr: "https://v16-webapp-prime.tiktok.com/video/dl.mp4",
+                bitrateInfo: [
+                  { Bitrate: 400000, GearName: "normal_540_0", PlayAddr: { Width: 576, Height: 1024, UrlList: [
+                    "https://v16-webapp-prime.tiktok.com/video/sd.mp4",
+                    "https://www.tiktok.com/aweme/v1/play/?file_id=sd&x=1",
+                  ] } },
+                  { Bitrate: 900000, GearName: "normal_1080_0", PlayAddr: { Width: 1080, Height: 1920, UrlList: [
+                    "https://www.tiktok.com/aweme/v1/play/?file_id=hd&x=1",
+                    "https://v19-webapp-prime.tiktok.com/video/hd.mp4",
+                  ] } },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+    const html = `<html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">${JSON.stringify(payload)}</script></body></html>`;
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    const post = await resolveTikTokPage({ originalUrl: canonical, canonicalUrl: canonical, kind: "reel", provider: "tiktok", position: 0 });
+    expect(post.author).toBe("DemoClip (@demo_clip)");
+    expect(post.description).toBe("Demo page caption #fyp");
+    expect(post.completeness).toBe("complete");
+    expect(post.media.map((item) => item.url)).toEqual([
+      "https://www.tiktok.com/aweme/v1/play/?file_id=hd&x=1",
+      "https://v19-webapp-prime.tiktok.com/video/hd.mp4",
+      "https://www.tiktok.com/aweme/v1/play/?file_id=sd&x=1",
+      "https://v16-webapp-prime.tiktok.com/video/sd.mp4",
+    ]);
+    expect(post.media.every((item) => item.kind === "video" && item.referer === TIKTOK_MEDIA_REFERER)).toBe(true);
+    expect(post.media[0]).toMatchObject({ width: 1080, height: 1920 });
+  });
+
+  it("reports no_media for TikTok page photo posts, challenge pages, failed fetches and retryable 5xx", async () => {
+    const canonical = "https://www.tiktok.com/@demo_clip/video/7000000000000000001";
+    const link = tiktokLink("/@demo_clip/video/7000000000000000001");
+    const photoPayload = { __DEFAULT_SCOPE__: { "webapp.video-detail": { statusCode: 0, itemInfo: { itemStruct: { id: "1", imagePost: { images: [{ imageURL: { urlList: ["https://v16m.tiktokcdn-us.com/img.jpg"] } }] } } } } } };
+    network.use(http.get(canonical, () => HttpResponse.html(`<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">${JSON.stringify(photoPayload)}</script>`)));
+    await expect(resolveTikTokPage(link)).rejects.toMatchObject({ code: "no_media", retryable: false });
+
+    network.resetHandlers();
+    network.use(http.get(canonical, () => HttpResponse.html("<html>challenge</html>")));
+    await expect(resolveTikTokPage(link)).rejects.toMatchObject({ code: "no_media", retryable: false });
+
+    network.resetHandlers();
+    network.use(http.get(canonical, () => HttpResponse.html(`<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"__DEFAULT_SCOPE__":{"webapp.video-detail":{"statusCode":10202,"itemInfo":{}}}}</script>`)));
+    await expect(resolveTikTokPage(link)).rejects.toMatchObject({ code: "no_media", retryable: false });
+
+    network.resetHandlers();
+    network.use(http.get(canonical, () => new HttpResponse(null, { status: 503, headers: { "retry-after": "0" } })));
+    await expect(resolveTikTokPage(link)).rejects.toMatchObject({ code: "no_media", retryable: true });
+
+    network.resetHandlers();
+    network.use(http.get(canonical, () => HttpResponse.redirect("https://evil.example/@demo_clip/video/1", 302)));
+    await expect(resolveTikTokPage(link)).rejects.toMatchObject({ code: "access_denied", retryable: false });
+
+    network.resetHandlers();
+    await expect(resolveTikTokPage(tiktokLink("/@demo_clip/photo/7000000000000000002", "photo_post"))).rejects.toMatchObject({ code: "no_media", retryable: false });
+  });
+
+  it("sends the TikTok Referer when probing Referer-carrying candidates and keeps the upload URL", async () => {
+    const link = tiktokLink("/@demo_clip/video/7000000000000000001");
+    const post = {
+      link,
+      completeness: "complete" as const,
+      author: "DemoClip (@demo_clip)",
+      media: [{ url: "https://www.tiktok.com/aweme/v1/play/?file_id=hd&x=1", kind: "video" as const, sourceField: "tiktok_video" as const, referer: TIKTOK_MEDIA_REFERER }],
+    };
+    const seen: string[] = [];
+    const fakeFetch: typeof fetch = async (input, init) => {
+      seen.push(String(input));
+      const headers = new Headers(init?.headers);
+      expect(headers.get("referer")).toBe(TIKTOK_MEDIA_REFERER);
+      expect(headers.get("range")).toBe("bytes=0-0");
+      return new Response(null, { status: 206, headers: { "content-type": "video/mp4", "content-range": "bytes 0-0/1386440" } });
+    };
+    const media = await resolveMedia(post, fakeFetch);
+    expect(media).toHaveLength(1);
+    expect(media[0]).toMatchObject({ kind: "video", sourceUrl: "https://www.tiktok.com/aweme/v1/play/?file_id=hd&x=1", size: 1386440, referer: TIKTOK_MEDIA_REFERER });
+    expect(seen).toEqual(["https://www.tiktok.com/aweme/v1/play/?file_id=hd&x=1"]);
   });
 });

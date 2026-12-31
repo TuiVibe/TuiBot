@@ -49,7 +49,7 @@ src/
     index.ts            chọn chuỗi resolver/fallback theo provider
     facebed.ts, facebook-direct.ts, oginstagram.ts, instagramfix.ts, toinstagram.ts, instagram-session.ts,
     instagram-direct.ts, threads-direct.ts, fzthreads.ts, viewthreads.ts, threads-session.ts,
-    tiktok-short.ts, fxtiktok.ts, embedez.ts, tikwm.ts, fxembed.ts, vxtwitter.ts, twitter-direct.ts, reddit-embed.ts
+    tiktok-short.ts, fxtiktok.ts, embedez.ts, tiktok-page.ts, tikwm.ts, fxembed.ts, vxtwitter.ts, twitter-direct.ts, reddit-embed.ts
   i18n/
     index.ts            notice()/parseNoticeLanguage()/noticePrefixes() + catalogs locales/*.json (en mặc định, vi)
 ```
@@ -195,6 +195,12 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 
 - Một số bài TikTok (ví dụ bài có tiếng gốc) bị FxTikTok trả “Video unavailable” (404) và EmbedEZ chỉ trả trang giới thiệu → hết đường công khai. Trang TikTok chính thức có dữ liệu (`__UNIVERSAL_DATA_FOR_REHYDRATION__` → `webapp.video-detail.itemInfo.itemStruct`) nhưng URL phát video trên `v16/v19-webapp-prime.tiktok.com` và `*.tiktokcdn*.com` (newkey) trả 403 nếu thiếu header `Referer: https://www.tiktok.com/` — Telegram không gửi Referer khi tải URL, nên không thể đăng trực tiếp URL đó. (Đo thực tế: không Referer → 403 với mọi UA; có Referer → 206/200 MP4 hợp lệ.)
 - `src/resolver/tikwm.ts` (fallback cuối sau `fxtiktok` → `embedez`) gọi 1 request JSON `https://www.tikwm.com/api/?url=<bài>&hd=1`, nhận `hdplay`/`play` trên `v16m.tiktokcdn-us.com` — tải được bằng UA Telegram không cần Referer (206 `video/mp4`), hoặc `images[]` cho bài ảnh. 1 request cho mỗi bài chỉ khi hai resolver trước thất bại; allowlist media thêm `tikwm.com`, egress host thêm `www.tikwm.com`.
+
+### 2.19 TikTok page (tiktok_page) + upload multipart khi CDN đòi Referer
+
+- Đo thực tế: CDN TikTok (`v16/v19-webapp-prime.tiktok.com`, `*-web-newkey.tiktokcdn.com`) trả **403** nếu thiếu `Referer: https://www.tiktok.com/` (mọi UA), và **200/206** khi có Referer. Telegram tải URL trực tiếp không gửi Referer → không thể đưa URL đó cho `sendVideo`. Trang `www.tiktok.com/@user/video/<id>` (UA `PUBLIC_BOT_UA`) trả 200 kèm `__UNIVERSAL_DATA_FOR_REHYDRATION__` → `webapp.video-detail.itemInfo.itemStruct` chứa `bitrateInfo[].PlayAddr.UrlList` (gồm URL `/aweme/v1/play/?...` redirect 302 sang CDN newkey), `playAddr`, `downloadAddr`, `desc`, `author`.
+- `src/resolver/tiktok-page.ts` trả candidate `kind: "video"` có `referer`; `media/probe.ts` gửi Referer khi probe (GET range) và giữ nguyên URL `aweme/v1/play` làm `sourceUrl`; `telegram/publisher.ts` `uploadVideo` tải 1 lần trong Worker (giới hạn 20 MiB = direct-URL limit, `MEDIA_DOWNLOAD_TIMEOUT_MS` 30 s) rồi `sendVideo` multipart (`FormData`: chat_id, message_thread_id, caption, reply_parameters JSON string, supports_streaming, video File) — 2 subrequest (download + upload) mỗi bài, chỉ khi FxTikTok và EmbedEZ đều thất bại.
+- Thứ tự chuỗi TikTok: `tiktok_short` → `fxtiktok` → `embedez` → `tiktok_page` → `tikwm` (tikwm bị giới hạn theo IP nên từ Cloudflare có thể trả `Free Api Limit`; vẫn giữ làm cuối).
 
 ## 3. Giới hạn mạng và Queue cần nhớ
 

@@ -82,6 +82,12 @@ export interface MediaCandidate {
     | "reddit_video";
   width?: number;
   height?: number;
+  /**
+   * Header value the media host requires (TikTok CDN needs a TikTok Referer).
+   * When set, Telegram cannot download the URL itself: the probe sends the
+   * header and the publisher downloads the file in the Worker and uploads it.
+   */
+  referer?: string;
 }
 
 export interface ResolvedMedia {
@@ -90,6 +96,8 @@ export interface ResolvedMedia {
   size: number | null;
   contentType: string;
   width?: number;
+  /** Required Referer header; the publisher then uploads the video bytes instead of the URL. */
+  referer?: string;
 }
 
 export interface ResolvedPost {

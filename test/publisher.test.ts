@@ -88,6 +88,51 @@ describe("Telegram topic publisher", () => {
     expect(String(payload.text)).toBe(notice("en", "loading_content"));
   });
 
+  it("downloads a Referer-required video in the Worker and uploads it as Telegram multipart", async () => {
+    let downloadReferer: string | null = null;
+    let uploadMethod = "";
+    let form: FormData | null = null;
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url.includes("/aweme/v1/play/")) {
+        downloadReferer = request.headers.get("referer");
+        return new Response(new Uint8Array([0, 0, 0, 32, 0x66, 0x74, 0x79, 0x70]), { status: 200, headers: { "content-type": "video/mp4" } });
+      }
+      uploadMethod = new URL(request.url).pathname.split("/").pop() || "";
+      form = await request.formData();
+      return Response.json({ ok: true, result: { message_id: 55, video: { file_id: "uploaded-file" } } });
+    };
+    const media: ResolvedMedia = {
+      kind: "video",
+      sourceUrl: "https://www.tiktok.com/aweme/v1/play/?file_id=hd",
+      size: 8,
+      contentType: "video/mp4",
+      referer: "https://www.tiktok.com/",
+    };
+    const result = await publishPost("test-token", { chatId: "-100123", threadId: 42 }, [media], fakeFetch, { caption: "👤 Demo", replyToMessageId: 321 });
+    expect(downloadReferer).toBe("https://www.tiktok.com/");
+    expect(uploadMethod).toBe("sendVideo");
+    expect(result).toEqual({ messageIds: [55], fileId: "uploaded-file" });
+    expect(form!.get("chat_id")).toBe("-100123");
+    expect(form!.get("message_thread_id")).toBe("42");
+    expect(form!.get("caption")).toBe("👤 Demo");
+    expect(form!.get("supports_streaming")).toBe("true");
+    expect(JSON.parse(String(form!.get("reply_parameters")))).toEqual({ message_id: 321, allow_sending_without_reply: true });
+    expect(form!.get("video")).toBeTruthy();
+  });
+
+  it("rejects a Referer-required video over the 20 MiB direct limit without downloading it", async () => {
+    const neverFetch: typeof fetch = async () => { throw new Error("Unexpected network request"); };
+    const media: ResolvedMedia = {
+      kind: "video",
+      sourceUrl: "https://www.tiktok.com/aweme/v1/play/?file_id=big",
+      size: 20 * 1024 * 1024 + 1,
+      contentType: "video/mp4",
+      referer: "https://www.tiktok.com/",
+    };
+    await expect(publishPost("test", { chatId: "-100", threadId: null }, [media], neverFetch)).rejects.toMatchObject({ code: "too_large" });
+  });
+
   it("edits and deletes loading placeholders with Telegram message ids", async () => {
     const calls: { method: string; payload: Record<string, unknown> }[] = [];
     const fakeFetch: typeof fetch = async (input, init) => {

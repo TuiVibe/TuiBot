@@ -102,7 +102,7 @@ async function probeCandidate(
 ): Promise<MediaProbe> {
   let response: Response;
   try {
-    response = await probeMedia(provider, url, fetcher);
+    response = await probeMedia(provider, url, fetcher, candidate.referer);
   } catch (error) {
     if (error instanceof OperationError) throw error;
     // Network failures are transient; the Queue retries jobs that have not
@@ -138,7 +138,9 @@ async function probeCandidate(
     // Telegram can download the original Facebook CDN URL directly (verified
     // through Bot API) while a redirect target returned to Cloudflare Workers
     // may be unusable by Telegram. Keep the signed candidate URL for Facebook.
-    const sourceUrl = provider === "facebook" ? url.href : finalUrl.href;
+    // A candidate with a required Referer keeps its own URL too: the publisher
+    // re-fetches it (following redirects) with that header and uploads the bytes.
+    const sourceUrl = provider === "facebook" || candidate.referer ? url.href : finalUrl.href;
     return {
       kind: candidate.kind,
       sourceUrl,
@@ -146,25 +148,27 @@ async function probeCandidate(
       size,
       contentType,
       width: candidate.width,
+      ...(candidate.referer ? { referer: candidate.referer } : {}),
     };
   } finally {
     await response.body?.cancel().catch(() => {});
   }
 }
 
-async function probeMedia(provider: SourceProvider, url: URL, fetcher: typeof fetch): Promise<Response> {
+async function probeMedia(provider: SourceProvider, url: URL, fetcher: typeof fetch, referer?: string): Promise<Response> {
   const signal = AbortSignal.timeout(15_000);
+  const extraHeaders: Record<string, string> = referer ? { referer } : {};
   if (provider === "instagram" || provider === "threads" || provider === "tiktok") {
     return fetcher(url, {
       method: "GET",
-      headers: { range: "bytes=0-0", "user-agent": TELEGRAM_BOT_UA },
+      headers: { range: "bytes=0-0", "user-agent": TELEGRAM_BOT_UA, ...extraHeaders },
       redirect: "follow",
       signal,
     });
   }
   const response = await fetcher(url, {
     method: "HEAD",
-    headers: { "user-agent": TELEGRAM_BOT_UA },
+    headers: { "user-agent": TELEGRAM_BOT_UA, ...extraHeaders },
     redirect: "follow",
     signal,
   });
@@ -173,7 +177,7 @@ async function probeMedia(provider: SourceProvider, url: URL, fetcher: typeof fe
   await response.body?.cancel().catch(() => undefined);
   return fetcher(url, {
     method: "GET",
-    headers: { range: "bytes=0-0", "user-agent": TELEGRAM_BOT_UA },
+    headers: { range: "bytes=0-0", "user-agent": TELEGRAM_BOT_UA, ...extraHeaders },
     redirect: "follow",
     signal,
   });
