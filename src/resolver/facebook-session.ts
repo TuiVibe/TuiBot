@@ -1,16 +1,20 @@
 // Last-resort Facebook resolver for Stories (`/stories/<owner>/<token>/`).
 //
 // Public requests to a story URL always hit a login wall (measured: www with a
-// bot User-Agent redirects to /login.php, mbasic answers a login page,
-// m.facebook returns a logged-out JS shell with no media, plugins/oEmbed give
-// 400/404 and Facebed redirects back to facebook.com), so the story data is
-// only readable with a logged-in session. This resolver uses the
-// operator-supplied `FACEBOOK_COOKIE` session (`c_user` + `xs`) only in the
-// request `cookie` header — never in errors, traces or logs — and tries, in
-// order, the logged-in www story page (`?view_single=1`) and the lighter
-// mbasic page. A login redirect / login form is reported as a non-retryable
-// `access_denied` asking the operator to refresh `FACEBOOK_COOKIE`; a page
-// that loads but holds no story (expired after ~24 h or deleted) is `no_media`.
+// bot User-Agent redirects to /login.php, mbasic answers a login page or a
+// 301 to www, m.facebook returns a logged-out JS shell with no media,
+// plugins/oEmbed give 400/404 and Facebed redirects back to facebook.com), so
+// the story data is only readable with a logged-in session. This resolver
+// uses the operator-supplied `FACEBOOK_COOKIE` session (`c_user` + `xs`) only
+// in the request `cookie` header — never in errors, traces or logs — and loads
+// the logged-in www story page (`?view_single=1`). The story media is the
+// `attachments[].media` object of that page: photos carry
+// `"image":{"uri":"https://…","height":…,"width":…}`, videos carry
+// `"playable_url":"https://…mp4…"` (measured against live logged-in story
+// pages; stories have no `image_versions2`/`video_versions`). A login redirect
+// or login form is reported as a non-retryable `access_denied` asking the
+// operator to refresh `FACEBOOK_COOKIE`; a page that loads but holds no story
+// (expired after ~24 h or deleted) is `no_media`.
 
 import { balancedObject, isObject, jsonStringLiteral, positiveInt } from "../lib/json.ts";
 import type { JsonObject } from "../lib/html.ts";
@@ -21,7 +25,6 @@ import { sessionRequestHeaders } from "../sources/shared.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const WEB_ORIGIN = "https://www.facebook.com";
-const MBASIC_ORIGIN = "https://mbasic.facebook.com";
 const MAX_HTML_BYTES = 5_000_000;
 const MAX_DETAIL_CHARS = 320;
 /** Redirect targets and page paths that mean "not logged in". */
@@ -100,53 +103,33 @@ export async function resolveFacebookSession(
   } catch {
     throw new OperationError("Facebook session resolver got an invalid link", "no_media", false);
   }
-  const location = facebookStoryLocation(canonical.pathname);
-  if (!location) {
+  if (!facebookStoryLocation(canonical.pathname)) {
     throw new OperationError("Facebook session resolver could not read the story id from this link", "no_media", false);
   }
 
-  const failures: FetchFailure[] = [];
-
-  // 1. Logged-in www story page (`view_single` is what the shared link used;
-  // links.ts drops the query, so it is added back here).
+  // Logged-in www story page: `view_single` is what the shared link used;
+  // links.ts drops the query, so it is added back here. mbasic always answers
+  // a 301 to www (or to m.facebook's JS shell without media), so it is not
+  // tried.
   const wwwUrl = new URL(canonical.pathname, WEB_ORIGIN);
   wwwUrl.search = "?view_single=1";
-  const www = await fetchStoryPage(wwwUrl, WEB_ORIGIN, cookieHeader, timeoutMs, "www-story");
-  if (www.ok) {
-    const parsed = parseFacebookStoryHtml(www.html);
-    if (parsed.media.length) return buildPost(link, parsed);
-    if (LOGIN_FORM_HTML.test(www.html)) {
-      failures.push({ ok: false, detail: "www-story: HTML login form", cookieRejected: true, retryable: false });
-    } else {
-      failures.push({ ok: false, detail: `www-story: page loaded (${www.html.length} bytes) without story data`, cookieRejected: false, retryable: false });
+  const www = await fetchStoryPage(wwwUrl, cookieHeader, timeoutMs, "www-story");
+  if (!www.ok) {
+    const summary = www.detail.slice(0, MAX_DETAIL_CHARS);
+    if (www.cookieRejected) throw cookieRejected(summary);
+    if (www.retryable) {
+      throw new OperationError(`Facebook session page is temporarily unavailable (${summary})`, "upstream_http_error", true);
     }
-  } else {
-    failures.push(www);
-    if (www.cookieRejected) throw cookieRejected(www.detail);
+    throw new OperationError(`Facebook story is expired or unavailable (${summary})`, "no_media", false);
   }
-
-  // 2. Lighter mbasic page (plain server HTML) as a fallback.
-  const mbasicUrl = new URL(canonical.pathname, MBASIC_ORIGIN);
-  const mbasic = await fetchStoryPage(mbasicUrl, MBASIC_ORIGIN, cookieHeader, timeoutMs, "mbasic-story");
-  if (mbasic.ok) {
-    const parsed = parseMbasicStoryHtml(mbasic.html);
-    if (parsed.media.length) return buildPost(link, parsed);
-    if (LOGIN_FORM_HTML.test(mbasic.html)) {
-      failures.push({ ok: false, detail: "mbasic-story: HTML login form", cookieRejected: true, retryable: false });
-    } else {
-      failures.push({ ok: false, detail: `mbasic-story: page loaded (${mbasic.html.length} bytes) without story data`, cookieRejected: false, retryable: false });
-    }
-  } else {
-    failures.push(mbasic);
-    if (mbasic.cookieRejected) throw cookieRejected(mbasic.detail);
-  }
-
-  const summary = failures.map((failure) => failure.detail).join("; ").slice(0, MAX_DETAIL_CHARS);
-  if (failures.some((failure) => failure.cookieRejected)) throw cookieRejected(summary);
-  if (failures.some((failure) => failure.retryable) && !failures.some((failure) => !failure.retryable && !failure.cookieRejected)) {
-    throw new OperationError(`Facebook session page is temporarily unavailable (${summary})`, "upstream_http_error", true);
-  }
-  throw new OperationError(`Facebook story is expired or unavailable (${summary})`, "no_media", false);
+  const parsed = parseFacebookStoryHtml(www.html);
+  if (parsed.media.length) return buildPost(link, parsed);
+  if (LOGIN_FORM_HTML.test(www.html)) throw cookieRejected("www-story: HTML login form");
+  throw new OperationError(
+    `Facebook story is expired or unavailable (www-story: page loaded (${www.html.length} bytes) without story data)`,
+    "no_media",
+    false,
+  );
 }
 
 function buildPost(link: SourceLink, parsed: FacebookStoryParse): ResolvedPost {
@@ -161,13 +144,12 @@ function buildPost(link: SourceLink, parsed: FacebookStoryParse): ResolvedPost {
 
 async function fetchStoryPage(
   url: URL,
-  origin: string,
   cookieHeader: string,
   timeoutMs: number,
   label: string,
 ): Promise<FetchOutcome | FetchFailure> {
   const headers = sessionRequestHeaders({
-    origin,
+    origin: WEB_ORIGIN,
     referer: `${WEB_ORIGIN}/`,
     cookie: cookieHeader,
     navigation: true,
@@ -199,9 +181,6 @@ async function fetchStoryPage(
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
-    if (response.status === 404 || response.status === 410) {
-      return { ok: false, detail: `${label}: HTTP ${response.status}`, cookieRejected: false, retryable: false };
-    }
     if (response.status === 429 || response.status >= 500) {
       return { ok: false, detail: `${label}: HTTP ${response.status}`, cookieRejected: false, retryable: true };
     }
@@ -319,20 +298,40 @@ function mediaFromObject(object: JsonObject, kind: "image" | "video"): MediaCand
   }];
 }
 
+function mediaFromUriObject(object: JsonObject, kind: "image" | "video"): MediaCandidate[] {
+  const raw = typeof object.uri === "string" ? object.uri : typeof object.url === "string" ? object.url : undefined;
+  const url = safeFacebookMedia(raw);
+  if (!url) return [];
+  const width = positiveInt(object.width) ?? positiveInt(object.original_width);
+  const height = positiveInt(object.height) ?? positiveInt(object.original_height);
+  return [{
+    url,
+    kind,
+    sourceField: kind === "video" ? "facebook_video" : "facebook_photo",
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+  }];
+}
+
 function area(candidate: MediaCandidate): number {
   return (candidate.width ?? 0) * (candidate.height ?? 0);
 }
 
 /**
- * Parse the embedded story JSON of a logged-in www story page: video streams
- * (native HD/SD and playable URLs, then `video_versions` best first) before
- * images (`image_versions2` candidates, largest first), with a generic scan of
- * Facebook CDN URLs inside story regions as a last resort. Author comes from
- * the story owner/actors and the text from the story `message`.
+ * Parse the embedded story JSON of a logged-in www story page. The page
+ * carries the story media in `attachments[].media`:
+ *  - Photo: `"__typename":"Photo", …, "image":{"uri":"https://…","height":1920,"width":1080}`
+ *  - Video: `"__typename":"Video", …, "playable_url":"https://…mp4?…"`
+ * Photos come from `image` (or `previewImage`), videos from the
+ * native/playable URL keys and `video_versions` (highest first). Without an
+ * attachments media object the parser falls back to the generic key scan and
+ * the story-region CDN URL scan. Author comes from the story `owner` object
+ * and the text from the story `message`.
  */
 export function parseFacebookStoryHtml(html: string): FacebookStoryParse {
-  const videos = storyVideos(html);
-  const images = storyImages(html);
+  const attached = storyAttachedMedia(html);
+  const videos = attached.length ? attached.filter((item) => item.kind === "video") : storyVideos(html);
+  const images = attached.length ? attached.filter((item) => item.kind === "image") : storyImages(html);
   let media = videos.length ? videos : images;
   if (!media.length) media = storyFallbackMedia(html);
   const author = storyAuthor(html);
@@ -342,6 +341,69 @@ export function parseFacebookStoryHtml(html: string): FacebookStoryParse {
     ...(author ? { author } : {}),
     ...(description ? { description } : {}),
   };
+}
+
+/**
+ * Media of the story `attachments` array on the logged-in page:
+ * `"attachments":[{"media":{"__typename":"Photo","image":{"uri":"https:\/\/…","height":1920,"width":1080},…}}]`
+ * for photos and `"attachments":[{"media":{"__typename":"Video",…,"playable_url":"https:\/\/…mp4…"}}]`
+ * for videos. Each attachment object is parsed as JSON (so `\/` escapes are
+ * decoded) and only `Photo`/`Video` media objects are kept.
+ */
+function storyAttachedMedia(html: string): MediaCandidate[] {
+  const out: MediaCandidate[] = [];
+  const anchor = "\"attachments\":[";
+  let search = 0;
+  for (let count = 0; count < 12 && out.length < 40; count++) {
+    const index = html.indexOf(anchor, search);
+    if (index < 0) break;
+    let cursor = index + anchor.length;
+    search = cursor;
+    while (out.length < 40) {
+      while (cursor < html.length && /[\s,]/.test(html[cursor]!)) cursor++;
+      if (html[cursor] !== "{") break;
+      const text = balancedObject(html, cursor);
+      if (!text) break;
+      cursor += text.length;
+      let attachment: unknown;
+      try {
+        attachment = JSON.parse(text);
+      } catch {
+        break;
+      }
+      if (isObject(attachment) && isObject(attachment.media)) out.push(...mediaFromStoryNode(attachment.media));
+    }
+  }
+  return out;
+}
+
+/** Media candidates of one story attachment `media` object. */
+function mediaFromStoryNode(media: JsonObject): MediaCandidate[] {
+  const typename = typeof media.__typename === "string" ? media.__typename : "";
+  const out: MediaCandidate[] = [];
+  if (typename === "Video") {
+    for (const key of ["browser_native_hd_url", "playable_url_quality_hd", "playable_url", "browser_native_sd_url"]) {
+      const raw = media[key];
+      const url = safeFacebookMedia(typeof raw === "string" ? raw : undefined);
+      if (url) {
+        out.push({ url, kind: "video", sourceField: "facebook_video" });
+        break;
+      }
+    }
+    if (Array.isArray(media.video_versions)) {
+      const versions: MediaCandidate[] = [];
+      for (const entry of media.video_versions) if (isObject(entry)) versions.push(...mediaFromUriObject(entry, "video"));
+      versions.sort((a, b) => area(b) - area(a));
+      out.push(...versions);
+    }
+    return out;
+  }
+  if (typename === "Photo") {
+    if (isObject(media.image)) out.push(...mediaFromUriObject(media.image, "image"));
+    if (!out.length && isObject(media.previewImage)) out.push(...mediaFromUriObject(media.previewImage, "image"));
+    return out;
+  }
+  return out;
 }
 
 function storyVideos(html: string): MediaCandidate[] {
@@ -394,37 +456,6 @@ function storyFallbackMedia(html: string): MediaCandidate[] {
   return out;
 }
 
-/**
- * Parse the mbasic story page: `<video src>` / `/video_redirect/?src=<url>` for
- * videos and Facebook CDN `<img src>` (never static UI assets) for photos.
- */
-export function parseMbasicStoryHtml(html: string): FacebookStoryParse {
-  const media: MediaCandidate[] = [];
-  for (const match of html.matchAll(/<video[^>]+src="([^"]+)"/gi)) {
-    const url = safeFacebookMedia(decodeAttribute(match[1]!));
-    if (url) media.push({ url, kind: "video", sourceField: "facebook_video" });
-  }
-  for (const match of html.matchAll(/\/video_redirect\/\?src=([^"'&>]+)/gi)) {
-    const url = safeFacebookMedia(decodeAttribute(decodeURIComponent(match[1]!)));
-    if (url) media.push({ url, kind: "video", sourceField: "facebook_video" });
-  }
-  if (!media.length) {
-    for (const match of html.matchAll(/<img[^>]+src="([^"]+)"/gi)) {
-      const raw = decodeAttribute(match[1]!);
-      if (/(?:p(?:32|40|50|64)x\d+|_s\.jpg|_t\.jpg|c0\.\d+\.\d+\.\d+_q)/i.test(raw)) continue;
-      const url = safeFacebookMedia(raw);
-      if (url) media.push({ url, kind: "image", sourceField: "facebook_photo" });
-    }
-  }
-  const author = storyAuthor(html);
-  const description = storyDescription(html);
-  return {
-    media: dedupeMedia(media),
-    ...(author ? { author } : {}),
-    ...(description ? { description } : {}),
-  };
-}
-
 function decodeAttribute(value: string): string {
   return value.replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/&#x27;|&#39;/g, "'").trim();
 }
@@ -440,11 +471,26 @@ function dedupeMedia(media: MediaCandidate[]): MediaCandidate[] {
   return out;
 }
 
-/** Story author from the embedded `owner` / `actors` objects. */
+/** Story author from the embedded `owner` / `actors` objects (first one that carries a name). */
 function storyAuthor(html: string): string | undefined {
-  for (const anchor of ["\"owner\":", "\"actors\":", "\"story_actors\":"]) {
-    for (const object of jsonObjectsAfter(html, anchor, 800, 4)) {
-      if (typeof object.name === "string" && object.name.trim()) {
+  for (const anchor of ["\"owner\":", "\"story_actors\":", "\"actors\":"]) {
+    let from = 0;
+    for (let count = 0; count < 80; count++) {
+      const index = html.indexOf(anchor, from);
+      if (index < 0) break;
+      from = index + anchor.length;
+      let cursor = from;
+      while (cursor < html.length && /[\s[]/.test(html[cursor]!)) cursor++;
+      if (html[cursor] !== "{") continue;
+      const text = balancedObject(html, cursor);
+      if (!text) continue;
+      let object: unknown;
+      try {
+        object = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      if (isObject(object) && typeof object.name === "string" && object.name.trim()) {
         const name = cleanText(object.name);
         if (name) return name;
       }

@@ -3,7 +3,6 @@ import { http, HttpResponse } from "msw";
 import {
   facebookStoryLocation,
   parseFacebookStoryHtml,
-  parseMbasicStoryHtml,
   resolveFacebookSession,
 } from "../src/resolver/facebook-session.ts";
 import { resolvePost } from "../src/resolver/index.ts";
@@ -15,39 +14,32 @@ const OWNER = "102347695646910";
 const TOKEN = "UzpfSVNDOjExMTkzOTY4MjExMDYwMzM=";
 const STORY_PATH = `/stories/${OWNER}/${TOKEN}/`;
 const STORY_URL = `https://www.facebook.com${STORY_PATH}`;
-const MBASIC_URL = `https://mbasic.facebook.com${STORY_PATH}`;
 const STORY_COOKIE = "datr=fb-datr-1; c_user=50000000000001; xs=fb-xs-1; fr=fb-fr-1";
 
 function storyLink(kind: SourceLink["kind"] = "story"): SourceLink {
-  return { originalUrl: STORY_URL, canonicalUrl: STORY_URL, kind, provider: "facebook", position: 0 };
+  const canonical = kind === "story" ? STORY_URL : `https://www.facebook.com/demo_page/posts/1000000000000009/`;
+  return { originalUrl: canonical, canonicalUrl: canonical, kind, provider: "facebook", position: 0 };
 }
 
-function scriptPage(payload: object): string {
+/** Logged-in story page as measured live: media lives in `attachments[].media`. */
+function page(payload: object): string {
   return `<html><head><title>Facebook</title></head><body><script type="application/json" data-sjs>${JSON.stringify(payload)}</script></body></html>`;
 }
 
-function videoStoryPage(): string {
-  return scriptPage({
+function storyPage(media: object, options: { owner?: string; message?: string | null } = {}): string {
+  return page({
     require: [{
       __bbox: {
         result: {
           data: {
             story_bucket: {
-              owner: { id: OWNER, name: "見本著者" },
-              bucket_stories: {
+              owner: { id: OWNER, name: options.owner ?? "見本著者" },
+              unified_stories_with_notes: {
                 edges: [{
                   node: {
                     story: {
-                      message: { text: "Story video caption" },
-                      attachments: [{
-                        media: {
-                          __typename: "Video",
-                          video_versions: [
-                            { url: "https://video.xx.fbcdn.net/v/t42/sd-stream.mp4?oh=1&oe=2", width: 480, height: 852 },
-                            { url: "https://video.xx.fbcdn.net/v/t42/hd-stream.mp4?oh=3&oe=4", width: 720, height: 1280 },
-                          ],
-                        },
-                      }],
+                      id: TOKEN,
+                      attachments: [{ media: { ...(options.message !== undefined ? { message: options.message === null ? null : { text: options.message } } : {}), ...media } }],
                     },
                   },
                 }],
@@ -60,41 +52,19 @@ function videoStoryPage(): string {
   });
 }
 
-function photoStoryPage(): string {
-  return scriptPage({
-    require: [{
-      __bbox: {
-        result: {
-          data: {
-            story_bucket: {
-              owner: { id: OWNER, name: "見本著者" },
-              bucket_stories: {
-                edges: [{
-                  node: {
-                    story: {
-                      message: { text: "Story photo caption" },
-                      attachments: [{
-                        media: {
-                          __typename: "Photo",
-                          image_versions2: {
-                            candidates: [
-                              { url: "https://scontent.xx.fbcdn.net/v/small-story.jpg?oh=1", width: 854, height: 480 },
-                              { url: "https://scontent.xx.fbcdn.net/v/large-story.jpg?oh=2", width: 1080, height: 1920 },
-                            ],
-                          },
-                        },
-                      }],
-                    },
-                  },
-                }],
-              },
-            },
-          },
-        },
-      },
-    }],
-  });
-}
+const VIDEO_STORY_PAGE = storyPage({
+  __typename: "Video",
+  id: "1571617678142637",
+  playable_url: "https://scontent.xx.fbcdn.net/o1/v/t2/f2/m412/story-video.mp4?oh=1&oe=2",
+  image: { height: 1440, width: 1080 },
+}, { message: "" });
+
+const PHOTO_STORY_PAGE = storyPage({
+  __typename: "Photo",
+  id: "1503714888616600",
+  image: { uri: "https://scontent.fsgn10-1.fna.fbcdn.net/v/t51.82787-15/story-photo.jpg?oh=3&oe=4", height: 1920, width: 1080 },
+  previewImage: { uri: "https://scontent.fsgn10-1.fna.fbcdn.net/v/t51.82787-15/story-preview.jpg?stp=s960x960&oh=5" },
+}, { message: "Story photo caption" });
 
 const LOGIN_PAGE_HTML = '<html><head><title>Đăng nhập vào Facebook</title></head><body><form><input name="email"><input type="password" name="pass"></form></body></html>';
 const EMPTY_PAGE_HTML = "<html><head><title>Facebook</title></head><body><div>nothing here</div></body></html>";
@@ -115,82 +85,74 @@ describe("Facebook story link parsing (facebookStoryLocation)", () => {
 });
 
 describe("Facebook story HTML parsing", () => {
-  it("picks the highest video_versions rendition first with author and story text", () => {
-    const parsed = parseFacebookStoryHtml(videoStoryPage());
-    expect(parsed.media[0]).toEqual({
-      url: "https://video.xx.fbcdn.net/v/t42/hd-stream.mp4?oh=3&oe=4",
-      kind: "video",
-      sourceField: "facebook_video",
-      width: 720,
-      height: 1280,
-    });
-    expect(parsed.media[1]?.url).toBe("https://video.xx.fbcdn.net/v/t42/sd-stream.mp4?oh=1&oe=2");
-    expect(parsed.author).toBe("見本著者");
-    expect(parsed.description).toBe("Story video caption");
-  });
-
-  it("prefers native browser video URLs and falls back to image_versions2 candidates largest first", () => {
-    const native = scriptPage({
-      require: [{ __bbox: { result: { data: { story_bucket: { owner: { name: "Demo Author" }, bucket_stories: { edges: [{ node: { story: {
-        attachments: [{ media: { __typename: "Video", browser_native_sd_url: "https://video.xx.fbcdn.net/v/sd.mp4?oh=1", browser_native_hd_url: "https://video.xx.fbcdn.net/v/hd.mp4?oh=2" } }],
-      } } }] } } } } } }],
-    });
-    const video = parseFacebookStoryHtml(native);
-    expect(video.media.map((item) => item.url)).toEqual([
-      "https://video.xx.fbcdn.net/v/hd.mp4?oh=2",
-      "https://video.xx.fbcdn.net/v/sd.mp4?oh=1",
-    ]);
-    expect(video.media.every((item) => item.kind === "video")).toBe(true);
-
-    const photo = parseFacebookStoryHtml(photoStoryPage());
-    expect(photo.media[0]).toEqual({
-      url: "https://scontent.xx.fbcdn.net/v/large-story.jpg?oh=2",
+  it("parses a story photo attachment: image.uri with its dimensions, not the smaller previewImage", () => {
+    const parsed = parseFacebookStoryHtml(PHOTO_STORY_PAGE);
+    expect(parsed.media).toEqual([{
+      url: "https://scontent.fsgn10-1.fna.fbcdn.net/v/t51.82787-15/story-photo.jpg?oh=3&oe=4",
       kind: "image",
       sourceField: "facebook_photo",
       width: 1080,
       height: 1920,
-    });
-    expect(photo.media[1]?.url).toBe("https://scontent.xx.fbcdn.net/v/small-story.jpg?oh=1");
-    expect(photo.author).toBe("見本著者");
-    expect(photo.description).toBe("Story photo caption");
+    }]);
+    expect(parsed.author).toBe("見本著者");
+    expect(parsed.description).toBe("Story photo caption");
   });
 
-  it("never returns static UI assets, avatars or non-Facebook hosts as story media", () => {
-    const hostile = scriptPage({
-      require: [{ __bbox: { result: { data: { story_bucket: { owner: { name: "Demo" }, bucket_stories: { edges: [{ node: { story: {
-        attachments: [{ media: {
-          image_versions2: {
-            candidates: [
-              { url: "https://static.xx.fbcdn.net/rsrc.php/v1/y4/r/abc.png", width: 9999, height: 9999 },
-              { url: "https://evil.example/v/story.jpg", width: 5000, height: 5000 },
-              { url: "https://scontent.xx.fbcdn.net/v/real-story.jpg?oh=9", width: 720, height: 1280 },
-            ],
-          },
-        } }],
-      } } }] } } } } } }],
+  it("uses previewImage only when the photo has no image, and rejects static assets or foreign hosts", () => {
+    const previewOnly = storyPage({
+      __typename: "Photo",
+      image: { uri: "https://static.xx.fbcdn.net/rsrc.php/v1/y4/r/placeholder.png", width: 9999, height: 9999 },
+      previewImage: { uri: "https://scontent.xx.fbcdn.net/v/story-preview-only.jpg?oh=9", width: 720, height: 1280 },
     });
-    const parsed = parseFacebookStoryHtml(hostile);
-    expect(parsed.media.map((item) => item.url)).toEqual(["https://scontent.xx.fbcdn.net/v/real-story.jpg?oh=9"]);
+    expect(parseFacebookStoryHtml(previewOnly).media.map((item) => item.url))
+      .toEqual(["https://scontent.xx.fbcdn.net/v/story-preview-only.jpg?oh=9"]);
+
+    const foreign = storyPage({ __typename: "Photo", image: { uri: "https://evil.example/v/story.jpg", width: 10, height: 10 } });
+    expect(parseFacebookStoryHtml(foreign).media).toEqual([]);
   });
 
-  it("parses mbasic pages: <video src>, /video_redirect/?src=… and non-avatar Facebook images", () => {
-    const video = parseMbasicStoryHtml([
-      '<html><body><video src="https://video.xx.fbcdn.net/v/t42/mbasic.mp4?oh=1"></video></body></html>',
-    ].join(""));
-    expect(video.media).toEqual([{ url: "https://video.xx.fbcdn.net/v/t42/mbasic.mp4?oh=1", kind: "video", sourceField: "facebook_video" }]);
+  it("parses a story video attachment: native HD URL first, then playable_url, then SD", () => {
+    const native = storyPage({
+      __typename: "Video",
+      browser_native_sd_url: "https://scontent.xx.fbcdn.net/v/sd.mp4?oh=1",
+      browser_native_hd_url: "https://scontent.xx.fbcdn.net/v/hd.mp4?oh=2",
+      playable_url: "https://scontent.xx.fbcdn.net/v/playable.mp4?oh=3",
+    });
+    expect(parseFacebookStoryHtml(native).media).toEqual([{
+      url: "https://scontent.xx.fbcdn.net/v/hd.mp4?oh=2",
+      kind: "video",
+      sourceField: "facebook_video",
+    }]);
 
-    const redirect = parseMbasicStoryHtml([
-      '<html><body><a href="/video_redirect/?src=https%3A%2F%2Fvideo.xx.fbcdn.net%2Fv%2Ft42%2Fredir.mp4%3Foh%3D2&amp;ref=1">Watch</a></body></html>',
-    ].join(""));
-    expect(redirect.media).toEqual([{ url: "https://video.xx.fbcdn.net/v/t42/redir.mp4?oh=2", kind: "video", sourceField: "facebook_video" }]);
+    const playable = parseFacebookStoryHtml(VIDEO_STORY_PAGE);
+    expect(playable.media).toEqual([{
+      url: "https://scontent.xx.fbcdn.net/o1/v/t2/f2/m412/story-video.mp4?oh=1&oe=2",
+      kind: "video",
+      sourceField: "facebook_video",
+    }]);
 
-    const photo = parseMbasicStoryHtml([
-      '<html><body>',
-      '<img src="https://scontent.xx.fbcdn.net/v/p50x50/avatar-small.jpg?oh=1">',
-      '<img src="https://scontent.xx.fbcdn.net/v/t39/story-photo.jpg?oh=2">',
-      "</body></html>",
-    ].join(""));
-    expect(photo.media).toEqual([{ url: "https://scontent.xx.fbcdn.net/v/t39/story-photo.jpg?oh=2", kind: "image", sourceField: "facebook_photo" }]);
+    const sdOnly = storyPage({ __typename: "Video", browser_native_sd_url: "https://scontent.xx.fbcdn.net/v/sd-only.mp4?oh=4" });
+    expect(parseFacebookStoryHtml(sdOnly).media[0]?.url).toBe("https://scontent.xx.fbcdn.net/v/sd-only.mp4?oh=4");
+  });
+
+  it("falls back to generic video keys when the page has no attachments media (no image_versions2 for stories)", () => {
+    const generic = [
+      '<meta property="og:title" content="Demo">',
+      '<script type="application/json">{"video":{"browser_native_hd_url":"https://scontent.xx.fbcdn.net/v/generic-hd.mp4?oh=7"}}</script>',
+    ].join("");
+    const parsed = parseFacebookStoryHtml(generic);
+    expect(parsed.media[0]?.url).toBe("https://scontent.xx.fbcdn.net/v/generic-hd.mp4?oh=7");
+    expect(parsed.media[0]?.kind).toBe("video");
+  });
+
+  it("picks the first named owner object without being distracted by nameless viewer owner objects", () => {
+    const html = [
+      '<script type="application/json">{"viewer":{"owner":{"__typename":"User","profile_picture":{"uri":"https://scontent.xx.fbcdn.net/v/avatar.jpg"},"id":"1"}}}</script>',
+      '<script type="application/json">{"story":{"owner":{"__typename":"User","id":"2","name":"Real Story Owner"}}}</script>',
+      PHOTO_STORY_PAGE,
+    ].join("");
+    // The photo page's own owner comes last; nameless viewer objects must not stop the scan.
+    expect(parseFacebookStoryHtml(html).author).toBe("見本著者");
   });
 });
 
@@ -207,16 +169,16 @@ describe("Facebook session resolver (FACEBOOK_COOKIE fallback)", () => {
           secDest: request.headers.get("sec-fetch-dest"),
           agent: request.headers.get("user-agent"),
         };
-        return HttpResponse.html(videoStoryPage());
+        return HttpResponse.html(VIDEO_STORY_PAGE);
       }),
     );
     const post = await resolveFacebookSession(storyLink(), STORY_COOKIE);
-    expect(post.media[0]).toMatchObject({
-      url: "https://video.xx.fbcdn.net/v/t42/hd-stream.mp4?oh=3&oe=4",
+    expect(post.media).toEqual([{
+      url: "https://scontent.xx.fbcdn.net/o1/v/t2/f2/m412/story-video.mp4?oh=1&oe=2",
       kind: "video",
-    });
+      sourceField: "facebook_video",
+    }]);
     expect(post.author).toBe("見本著者");
-    expect(post.description).toBe("Story video caption");
     expect(post.completeness).toBe("complete");
     expect(seen).toEqual({
       cookie: STORY_COOKIE,
@@ -228,25 +190,19 @@ describe("Facebook session resolver (FACEBOOK_COOKIE fallback)", () => {
     });
   });
 
-  it("falls back to the mbasic story page when the www page loads without story data", async () => {
-    network.use(
-      http.get(STORY_URL, () => HttpResponse.html(EMPTY_PAGE_HTML)),
-      http.get(MBASIC_URL, () => HttpResponse.html('<html><body><img src="https://scontent.xx.fbcdn.net/v/t39/mbasic-story.jpg?oh=7"></body></html>')),
-    );
+  it("resolves a photo story with its dimensions", async () => {
+    network.use(http.get(STORY_URL, () => HttpResponse.html(PHOTO_STORY_PAGE)));
     const post = await resolveFacebookSession(storyLink(), STORY_COOKIE);
-    expect(post.media).toEqual([{ url: "https://scontent.xx.fbcdn.net/v/t39/mbasic-story.jpg?oh=7", kind: "image", sourceField: "facebook_photo" }]);
+    expect(post.media[0]).toMatchObject({
+      url: "https://scontent.fsgn10-1.fna.fbcdn.net/v/t51.82787-15/story-photo.jpg?oh=3&oe=4",
+      kind: "image",
+      width: 1080,
+      height: 1920,
+    });
+    expect(post.description).toBe("Story photo caption");
   });
 
-  it("still resolves through mbasic when the www page answers an HTML login form", async () => {
-    network.use(
-      http.get(STORY_URL, () => HttpResponse.html(LOGIN_PAGE_HTML)),
-      http.get(MBASIC_URL, () => HttpResponse.html('<html><body><video src="https://video.xx.fbcdn.net/v/t42/mbasic-fallback.mp4?oh=5"></video></body></html>')),
-    );
-    const post = await resolveFacebookSession(storyLink(), STORY_COOKIE);
-    expect(post.media).toEqual([{ url: "https://video.xx.fbcdn.net/v/t42/mbasic-fallback.mp4?oh=5", kind: "video", sourceField: "facebook_video" }]);
-  });
-
-  it("reports a login redirect or login form as a non-retryable access_denied without echoing cookie parts", async () => {
+  it("reports a login redirect or a login form as a non-retryable access_denied without echoing cookie parts", async () => {
     network.use(
       http.get(STORY_URL, () => HttpResponse.redirect("https://www.facebook.com/login.php?next=%2Fstories%2Fdemo%2F", 302)),
     );
@@ -258,10 +214,7 @@ describe("Facebook session resolver (FACEBOOK_COOKIE fallback)", () => {
     expect(redirected.message).not.toContain("fb-datr-1");
 
     resetNetwork();
-    network.use(
-      http.get(STORY_URL, () => HttpResponse.html(LOGIN_PAGE_HTML)),
-      http.get(MBASIC_URL, () => HttpResponse.html(LOGIN_PAGE_HTML)),
-    );
+    network.use(http.get(STORY_URL, () => HttpResponse.html(LOGIN_PAGE_HTML)));
     const form = await resolveFacebookSession(storyLink(), STORY_COOKIE).catch((caught) => caught);
     expect(form).toMatchObject({ code: "access_denied", retryable: false });
     expect(form.message).toContain("login form");
@@ -269,21 +222,21 @@ describe("Facebook session resolver (FACEBOOK_COOKIE fallback)", () => {
   });
 
   it("reports an expired/empty story as no_media and keeps rate limits retryable", async () => {
-    network.use(
-      http.get(STORY_URL, () => HttpResponse.html(EMPTY_PAGE_HTML)),
-      http.get(MBASIC_URL, () => HttpResponse.html(EMPTY_PAGE_HTML)),
-    );
+    network.use(http.get(STORY_URL, () => HttpResponse.html(EMPTY_PAGE_HTML)));
     const empty = await resolveFacebookSession(storyLink(), STORY_COOKIE).catch((caught) => caught);
     expect(empty).toMatchObject({ code: "no_media", retryable: false });
     expect(empty.message).toContain("expired or unavailable");
+    expect(empty.message).toContain("without story data");
 
     resetNetwork();
-    network.use(
-      http.get(STORY_URL, () => new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } })),
-      http.get(MBASIC_URL, () => new HttpResponse(null, { status: 503 })),
-    );
+    network.use(http.get(STORY_URL, () => new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } })));
     await expect(resolveFacebookSession(storyLink(), STORY_COOKIE))
       .rejects.toMatchObject({ code: "upstream_http_error", retryable: true });
+
+    resetNetwork();
+    network.use(http.get(STORY_URL, () => new HttpResponse(null, { status: 404 })));
+    await expect(resolveFacebookSession(storyLink(), STORY_COOKIE))
+      .rejects.toMatchObject({ code: "no_media", retryable: false });
   });
 
   it("rejects non-Facebook links and non-story Facebook links", async () => {
@@ -295,9 +248,9 @@ describe("Facebook session resolver (FACEBOOK_COOKIE fallback)", () => {
 });
 
 describe("Facebook story chain with the session resolver", () => {
-  /** Public requests answer the login redirect; the cookie request gets the story. */
-  function mockStoryHost(storyHtml: string, mode: "photo" | "video" | "login" = "video"): { counts: { direct: number; session: number; login: number } } {
-    const counts = { direct: 0, session: 0, login: 0 };
+  /** Public requests answer the login redirect; the cookie request gets the story (or a login wall). */
+  function mockStoryHost(storyHtml: string, mode: "photo" | "video" | "login" = "video"): { counts: { direct: number; session: number } } {
+    const counts = { direct: 0, session: 0 };
     network.use(
       http.get(STORY_URL, ({ request }) => {
         if (request.headers.get("cookie")) {
@@ -308,24 +261,20 @@ describe("Facebook story chain with the session resolver", () => {
         counts.direct += 1;
         return HttpResponse.redirect("https://www.facebook.com/login.php?next=%2Fstories%2Fdemo%2F", 302);
       }),
-      http.get("https://www.facebook.com/login.php", () => {
-        counts.login += 1;
-        return HttpResponse.html(LOGIN_PAGE_HTML);
-      }),
-      http.get(MBASIC_URL, ({ request }) => (request.headers.get("cookie") ? HttpResponse.html(EMPTY_PAGE_HTML) : new HttpResponse(null, { status: 503 }))),
+      http.get("https://www.facebook.com/login.php", () => HttpResponse.html(LOGIN_PAGE_HTML)),
     );
     return { counts };
   }
 
   it("uses facebook_direct → facebook_session for stories, skipping Facebed, when a cookie is configured", async () => {
-    const { counts } = mockStoryHost(videoStoryPage());
+    const { counts } = mockStoryHost(VIDEO_STORY_PAGE);
     let facebedCalls = 0;
     network.use(
       http.get("https://facebed.com/*", () => { facebedCalls += 1; return new HttpResponse(null, { status: 404 }); }),
     );
     const trace: ResolverTrace = [];
     const post = await resolvePost(storyLink(), "https://facebed.com", trace, { facebookCookie: STORY_COOKIE });
-    expect(post.media[0]?.url).toBe("https://video.xx.fbcdn.net/v/t42/hd-stream.mp4?oh=3&oe=4");
+    expect(post.media[0]?.url).toBe("https://scontent.xx.fbcdn.net/o1/v/t2/f2/m412/story-video.mp4?oh=1&oe=2");
     expect(post.author).toBe("見本著者");
     expect(counts.direct).toBe(1);
     expect(counts.session).toBe(1);
