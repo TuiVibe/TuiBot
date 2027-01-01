@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
-import { resolveRedditEmbed } from "../src/resolver/reddit-embed.ts";
+import { parseRedditPath, resolveRedditEmbed } from "../src/resolver/reddit-embed.ts";
 import { resolvePost } from "../src/resolver/index.ts";
 import type { ResolverTrace } from "../src/resolver/index.ts";
 import type { SourceLink } from "../src/types.ts";
@@ -250,5 +250,144 @@ describe("Reddit embed resolver", () => {
   it("rejects a non-Reddit link and unsupported paths without any network call", async () => {
     await expect(resolveRedditEmbed({ ...link("https://www.reddit.com/r/demo_sub/comments/demogal01/"), provider: "facebook" })).rejects.toMatchObject({ code: "no_media" });
     await expect(resolveRedditEmbed(link("https://www.reddit.com/r/demo_sub/"))).rejects.toMatchObject({ code: "no_media" });
+  });
+});
+
+describe("Reddit comment permalinks", () => {
+  function commentEmbedHtml(options: {
+    commentId: string;
+    postId?: string;
+    subreddit?: string;
+    author?: string;
+    bodyHtml?: string;
+    includeContext?: boolean;
+  }): string {
+    const subreddit = options.subreddit ?? "demo_sub";
+    const postId = options.postId ?? "demopost01";
+    const commentId = options.commentId;
+    const author = options.author ?? "DemoAuthor";
+    const context = JSON.stringify({
+      action_info: { page_type: "embed" },
+      embed: { type: "comment" },
+      comment: { id: `t1_${commentId}`, post_id: `t3_${postId}`, score: 12, type: "comment" },
+      subreddit: { id: "t5_demo", name: subreddit },
+    });
+    return [
+      "<html><head><title>Reddit - The heart of the internet</title></head><body>",
+      options.includeContext === false ? "" : `<faceplate-tracker data-faceplate-tracking-context="${escapeAttr(context)}"></faceplate-tracker>`,
+      `<div id="t1_${commentId}-embed-wrapper"><div id="embed-container">`,
+      `<a href="https://www.reddit.com/user/${author}/?utm_source=embedv2" data-testid="user-icon">avatar</a>`,
+      `<a href="https://www.reddit.com/user/${author}/?utm_source=embedv2" data-testid="user-name" target="_blank"> ${author} </a>`,
+      `commented on <a data-testid="post-link" href="https://www.reddit.com/r/${subreddit}/comments/${postId}/demo_slug/">post</a>`,
+      `<div class="text-14"><div id="t1_${commentId}-post-rtjson-content" class="inline-block" dir="auto">${options.bodyHtml ?? "<p>Demo comment body</p>"}</div></div>`,
+      "</div></div></body></html>",
+    ].join("");
+  }
+
+  const COMMENT_BODY = [
+    "<p><strong>Heading line</strong></p>",
+    "<p>First paragraph with a <a href=\"https://example.test/x\">link</a> and it&#39;s done.</p>",
+    "<ul><li><p><a href=\"https://a.test/\">One</a>, once a day</p></li><li><p>Two</p></li></ul>",
+    "<blockquote><p>Quoted line</p></blockquote>",
+  ].join("");
+
+  it("parses comment permalinks (/comment/<id> and the older /<slug>/<id>/ form) as comment targets", () => {
+    expect(parseRedditPath("/r/demo_sub/comments/demopost01/comment/democomment01/")).toEqual({
+      kind: "comment", subreddit: "demo_sub", postId: "demopost01", commentId: "democomment01",
+    });
+    expect(parseRedditPath("/r/demo_sub/comments/demopost01/demo_slug/democomment01")).toEqual({
+      kind: "comment", subreddit: "demo_sub", postId: "demopost01", commentId: "democomment01",
+    });
+    expect(parseRedditPath("/comments/demopost01/comment/democomment01/")).toEqual({
+      kind: "comment", subreddit: null, postId: "demopost01", commentId: "democomment01",
+    });
+    // A plain post link (slug only) is still a post target.
+    expect(parseRedditPath("/r/demo_sub/comments/demopost01/demo_slug/")).toEqual({
+      kind: "post", subreddit: "demo_sub", postId: "demopost01", slug: "demo_slug",
+    });
+  });
+
+  it("resolves a comment permalink to a text-only post with the comment author, text and link", async () => {
+    network.use(http.get("https://embed.reddit.com/r/demo_sub/comments/demopost01/comment/democomment01/", () => HttpResponse.html(commentEmbedHtml({
+      commentId: "democomment01",
+      bodyHtml: COMMENT_BODY,
+    }))));
+    const post = await resolveRedditEmbed(link("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/democomment01/"));
+    expect(post.media).toEqual([]);
+    expect(post.completeness).toBe("complete");
+    expect(post.author).toBe("u/DemoAuthor");
+    expect(post.link.canonicalUrl).toBe("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/democomment01/");
+    expect(post.description).toBe([
+      "Heading line",
+      "",
+      "First paragraph with a link and it's done.",
+      "• One, once a day",
+      "• Two",
+      "",
+      "Quoted line",
+    ].join("\n"));
+  });
+
+  it("requests the comment embed for the older /<slug>/<commentId>/ form and normalizes the link", async () => {
+    network.use(http.get("https://embed.reddit.com/r/demo_sub/comments/demopost01/comment/democomment03/", () => HttpResponse.html(commentEmbedHtml({
+      commentId: "democomment03",
+      bodyHtml: "<p>Older permalink body</p>",
+    }))));
+    const post = await resolveRedditEmbed(link("https://www.reddit.com/r/demo_sub/comments/demopost01/demo_slug/democomment03/"));
+    expect(post.media).toEqual([]);
+    expect(post.description).toBe("Older permalink body");
+    expect(post.link.canonicalUrl).toBe("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/democomment03/");
+  });
+
+  it("uses the frontpage embed placeholder for bare /comments/<post>/comment/<id> links and fills in the real subreddit", async () => {
+    network.use(http.get("https://embed.reddit.com/r/frontpage/comments/demopost02/comment/democomment02/", () => HttpResponse.html(commentEmbedHtml({
+      commentId: "democomment02",
+      postId: "demopost02",
+      subreddit: "demo_sub",
+    }))));
+    const post = await resolveRedditEmbed(link("https://www.reddit.com/comments/demopost02/comment/democomment02/"));
+    expect(post.media).toEqual([]);
+    expect(post.author).toBe("u/DemoAuthor");
+    expect(post.description).toBe("Demo comment body");
+    expect(post.link.canonicalUrl).toBe("https://www.reddit.com/r/demo_sub/comments/demopost02/comment/democomment02/");
+  });
+
+  it("reports deleted/unavailable comments (no comment context or empty body) as no_media and keeps 403/429/404 mapped", async () => {
+    network.use(
+      http.get("https://embed.reddit.com/r/demo_sub/comments/demopost01/comment/demogone01/", () => HttpResponse.html(commentEmbedHtml({
+        commentId: "demogone01",
+        includeContext: false,
+      }))),
+      http.get("https://embed.reddit.com/r/demo_sub/comments/demopost01/comment/demoempty1/", () => HttpResponse.html(commentEmbedHtml({
+        commentId: "demoempty1",
+        bodyHtml: "<p>   </p>",
+      }))),
+      http.get("https://embed.reddit.com/r/demo_sub/comments/demopost01/comment/demo403c01/", () => new HttpResponse(null, { status: 403 })),
+      http.get("https://embed.reddit.com/r/demo_sub/comments/demopost01/comment/demo429c01/", () => new HttpResponse(null, { status: 429, headers: { "retry-after": "0" } })),
+      http.get("https://embed.reddit.com/r/demo_sub/comments/demopost01/comment/demo404c01/", () => new HttpResponse(null, { status: 404 })),
+    );
+    await expect(resolveRedditEmbed(link("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/demogone01/")))
+      .rejects.toMatchObject({ code: "no_media", retryable: false });
+    await expect(resolveRedditEmbed(link("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/demoempty1/")))
+      .rejects.toMatchObject({ code: "no_media", retryable: false });
+    await expect(resolveRedditEmbed(link("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/demo403c01/")))
+      .rejects.toMatchObject({ code: "access_denied", retryable: false });
+    await expect(resolveRedditEmbed(link("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/demo429c01/")))
+      .rejects.toMatchObject({ retryable: true });
+    await expect(resolveRedditEmbed(link("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/demo404c01/")))
+      .rejects.toMatchObject({ code: "no_media", retryable: false });
+  });
+
+  it("is wired through resolvePost as a text-only reddit post", async () => {
+    network.use(http.get("https://embed.reddit.com/r/demo_sub/comments/demopost01/comment/democomment04/", () => HttpResponse.html(commentEmbedHtml({
+      commentId: "democomment04",
+      bodyHtml: "<p>Chained comment text</p>",
+    }))));
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(link("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/democomment04/"), "https://facebed.com", trace);
+    expect(post.media).toEqual([]);
+    expect(post.description).toBe("Chained comment text");
+    expect(post.author).toBe("u/DemoAuthor");
+    expect(trace).toEqual([{ resolver: "reddit_embed", ok: true, mediaCount: 0, completeness: "complete" }]);
   });
 });

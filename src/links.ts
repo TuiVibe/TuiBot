@@ -189,7 +189,9 @@ function parseTwitterUrl(value: string): ParsedLink | null {
  * target_user, share_id...). App share links /r/<sub>/s/<token> stay share
  * URLs; the resolver follows their 301 to the canonical post. redd.it/<id>
  * short links become /comments/<id>/ (the resolver fills in the subreddit
- * from the embed page).
+ * from the embed page). Comment permalinks (/r/<sub>/comments/<post>/comment/
+ * <commentId>/ or the older /r/<sub>/comments/<post>/<slug>/<commentId>/
+ * form) keep the comment id so the resolver can load the comment embed.
  */
 function parseRedditUrl(value: string): ParsedLink | null {
   const url = basicUrl(value);
@@ -208,6 +210,17 @@ function parseRedditUrl(value: string): ParsedLink | null {
   }
   const share = path.match(/^\/r\/([A-Za-z0-9_]{1,32})\/s\/([A-Za-z0-9_-]{4,32})$/);
   if (share) return { url: `https://www.reddit.com/r/${share[1]!}/s/${share[2]!}`, kind: "photo_post", provider: "reddit" };
+  // Comment permalinks: /r/<sub>/comments/<post>/comment/<commentId>/ and the
+  // older /r/<sub>/comments/<post>/<slug>/<commentId>/ form (comment ids can be
+  // longer than post ids). Both normalize to the /comment/<commentId>/ URL.
+  const comment = (subreddit: string | null, postId: string, commentId: string): ParsedLink => {
+    const base = subreddit ? `/r/${subreddit}/comments/${postId}/comment/${commentId}` : `/comments/${postId}/comment/${commentId}`;
+    return { url: `https://www.reddit.com${base}/`, kind: "photo_post", provider: "reddit" };
+  };
+  const withSubComment = path.match(/^\/r\/([A-Za-z0-9_]{1,32})\/comments\/([A-Za-z0-9]{4,12})\/[A-Za-z0-9_%-]{1,200}\/([A-Za-z0-9]{4,20})$/i);
+  if (withSubComment) return comment(withSubComment[1]!, withSubComment[2]!.toLowerCase(), withSubComment[3]!.toLowerCase());
+  const bareComment = path.match(/^\/comments\/([A-Za-z0-9]{4,12})\/[A-Za-z0-9_%-]{1,200}\/([A-Za-z0-9]{4,20})$/i);
+  if (bareComment) return comment(null, bareComment[1]!.toLowerCase(), bareComment[2]!.toLowerCase());
   const withSub = path.match(/^\/r\/([A-Za-z0-9_]{1,32})\/comments\/([A-Za-z0-9]{4,12})(?:\/([A-Za-z0-9_%-]{1,200}))?/i);
   if (withSub) return post(withSub[1]!, withSub[2]!, withSub[3] ?? null);
   const bare = path.match(/^\/comments\/([A-Za-z0-9]{4,12})(?:\/([A-Za-z0-9_%-]{1,200}))?/i);

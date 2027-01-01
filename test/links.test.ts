@@ -182,6 +182,18 @@ describe("Facebook URL extraction", () => {
     expect(canonicalSocialUrl("https://www.reddit.com/comments/demopost01/demo_slug/")?.url).toBe("https://www.reddit.com/comments/demopost01/demo_slug/");
     expect(canonicalSocialUrl("https://www.reddit.com/gallery/demopost01")?.url).toBe("https://www.reddit.com/comments/demopost01/");
     expect(canonicalSocialUrl("https://embed.reddit.com/r/demo_sub/comments/demopost01/")?.url).toBe("https://www.reddit.com/r/demo_sub/comments/demopost01/");
+    // Comment permalinks keep the comment id (longer than post ids on live links).
+    expect(canonicalSocialUrl("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/DemoComment01/?utm_source=share&context=3")).toEqual({
+      url: "https://www.reddit.com/r/demo_sub/comments/demopost01/comment/democomment01/",
+      kind: "photo_post",
+      provider: "reddit",
+    });
+    expect(canonicalSocialUrl("https://www.reddit.com/r/nextdns/comments/1yxw9vz/comment/19uxx5ktjjwo5/")?.url)
+      .toBe("https://www.reddit.com/r/nextdns/comments/1yxw9vz/comment/19uxx5ktjjwo5/");
+    expect(canonicalSocialUrl("https://www.reddit.com/r/demo_sub/comments/demopost01/demo_slug/democomment01/")?.url)
+      .toBe("https://www.reddit.com/r/demo_sub/comments/demopost01/comment/democomment01/");
+    expect(canonicalSocialUrl("https://www.reddit.com/comments/demopost01/comment/democomment01/")?.url)
+      .toBe("https://www.reddit.com/comments/demopost01/comment/democomment01/");
     expect(canonicalSocialUrl("https://www.reddit.com/r/demo_sub/")).toBeNull();
     expect(canonicalSocialUrl("https://www.reddit.com/user/DemoPoster/")).toBeNull();
     expect(canonicalSocialUrl("https://reddit.com.evil.example/r/demo_sub/comments/demopost01/")).toBeNull();

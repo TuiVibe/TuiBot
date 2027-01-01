@@ -9,11 +9,17 @@
 // `playbackMp4s.permutations`, progressive MP4 with audio - Telegram does not
 // accept the HLS/CMAF streams). App share links `/r/<sub>/s/<token>` only
 // redirect to the canonical post, so their 301 is followed first.
+//
+// Comment permalinks (`/r/<sub>/comments/<post>/comment/<commentId>/`) use the
+// embed page's comment view: the tracking context names the comment
+// (`embed.type = "comment"`, `comment.id = "t1_…"`) and the comment body sits
+// in the `t1_<id>-post-rtjson-content` HTML block, so the comment is published
+// as a text-only post (comment author + comment text + comment link).
 
 import { decodeHtmlEntities, type JsonObject } from "../lib/html.ts";
 import { isObject } from "../lib/json.ts";
 import { MAX_MEDIA_PER_POST } from "../lib/limits.ts";
-import { cleanCaptionText } from "../lib/text.ts";
+import { cleanCaptionText, cleanText } from "../lib/text.ts";
 import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
 import { OperationError, fetchWithBudget } from "../lib/util.ts";
 import { validateRedditMediaUrl } from "../sources/media-url.ts";
@@ -47,17 +53,37 @@ export interface RedditShareTarget {
   token: string;
 }
 
-export type RedditTarget = RedditPostTarget | RedditShareTarget;
+export interface RedditCommentTarget {
+  kind: "comment";
+  subreddit: string | null;
+  postId: string;
+  commentId: string;
+}
+
+export type RedditTarget = RedditPostTarget | RedditShareTarget | RedditCommentTarget;
 
 /**
- * Post/share reference from a Reddit pathname: `/r/<sub>/comments/<id>[/<slug>]`,
- * `/comments/<id>[/<slug>]` or the app share link `/r/<sub>/s/<token>`.
+ * Post/share/comment reference from a Reddit pathname: `/r/<sub>/comments/<id>[/<slug>]`,
+ * `/comments/<id>[/<slug>]`, the comment permalinks
+ * `/r/<sub>/comments/<postId>/comment/<commentId>/` (and the older
+ * `/<slug>/<commentId>/` form) or the app share link `/r/<sub>/s/<token>`.
  * `/gallery/<id>` links are already canonicalized to `/comments/<id>/` by links.ts.
  */
 export function parseRedditPath(pathname: string): RedditTarget | null {
   const path = pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
   const share = path.match(/^\/r\/([A-Za-z0-9_]{1,32})\/s\/([A-Za-z0-9_-]{4,32})$/);
   if (share) return { kind: "share", subreddit: share[1]!, token: share[2]! };
+  // Comment permalinks come before the post match (which would read "comment"
+  // or the slug as the post slug and drop the comment id). Comment ids can be
+  // longer than post ids (13 characters on live links).
+  const withSubComment = path.match(/^\/r\/([A-Za-z0-9_]{1,32})\/comments\/([A-Za-z0-9]{4,12})\/[A-Za-z0-9_%-]{1,200}\/([A-Za-z0-9]{4,20})$/i);
+  if (withSubComment) {
+    return { kind: "comment", subreddit: withSubComment[1]!, postId: withSubComment[2]!.toLowerCase(), commentId: withSubComment[3]!.toLowerCase() };
+  }
+  const bareComment = path.match(/^\/comments\/([A-Za-z0-9]{4,12})\/[A-Za-z0-9_%-]{1,200}\/([A-Za-z0-9]{4,20})$/i);
+  if (bareComment) {
+    return { kind: "comment", subreddit: null, postId: bareComment[1]!.toLowerCase(), commentId: bareComment[2]!.toLowerCase() };
+  }
   const withSub = path.match(/^\/r\/([A-Za-z0-9_]{1,32})\/comments\/([A-Za-z0-9]{4,12})(?:\/([A-Za-z0-9_%-]{1,200}))?/i);
   if (withSub) return { kind: "post", subreddit: withSub[1]!, postId: withSub[2]!.toLowerCase(), slug: cleanSlug(withSub[3]) };
   const bare = path.match(/^\/comments\/([A-Za-z0-9]{4,12})(?:\/([A-Za-z0-9_%-]{1,200}))?/i);
@@ -67,6 +93,10 @@ export function parseRedditPath(pathname: string): RedditTarget | null {
 
 export function redditCanonicalUrl(subreddit: string, postId: string, slug: string | null): string {
   return `${REDDIT_PUBLIC_ORIGIN}/r/${subreddit}/comments/${postId}/${slug ? `${slug}/` : ""}`;
+}
+
+export function redditCommentCanonicalUrl(subreddit: string, postId: string, commentId: string): string {
+  return `${REDDIT_PUBLIC_ORIGIN}/r/${subreddit}/comments/${postId}/comment/${commentId}/`;
 }
 
 function cleanSlug(value: string | undefined): string | null {
@@ -92,6 +122,7 @@ export async function resolveRedditEmbed(link: SourceLink, timeoutMs = 20_000): 
   }
   const parsedTarget = parseRedditPath(canonical.pathname);
   if (!parsedTarget) throw new OperationError("Unsupported Reddit link", "no_media", false);
+  if (parsedTarget.kind === "comment") return resolveRedditComment(link, parsedTarget, timeoutMs);
   const target: RedditPostTarget = parsedTarget.kind === "share" ? await resolveShareTarget(canonical, timeoutMs) : parsedTarget;
 
   const embedSubreddit = target.subreddit ?? EMBED_PLACEHOLDER_SUBREDDIT;
@@ -135,6 +166,147 @@ export async function resolveRedditEmbed(link: SourceLink, timeoutMs = 20_000): 
     ...(author ? { author } : {}),
     ...(title ? { description: title } : {}),
   };
+}
+
+/**
+ * Resolve a Reddit comment permalink through the embed page's comment view.
+ * The page is public and carries the comment body (`t1_<id>-post-rtjson-content`)
+ * and the comment author (`data-testid="user-name"`); the result is a
+ * text-only post (no media) so the job publishes the comment text like other
+ * text-only posts. A missing/deleted comment (no comment tracking context or
+ * empty body) is `no_media`; 429/5xx stays retryable.
+ */
+async function resolveRedditComment(link: SourceLink, target: RedditCommentTarget, timeoutMs: number): Promise<ResolvedPost> {
+  const embedSubreddit = target.subreddit ?? EMBED_PLACEHOLDER_SUBREDDIT;
+  const embed = new URL(
+    `/r/${encodeURIComponent(embedSubreddit)}/comments/${encodeURIComponent(target.postId)}/comment/${encodeURIComponent(target.commentId)}/`,
+    REDDIT_EMBED_ORIGIN,
+  );
+  const page = await fetchHtmlPage(embed, {
+    userAgent: PUBLIC_BOT_UA,
+    timeoutMs,
+    retries: 1,
+    maxBytes: MAX_EMBED_BYTES,
+    expectHost: (host) => host === REDDIT_EMBED_HOST,
+  });
+  if (!page.hostOk) throw new OperationError("Reddit embed resolved to an unexpected site", "access_denied", false);
+  if (!page.ok) {
+    throw new OperationError(
+      "Reddit embed did not expose this public comment",
+      page.status === 401 || page.status === 403 ? "access_denied" : "no_media",
+      page.status === 429 || page.status >= 500,
+    );
+  }
+  const html = page.html ?? "";
+  const context = extractTrackingCommentContext(html);
+  if (!context) throw new OperationError("Reddit comment is unavailable or was deleted", "no_media", false);
+  const commentId = context.commentId ?? target.commentId;
+  const bodyHtml = extractCommentBodyHtml(html, commentId);
+  const body = bodyHtml ? commentHtmlToText(bodyHtml) : "";
+  if (!body) throw new OperationError("Reddit comment did not expose public text", "no_media", false);
+  const subreddit = target.subreddit ?? context.subreddit ?? EMBED_PLACEHOLDER_SUBREDDIT;
+  const author = extractCommentAuthor(html);
+  return {
+    link: { ...link, canonicalUrl: redditCommentCanonicalUrl(subreddit, target.postId, commentId) },
+    media: [],
+    completeness: "complete",
+    ...(author ? { author } : {}),
+    description: body,
+  };
+}
+
+interface TrackingCommentContext {
+  commentId: string | null;
+  subreddit: string | null;
+}
+
+/** Comment tracking context of a comment embed page (`embed.type = "comment"`). */
+function extractTrackingCommentContext(html: string): TrackingCommentContext | null {
+  TRACKING_CONTEXT.lastIndex = 0;
+  for (const match of html.matchAll(TRACKING_CONTEXT)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(decodeHtmlEntities(match[1]!));
+    } catch {
+      continue;
+    }
+    if (!isObject(parsed)) continue;
+    const embed = isObject(parsed.embed) ? parsed.embed : null;
+    const comment = isObject(parsed.comment) ? parsed.comment : null;
+    const isComment = (embed !== null && embed.type === "comment") || comment !== null;
+    if (!isComment) continue;
+    const subreddit = isObject(parsed.subreddit) && typeof parsed.subreddit.name === "string" && parsed.subreddit.name
+      ? parsed.subreddit.name
+      : null;
+    const commentId = comment && typeof comment.id === "string" ? comment.id.replace(/^t1_/i, "") : null;
+    return { commentId: commentId || null, subreddit };
+  }
+  return null;
+}
+
+/**
+ * Inner HTML of the comment body block `id="t1_<commentId>-post-rtjson-content"`
+ * (div nesting counted, so nested divs inside the body are kept whole).
+ */
+function extractCommentBodyHtml(html: string, commentId: string): string | null {
+  let index = html.indexOf(`id="t1_${commentId}-post-rtjson-content"`);
+  if (index < 0) {
+    const generic = html.match(/id="t1_[A-Za-z0-9]+-post-rtjson-content"/);
+    if (!generic || generic.index === undefined) return null;
+    index = generic.index;
+  }
+  const openEnd = html.indexOf(">", index);
+  if (openEnd < 0) return null;
+  const rest = html.slice(openEnd + 1);
+  const tags = /<(\/?)div\b[^>]*>/gi;
+  let depth = 1;
+  let end = rest.length;
+  for (let match = tags.exec(rest); match; match = tags.exec(rest)) {
+    depth += match[1] === "/" ? -1 : 1;
+    if (depth === 0) {
+      end = match.index;
+      break;
+    }
+  }
+  return rest.slice(0, end);
+}
+
+/**
+ * Reddit comment HTML -> plain text: list items become "• …" lines, paragraphs
+ * and blocks are separated by one blank line, inline tags are dropped and the
+ * text is entity-decoded and whitespace-normalized.
+ */
+function commentHtmlToText(bodyHtml: string): string {
+  let html = bodyHtml.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ");
+  for (let pass = 0; pass < 3; pass++) {
+    html = html.replace(/<li\b[^>]*>((?:(?!<li\b)[\s\S])*?)<\/li\s*>/gi, (_all, inner: string) => {
+      const flat = inner
+        .replace(/<\/?(?:a|strong|em|b|i|u|s|del|code|sup|sub|span)\b[^>]*>/gi, "")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      return flat ? `\n• ${flat}\n` : "\n";
+    });
+  }
+  const text = html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|h[1-6]|ul|ol|blockquote|pre|table|tr)\s*>/gi, "\n\n")
+    .replace(/<\/(?:td|th)\s*>/gi, " ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{2,}(?=• )/g, "\n");
+  return cleanText(decodeHtmlEntities(text));
+}
+
+/** Comment author from the embed header (`data-testid="user-name"`), then the first /user/ link. */
+function extractCommentAuthor(html: string): string | undefined {
+  const match = html.match(/data-testid="user-name"[^>]*>\s*([^<]+?)\s*<\/a>/i);
+  if (match) {
+    const name = cleanText(decodeHtmlEntities(match[1]!));
+    if (name) return `u/${name}`;
+  }
+  return extractAuthor(html);
 }
 
 async function resolveShareTarget(source: URL, timeoutMs: number): Promise<RedditPostTarget> {

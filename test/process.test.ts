@@ -495,4 +495,47 @@ describe("Text-only posts", () => {
     expect(text.endsWith(`\n\n🔗 ${url}`)).toBe(true);
     expect(text).toContain("...");
   });
+
+  it("publishes a Reddit comment permalink as one text message with the comment author, text and link", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const url = "https://www.reddit.com/r/demo_sub/comments/demopost01/comment/democomment01/";
+    const embedUrl = "https://embed.reddit.com/r/demo_sub/comments/demopost01/comment/democomment01/";
+    const context = JSON.stringify({
+      action_info: { page_type: "embed" },
+      embed: { type: "comment" },
+      comment: { id: "t1_democomment01", post_id: "t3_demopost01", score: 7, type: "comment" },
+      subreddit: { id: "t5_demo", name: "demo_sub" },
+    });
+    const html = [
+      "<html><body>",
+      `<faceplate-tracker data-faceplate-tracking-context="${context.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"></faceplate-tracker>`,
+      '<a href="https://www.reddit.com/user/DemoAuthor/?utm_source=embedv2" data-testid="user-name"> DemoAuthor </a>',
+      '<div id="t1_democomment01-post-rtjson-content"><p>First line of the comment.</p><ul><li><p>Item one</p></li></ul></div>',
+      "</body></html>",
+    ].join("");
+    network.use(
+      http.get(embedUrl, () => HttpResponse.html(html)),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendMessage`, async ({ request }) => {
+        calls.push({ method: "sendMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: { message_id: 1007 } });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendPhoto`, () => { throw new Error("No photo must be sent for a Reddit comment"); }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/deleteMessage`, async ({ request }) => {
+        calls.push({ method: "deleteMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: true });
+      }),
+    );
+
+    await processJob(testEnv, job({ links: [{ originalUrl: url, canonicalUrl: url, kind: "photo_post", provider: "reddit", position: 0 }] }));
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "deleteMessage"]);
+    expect(calls[0]!.payload).toMatchObject({
+      chat_id: CHAT_ID,
+      message_thread_id: 42,
+      disable_web_page_preview: true,
+      reply_parameters: { message_id: 555, allow_sending_without_reply: true },
+      text: `👤 u/DemoAuthor\n\n📝 First line of the comment.\n• Item one\n\n🔗 ${url}`,
+    });
+    expect(calls[1]!.payload).toEqual({ chat_id: CHAT_ID, message_id: 777 });
+  });
 });
