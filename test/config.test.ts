@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAdmin, normalizeFacebookCookie, normalizeInstagramCookie, normalizeThreadsCookie, parseChatIds, runtimeConfig } from "../src/config.ts";
+import { isAdmin, isAllowedUser, normalizeFacebookCookie, normalizeInstagramCookie, normalizeThreadsCookie, parseAllowedUserIds, parseChatIds, runtimeConfig } from "../src/config.ts";
 import type { Env } from "../src/types.ts";
 
 const env: Env = {
@@ -35,6 +35,33 @@ describe("configuration and admin authentication", () => {
   it("rejects malformed allowlist entries even when other entries are valid", () => {
     expect(() => parseChatIds("-100123,-100124.")).toThrow("ALLOWED_CHAT_IDS");
     expect(() => parseChatIds("-100123,100124")).toThrow("ALLOWED_CHAT_IDS");
+  });
+
+  it("parses USER_ID_ALLOWED user IDs and fails closed for malformed values", () => {
+    expect(parseAllowedUserIds("123456789,987654321")).toEqual(new Set(["123456789", "987654321"]));
+    expect(parseAllowedUserIds(" 123456789 ,\n 987654321, 123456789 ")).toEqual(new Set(["123456789", "987654321"]));
+    expect(parseAllowedUserIds(undefined)).toEqual(new Set());
+    expect(parseAllowedUserIds("")).toEqual(new Set());
+    expect(() => parseAllowedUserIds("-100123")).toThrow("USER_ID_ALLOWED");
+    expect(() => parseAllowedUserIds("0")).toThrow("USER_ID_ALLOWED");
+    expect(() => parseAllowedUserIds("123,abc")).toThrow("USER_ID_ALLOWED");
+    expect(runtimeConfig({ ...env }).allowedUsers).toEqual(new Set());
+    expect(runtimeConfig({ ...env, USER_ID_ALLOWED: "555\n666" }).allowedUsers).toEqual(new Set(["555", "666"]));
+    // Malformed values never throw at runtime and never open the bot: admin only.
+    expect(runtimeConfig({ ...env, USER_ID_ALLOWED: "123,abc" }).allowedUsers).toEqual(new Set());
+  });
+
+  it("allows only the admin or a USER_ID_ALLOWED user in private chat", () => {
+    const config = runtimeConfig({ ...env, USER_ID_ALLOWED: "987654321, 555000111" });
+    expect(isAllowedUser({ from: { id: 123456789 } }, config)).toBe(true); // admin, not in the list
+    expect(isAllowedUser({ from: { id: 987654321 } }, config)).toBe(true);
+    expect(isAllowedUser({ from: { id: 555000111 } }, config)).toBe(true);
+    expect(isAllowedUser({ from: { id: 444000222 } }, config)).toBe(false);
+    expect(isAllowedUser({}, config)).toBe(false);
+    // Unset list: only the admin.
+    const empty = runtimeConfig({ ...env });
+    expect(isAllowedUser({ from: { id: 123456789 } }, empty)).toBe(true);
+    expect(isAllowedUser({ from: { id: 987654321 } }, empty)).toBe(false);
   });
 });
 

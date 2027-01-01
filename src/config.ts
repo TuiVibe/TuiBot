@@ -9,6 +9,8 @@ import {
 
 export interface RuntimeConfig {
   allowedChats: ReadonlySet<string>;
+  /** Positive Telegram user IDs allowed in private chat (the admin is always allowed; empty = admin only). */
+  allowedUsers: ReadonlySet<string>;
   adminUserId: number;
   facebedOrigin: string;
   ai: AiRuntimeConfig;
@@ -32,8 +34,16 @@ export function runtimeConfig(env: Env): RuntimeConfig {
     throw new Error("FACEBED_BASE_URL must be the public Facebed endpoint; an internal resolver is not configured");
   }
   if (env.BROWSER_ENABLED === "true") throw new Error("Browser Rendering is deliberately disabled in this Free public-only build");
+  let allowedUsers: Set<string> = new Set();
+  try {
+    allowedUsers = parseAllowedUserIds(env.USER_ID_ALLOWED);
+  } catch {
+    // Fail closed: an invalid value keeps only the admin in private chat. Never log the value.
+    console.error("USER_ID_ALLOWED configuration invalid", "user_id_allowed_invalid");
+  }
   return {
     allowedChats: parseChatIds(env.ALLOWED_CHAT_IDS),
+    allowedUsers,
     adminUserId,
     facebedOrigin: new URL(env.FACEBED_BASE_URL || "https://facebed.com").origin,
     ai: aiRuntimeConfig(env),
@@ -45,6 +55,7 @@ export function runtimeConfig(env: Env): RuntimeConfig {
 }
 
 export const MAX_ALLOWED_CHATS = 200;
+export const MAX_ALLOWED_USERS = 200;
 export const MAX_BLOCKED_USERS = 200;
 
 export function parseChatIds(input: string | undefined): Set<string> {
@@ -59,6 +70,27 @@ export function parseChatIds(input: string | undefined): Set<string> {
   for (const value of values) {
     if (!/^-\d{5,20}$/.test(value) || !Number.isSafeInteger(Number(value))) {
       throw new Error("ALLOWED_CHAT_IDS must be comma-separated numeric group IDs; -100… forum IDs are accepted");
+    }
+  }
+  return new Set(values);
+}
+
+/**
+ * `USER_ID_ALLOWED` (optional GitHub secret): comma/space/newline-separated
+ * positive numeric Telegram user IDs allowed to use the bot in private chat.
+ * The admin (`TELEGRAM_ADMIN_ID`) is always allowed. An empty or unset value
+ * means "admin only". Malformed entries throw; runtimeConfig then falls back
+ * to an empty list (fail closed) so a bad value never opens the bot to strangers.
+ */
+export function parseAllowedUserIds(input: string | undefined): Set<string> {
+  if (!input?.trim()) return new Set();
+  const values = [...new Set(input.split(/[,\s]+/).filter(Boolean))];
+  if (values.length > MAX_ALLOWED_USERS) {
+    throw new Error(`USER_ID_ALLOWED accepts at most ${MAX_ALLOWED_USERS} user IDs`);
+  }
+  for (const value of values) {
+    if (!/^\d{1,20}$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0) {
+      throw new Error("USER_ID_ALLOWED must be comma-separated positive numeric Telegram user IDs");
     }
   }
   return new Set(values);
@@ -342,6 +374,19 @@ function isAllowedCookieDomain(domain: string, allowed: readonly string[]): bool
 }
 export function isAdmin(message: { chat: TelegramChat; from?: TelegramUser }, adminUserId: number): boolean {
   return message.chat.type === "private" && message.chat.id === message.from?.id && message.from.id === adminUserId;
+}
+
+/**
+ * True when a message sender may use the bot: the admin (`TELEGRAM_ADMIN_ID`) or
+ * a positive Telegram user ID listed in `USER_ID_ALLOWED`. The webhook applies
+ * it to private chats so strangers get no reply at all.
+ */
+export function isAllowedUser(
+  message: { from?: TelegramUser },
+  config: Pick<RuntimeConfig, "adminUserId" | "allowedUsers">,
+): boolean {
+  const id = message.from?.id;
+  return Number.isSafeInteger(id) && (id === config.adminUserId || config.allowedUsers.has(String(id)));
 }
 
 interface TelegramChat {

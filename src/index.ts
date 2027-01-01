@@ -1,4 +1,4 @@
-import { isAdmin, runtimeConfig, type RuntimeConfig } from "./config.ts";
+import { isAdmin, isAllowedUser, runtimeConfig, type RuntimeConfig } from "./config.ts";
 import { normalizeHost } from "./lib/host.ts";
 import { cleanText, clipChars } from "./lib/text.ts";
 import { perLinkMediaLimit } from "./lib/limits.ts";
@@ -512,6 +512,10 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
   const message = update.message;
   if (!message || !Number.isSafeInteger(message.message_id) || !Number.isSafeInteger(message.chat?.id)) return new Response("OK");
   if (message.chat.type === "private") {
+    // Private chat is restricted to the admin and the user IDs listed in the
+    // optional USER_ID_ALLOWED GitHub secret. Anyone else is ignored silently:
+    // no reply, no placeholder, no queue entry and no AI call.
+    if (!isAllowedUser(message, config)) return new Response("OK");
     const command = parseTelegramCommand(message.text);
     if (command?.name === GOLD_COMMAND_NAME) {
       scheduleGoldReply(env, message, ctx);

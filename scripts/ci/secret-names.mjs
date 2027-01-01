@@ -10,6 +10,8 @@ for (const name of REQUIRED_SECRETS) console.log(name);
 // formats, for threads.com/threads.net cookies). Optional Facebook stories
 // fallback secret: FACEBOOK_COOKIE (same three formats, facebook.com cookies
 // with c_user and xs; used only for /stories/ links).
+// Optional USER_ID_ALLOWED secret: positive Telegram user IDs allowed to use
+// the bot in private chat (comma-separated; the admin is always allowed; unset = admin only).
 // Optional BOT_LANGUAGE secret: language of the bot's fixed notices (loading
 // placeholder, errors, AI notices, /help): en (default) or vi. Translation
 // files live in locales/ (see locales/README.md).

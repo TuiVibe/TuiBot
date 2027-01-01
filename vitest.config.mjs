@@ -13,6 +13,8 @@ export default defineConfig(async () => ({
           TELEGRAM_WEBHOOK_SECRET: "test-webhook-secret",
           TELEGRAM_ADMIN_ID: "123456789",
           ALLOWED_CHAT_IDS: "-1001234567890",
+          // Private-chat allowlist: the shared non-admin private test user (987654321) stays allowed.
+          USER_ID_ALLOWED: "987654321",
           AI_API_KEY: "test-ai-key",
           AI_BASE_URL: "https://ai.example.test",
           AI_MODEL: "test-model",

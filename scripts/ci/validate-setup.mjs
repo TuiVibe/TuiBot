@@ -1,4 +1,4 @@
-import { parseAllowedChats, requiredEnvironment, booleanVariable, RESOURCE_VARIABLES, isResourceIdentifier, normalizeInstagramCookie, normalizeThreadsCookie, normalizeFacebookCookie, normalizeNoticeLanguage, SUPPORTED_NOTICE_LANGUAGES, DEFAULT_NOTICE_LANGUAGE } from './lib.mjs';
+import { parseAllowedChats, parseAllowedUserIds, requiredEnvironment, booleanVariable, RESOURCE_VARIABLES, isResourceIdentifier, normalizeInstagramCookie, normalizeThreadsCookie, normalizeFacebookCookie, normalizeNoticeLanguage, SUPPORTED_NOTICE_LANGUAGES, DEFAULT_NOTICE_LANGUAGE } from './lib.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
 const dryRun = process.argv.includes('--dry-run');
@@ -29,6 +29,14 @@ if (dryRun) {
 } else {
   const allowedChats = parseAllowedChats(process.env.ALLOWED_CHAT_IDS);
   console.log(`ALLOWED_CHAT_IDS validated: ${allowedChats.length} chat ID(s).`);
+  // Optional USER_ID_ALLOWED secret: positive Telegram user IDs allowed to use
+  // the bot in private chat (the admin is always allowed; empty means admin
+  // only). Only the count is logged, never the IDs themselves; malformed
+  // entries fail the deploy before anything is uploaded.
+  const allowedUsers = parseAllowedUserIds(process.env.USER_ID_ALLOWED || '');
+  console.log(allowedUsers.length
+    ? `USER_ID_ALLOWED validated: ${allowedUsers.length} user ID(s).`
+    : 'USER_ID_ALLOWED is not set; private chats answer the admin only.');
   validateSessionCookie('INSTAGRAM_COOKIE', 'Instagram', normalizeInstagramCookie);
   validateSessionCookie('THREADS_COOKIE', 'Threads', normalizeThreadsCookie);
   // Facebook sessions have no `sessionid`: the cookie must carry `c_user` and `xs`.

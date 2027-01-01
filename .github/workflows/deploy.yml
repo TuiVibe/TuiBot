@@ -79,6 +79,7 @@ jobs:
       TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
       TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
       ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
+      USER_ID_ALLOWED: ${{ secrets.USER_ID_ALLOWED }}
       BROWSER_ENABLED: false
       JOBS_QUEUE_ID: ${{ vars.JOBS_QUEUE_ID }}
       DLQ_QUEUE_ID: ${{ vars.DLQ_QUEUE_ID }}
@@ -135,6 +136,7 @@ jobs:
             TELEGRAM_WEBHOOK_SECRET
             TELEGRAM_ADMIN_ID
             ALLOWED_CHAT_IDS
+            ${{ secrets.USER_ID_ALLOWED != '' && 'USER_ID_ALLOWED' || '' }}
             ${{ secrets.AI_API_KEY != '' && 'AI_API_KEY' || '' }}
             ${{ secrets.INSTAGRAM_COOKIE != '' && 'INSTAGRAM_COOKIE' || '' }}
             ${{ secrets.THREADS_COOKIE != '' && 'THREADS_COOKIE' || '' }}

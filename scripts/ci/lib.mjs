@@ -43,6 +43,25 @@ export function parseAllowedChats(value = "") {
   return ids;
 }
 
+export const MAX_ALLOWED_USERS = 200;
+
+/**
+ * USER_ID_ALLOWED (optional GitHub secret): comma/space/newline-separated
+ * positive numeric Telegram user IDs allowed to use the bot in private chat
+ * (the admin is always allowed). Mirror of parseAllowedUserIds in
+ * src/config.ts. Empty means "admin only"; malformed entries throw.
+ */
+export function parseAllowedUserIds(value = "") {
+  const ids = [...new Set(String(value ?? "").split(/[,\s]+/).filter(Boolean))];
+  if (ids.length > MAX_ALLOWED_USERS) throw new Error(`USER_ID_ALLOWED accepts at most ${MAX_ALLOWED_USERS} user IDs`);
+  for (const id of ids) {
+    if (!/^\d{1,20}$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0) {
+      throw new Error("USER_ID_ALLOWED must be comma-separated positive numeric Telegram user IDs");
+    }
+  }
+  return ids;
+}
+
 export function booleanVariable(value, name) {
   if (value !== undefined && value !== "true" && value !== "false") throw new Error(`${name} must be true or false`);
   return value === "true";

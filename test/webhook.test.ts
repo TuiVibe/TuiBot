@@ -30,6 +30,13 @@ async function callWebhook(body: unknown, secret?: string) {
   return response;
 }
 
+async function callWebhookWithEnvForTest(body: unknown, env: Env) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch!(request(body), env, ctx);
+  await waitOnExecutionContext(ctx);
+  return response;
+}
+
 describe("Telegram webhook enqueue and admin isolation", () => {
   it("accepts a valid thread update and enqueues its media job", async () => {
     const group = groupUpdate(500_000, 42);
@@ -1981,5 +1988,74 @@ describe("AI chat webhook triggers", () => {
       prompt: "So sánh hai ảnh này",
       imageFileIds: ["new-photo-id-00001", "old-photo-id-00002"],
     });
+  });
+});
+
+describe("Private-chat user allowlist (USER_ID_ALLOWED)", () => {
+  const STRANGER_ID = 555_000_222;
+  const ALLOWED_ID = 555_000_111;
+
+  function captureTelegram() {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    network.use(http.post(/https:\/\/api\.telegram\.org\/bottest-bot-token-not-a-real-token\/(sendMessage|sendPhoto|sendVideo|sendMediaGroup|editMessageText|deleteMessage)/, async ({ request }) => {
+      const method = new URL(request.url).pathname.split("/").pop()!;
+      const payload = await request.json() as Record<string, any>;
+      calls.push({ method, payload });
+      return HttpResponse.json({ ok: true, result: { message_id: 777, chat: { id: Number(payload.chat_id), type: "private" } } });
+    }));
+    return calls;
+  }
+
+  it("stays completely silent for private chat messages from users not in USER_ID_ALLOWED", async () => {
+    const calls = captureTelegram();
+    const texts = ["/giavang", "/giaxang", "/coin", "/weather Hà Nội", "/help", "/start", "/aiquote", "/linkdebug", "Chào bot", "https://www.facebook.com/share/p/1DemoFbPost/"];
+    for (const [index, text] of texts.entries()) {
+      expect((await callWebhook(privateAdminUpdate(STRANGER_ID, text, 600_100 + index))).status).toBe(200);
+    }
+    expect(calls).toEqual([]);
+    expect(queuedAiJobs()).toHaveLength(0);
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("always answers the admin even when USER_ID_ALLOWED is empty or excludes the admin", async () => {
+    for (const list of ["", String(ALLOWED_ID)]) {
+      const calls = captureTelegram();
+      const ctx = createExecutionContext();
+      const response = await worker.fetch!(request(privateAdminUpdate(123456789, "/help", 600_300)), { ...testEnv, USER_ID_ALLOWED: list }, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(response.status).toBe(200);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.method).toBe("sendMessage");
+      expect(calls[0]!.payload).toMatchObject({ chat_id: "123456789", text: notice("en", "help_text") });
+    }
+  });
+
+  it("answers a listed USER_ID_ALLOWED user in private chat", async () => {
+    const calls = captureTelegram();
+    const ctx = createExecutionContext();
+    const response = await worker.fetch!(request(privateAdminUpdate(ALLOWED_ID, "Chào bot", 600_400)), { ...testEnv, USER_ID_ALLOWED: ` 987654321 , ${ALLOWED_ID} ` }, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(200);
+    expect(queuedAiJobs()).toHaveLength(1);
+    expect(queuedAiJobs()[0]).toMatchObject({ chatId: String(ALLOWED_ID), prompt: "Chào bot" });
+    expect(calls[0]).toMatchObject({ method: "sendMessage", payload: { chat_id: String(ALLOWED_ID), text: notice("en", "ai_thinking") } });
+  });
+
+  it("fails closed when USER_ID_ALLOWED is malformed: strangers stay silent, the admin still gets replies", async () => {
+    const calls = captureTelegram();
+    await callWebhookWithEnvForTest(privateAdminUpdate(STRANGER_ID, "Chào bot", 600_500), { ...testEnv, USER_ID_ALLOWED: "not-a-user-id" });
+    expect(calls).toEqual([]);
+    expect(queuedAiJobs()).toHaveLength(0);
+    const adminCalls = captureTelegram();
+    await callWebhookWithEnvForTest(privateAdminUpdate(123456789, "/help", 600_501), { ...testEnv, USER_ID_ALLOWED: "not-a-user-id" });
+    expect(adminCalls).toHaveLength(1);
+    expect(adminCalls[0]!.payload).toMatchObject({ chat_id: "123456789" });
+  });
+
+  it("keeps allowlisted groups unchanged: members not in USER_ID_ALLOWED still get link jobs there", async () => {
+    const group = groupUpdate(600_600, 42);
+    group.message.from = { id: STRANGER_ID };
+    expect((await callWebhook(group)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(1);
   });
 });

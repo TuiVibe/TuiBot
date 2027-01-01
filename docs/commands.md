@@ -15,8 +15,10 @@ TuiBot turns public links from **Facebook, Instagram, Threads, TikTok and Reddit
 #### Where it works
 
 - **Allowlisted forum groups** — the chat IDs in the `ALLOWED_CHAT_IDS` secret. Links, commands and AI mentions work in every topic of those groups.
-- **Private chat** with the bot — commands work for anyone; plain text starts an AI chat.
+- **Private chat** with the bot — only the admin (`TELEGRAM_ADMIN_ID`) and the user IDs in the optional `USER_ID_ALLOWED` secret get replies: commands and plain-text AI chat. Any other user who messages the bot privately is ignored **silently** — no reply, no placeholder, no queue entry and no AI call.
 - Messages in any other group are ignored, and messages sent by bots are ignored.
+
+`USER_ID_ALLOWED` is an optional GitHub **secret**: positive numeric Telegram user IDs, comma-separated (e.g. `123456789,987654321`), 1–200 entries; spaces/newlines around commas, trailing commas and duplicates are ignored. The admin (`TELEGRAM_ADMIN_ID`) is always allowed, even when the list is empty or does not include the admin ID. Unset or empty means "admin only". A malformed value fails the deploy before anything is uploaded; should an invalid value ever reach the Worker it fails closed (admin only) and logs only a safe code. Allowlisted groups are not affected — every member can still use the bot there. The deploy log prints only the count (`USER_ID_ALLOWED validated: 2 user ID(s).` or `USER_ID_ALLOWED is not set; private chats answer the admin only.`); the IDs are never printed.
 
 #### Sending a link
 
@@ -64,10 +66,10 @@ Type a command at the **start** of a message in an allowlisted group topic or in
 
 | Command | Where | Who | What the bot replies |
 | --- | --- | --- | --- |
-| `/giavang` | allowlisted group or private chat | anyone | **Gold prices** board — world gold, SJC, DOJI, Bảo Tín, PNJ — with buy/sell lines and update time. Always Vietnamese. |
-| `/giaxang` | allowlisted group or private chat | anyone | **Petrolimex retail fuel prices** board — Xăng E10 RON 95-V / 95-III, E5 RON 92-II, DO 0,001S-V, DO 0,05S-II, Dầu hỏa 2-K — with Vùng 1 / Vùng 2 prices in đ/lít and the update time. Always Vietnamese. |
-| `/coin` | allowlisted group or private chat | anyone | **Cryptocurrency** board — Bitcoin (BTC), Ethereum (ETH), TRON (TRX), Solana (SOL), BNB, Litecoin (LTC), Tether (USDT), USD Coin (USDC). Follows `BOT_LANGUAGE`; the Vietnamese board also adds the Vietcombank USD → VND rate (buy / transfer / sell). |
-| `/weather <city>` | allowlisted group or private chat | anyone | **Weather** board — current hour, the remaining hours of today (up to 10), tomorrow and the day after tomorrow. Follows `BOT_LANGUAGE`. |
+| `/giavang` | allowlisted group or private chat | any member (private chat: admin or `USER_ID_ALLOWED`) | **Gold prices** board — world gold, SJC, DOJI, Bảo Tín, PNJ — with buy/sell lines and update time. Always Vietnamese. |
+| `/giaxang` | allowlisted group or private chat | any member (private chat: admin or `USER_ID_ALLOWED`) | **Petrolimex retail fuel prices** board — Xăng E10 RON 95-V / 95-III, E5 RON 92-II, DO 0,001S-V, DO 0,05S-II, Dầu hỏa 2-K — with Vùng 1 / Vùng 2 prices in đ/lít and the update time. Always Vietnamese. |
+| `/coin` | allowlisted group or private chat | any member (private chat: admin or `USER_ID_ALLOWED`) | **Cryptocurrency** board — Bitcoin (BTC), Ethereum (ETH), TRON (TRX), Solana (SOL), BNB, Litecoin (LTC), Tether (USDT), USD Coin (USDC). Follows `BOT_LANGUAGE`; the Vietnamese board also adds the Vietcombank USD → VND rate (buy / transfer / sell). |
+| `/weather <city>` | allowlisted group or private chat | any member (private chat: admin or `USER_ID_ALLOWED`) | **Weather** board — current hour, the remaining hours of today (up to 10), tomorrow and the day after tomorrow. Follows `BOT_LANGUAGE`. |
 | `/help` (also `/start`) | private chat with the bot | admin (`TELEGRAM_ADMIN_ID`) | The short help text in `BOT_LANGUAGE`. |
 | `/aiquote` | private chat or allowlisted group | admin | Reply to a message and send `/aiquote`: the bot replies with safe metadata about that message (lengths, entity types, flags, AI-context kind — never the text). |
 | `/linkdebug` | private chat or allowlisted group | admin | Reply to a message (or run `/linkdebug` on the command itself): a JSON summary of how the webhook classifies it — text/caption lengths, entity-type counts, URL hosts/providers, `hasSocialUrl`, `linkCount`, command name, bot flags — never message text, full URLs or paths. |
@@ -176,7 +178,7 @@ The board shows at most **10 hours** of today (fewer when the day is almost over
 #### How to start a chat
 
 - **In a group**: tag the bot (`@YourBot …`) or reply to the bot's own AI answer.
-- **In a private chat**: send any plain text (no command, no social link).
+- **In a private chat**: send any plain text (no command, no social link) — only the admin and users in `USER_ID_ALLOWED` get an answer; anyone else is ignored silently.
 - While the answer is being generated the bot replies with `⏳ Thinking...` / `⏳ Đang suy nghĩ...`; the placeholder is then edited into the answer (Rich Markdown: headings, bold/italic, quotes, lists, tables, light emoji).
 - The bot answers in the language of your message.
 - If AI is not configured on the deployment, the bot replies `⚠️ AI is not configured yet.` / `⚠️ AI chưa được cấu hình.`
@@ -285,8 +287,10 @@ TuiBot biến link công khai từ **Facebook, Instagram, Threads, TikTok và Re
 #### Bot hoạt động ở đâu
 
 - **Group/forum được allowlist** — các chat ID trong secret `ALLOWED_CHAT_IDS`. Link, lệnh và mention AI hoạt động ở mọi topic của các group này.
-- **Chat riêng** với bot — lệnh dùng được cho mọi người; gõ chữ thường sẽ bắt đầu chat AI.
+- **Chat riêng** với bot — chỉ admin (`TELEGRAM_ADMIN_ID`) và các user ID trong secret tùy chọn `USER_ID_ALLOWED` mới được trả lời: lệnh và chat AI bằng chữ thường. Mọi user khác nhắn riêng bot đều bị bỏ qua **im lặng** — không trả lời, không placeholder, không vào Queue, không gọi AI.
 - Tin nhắn ở group khác bị bỏ qua, tin nhắn do bot khác gửi cũng bị bỏ qua.
+
+`USER_ID_ALLOWED` là GitHub **secret** tùy chọn: các user ID Telegram dạng số dương, cách nhau bằng dấu phẩy (ví dụ `123456789,987654321`), 1–200 mục; khoảng trắng/xuống dòng quanh dấu phẩy, dấu phẩy cuối và ID trùng được bỏ qua. Admin (`TELEGRAM_ADMIN_ID`) luôn được phép, kể cả khi danh sách trống hoặc không có ID admin. Bỏ trống = "chỉ admin". Giá trị sai làm deploy fail trước khi upload; nếu giá trị không hợp lệ có vào tới Worker thì bot fail closed (chỉ admin) và chỉ log mã an toàn. Group trong `ALLOWED_CHAT_IDS` không bị ảnh hưởng — mọi thành viên vẫn dùng được. Log deploy chỉ in số lượng (`USER_ID_ALLOWED validated: 2 user ID(s).` hoặc `USER_ID_ALLOWED is not set; private chats answer the admin only.`); không bao giờ in các ID.
 
 #### Gửi link
 
@@ -334,10 +338,10 @@ Gõ lệnh ở **đầu** tin nhắn, trong topic của group được allowlist
 
 | Lệnh | Dùng ở đâu | Ai dùng được | Bot trả lời gì |
 | --- | --- | --- | --- |
-| `/giavang` | group được allowlist hoặc chat riêng | mọi thành viên | Bảng **giá vàng** — vàng thế giới, SJC, DOJI, Bảo Tín, PNJ — có giá mua/bán và giờ cập nhật. Luôn tiếng Việt. |
-| `/giaxang` | group được allowlist hoặc chat riêng | mọi thành viên | Bảng **giá bán lẻ xăng dầu Petrolimex** — Xăng E10 RON 95-V / 95-III, E5 RON 92-II, DO 0,001S-V, DO 0,05S-II, Dầu hỏa 2-K — giá Vùng 1 / Vùng 2 (đ/lít) và giờ cập nhật. Luôn tiếng Việt. |
-| `/coin` | group được allowlist hoặc chat riêng | mọi thành viên | Bảng **tiền điện tử** — Bitcoin (BTC), Ethereum (ETH), TRON (TRX), Solana (SOL), BNB, Litecoin (LTC), Tether (USDT), USD Coin (USDC). Theo `BOT_LANGUAGE`; bảng tiếng Việt có thêm tỉ giá Vietcombank USD → VND (mua vào / chuyển khoản / bán ra). |
-| `/weather <thành phố>` | group được allowlist hoặc chat riêng | mọi thành viên | Bảng **thời tiết** — giờ hiện tại, các giờ còn lại của hôm nay (tối đa 10), ngày mai và ngày mốt. Theo `BOT_LANGUAGE`. |
+| `/giavang` | group được allowlist hoặc chat riêng | mọi thành viên (chat riêng: admin hoặc `USER_ID_ALLOWED`) | Bảng **giá vàng** — vàng thế giới, SJC, DOJI, Bảo Tín, PNJ — có giá mua/bán và giờ cập nhật. Luôn tiếng Việt. |
+| `/giaxang` | group được allowlist hoặc chat riêng | mọi thành viên (chat riêng: admin hoặc `USER_ID_ALLOWED`) | Bảng **giá bán lẻ xăng dầu Petrolimex** — Xăng E10 RON 95-V / 95-III, E5 RON 92-II, DO 0,001S-V, DO 0,05S-II, Dầu hỏa 2-K — giá Vùng 1 / Vùng 2 (đ/lít) và giờ cập nhật. Luôn tiếng Việt. |
+| `/coin` | group được allowlist hoặc chat riêng | mọi thành viên (chat riêng: admin hoặc `USER_ID_ALLOWED`) | Bảng **tiền điện tử** — Bitcoin (BTC), Ethereum (ETH), TRON (TRX), Solana (SOL), BNB, Litecoin (LTC), Tether (USDT), USD Coin (USDC). Theo `BOT_LANGUAGE`; bảng tiếng Việt có thêm tỉ giá Vietcombank USD → VND (mua vào / chuyển khoản / bán ra). |
+| `/weather <thành phố>` | group được allowlist hoặc chat riêng | mọi thành viên (chat riêng: admin hoặc `USER_ID_ALLOWED`) | Bảng **thời tiết** — giờ hiện tại, các giờ còn lại của hôm nay (tối đa 10), ngày mai và ngày mốt. Theo `BOT_LANGUAGE`. |
 | `/help` (hoặc `/start`) | chat riêng với bot | admin (`TELEGRAM_ADMIN_ID`) | Văn bản hướng dẫn ngắn theo `BOT_LANGUAGE`. |
 | `/aiquote` | chat riêng hoặc group được allowlist | admin | Reply một tin nhắn rồi gõ `/aiquote`: bot trả lời metadata an toàn của tin đó (độ dài, loại entity, cờ, loại ngữ cảnh AI — không bao giờ có chữ). |
 | `/linkdebug` | chat riêng hoặc group được allowlist | admin | Reply một tin nhắn (hoặc gõ ngay trên lệnh): JSON tóm tắt cách webhook phân loại tin đó — độ dài text/caption, số entity theo loại, host/provider của URL, `hasSocialUrl`, `linkCount`, tên lệnh, cờ bot — không bao giờ có chữ, URL đầy đủ hay đường dẫn. |
@@ -446,7 +450,7 @@ Bảng hiển thị tối đa **10 giờ** còn lại của hôm nay (ít hơn k
 #### Cách bắt đầu
 
 - **Trong group**: tag tên bot (`@TenBot …`) hoặc reply câu trả lời AI của bot.
-- **Trong chat riêng**: gõ chữ thường bất kỳ (không phải lệnh, không có link mạng xã hội).
+- **Trong chat riêng**: gõ chữ thường bất kỳ (không phải lệnh, không có link mạng xã hội) — chỉ admin và user trong `USER_ID_ALLOWED` mới được trả lời; mọi người khác bị bỏ qua im lặng.
 - Trong lúc chờ, bot trả lời bằng `⏳ Đang suy nghĩ...` / `⏳ Thinking...`; placeholder được sửa thành câu trả lời (Rich Markdown: tiêu đề, in đậm/nghiêng, trích dẫn, danh sách, bảng, emoji nhẹ).
 - Bot trả lời đúng ngôn ngữ bạn dùng.
 - Nếu bản deploy chưa cấu hình AI, bot trả lời `⚠️ AI chưa được cấu hình.` / `⚠️ AI is not configured yet.`

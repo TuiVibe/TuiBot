@@ -4,6 +4,8 @@ export interface Env {
   TELEGRAM_WEBHOOK_SECRET: string;
   TELEGRAM_ADMIN_ID: string;
   ALLOWED_CHAT_IDS: string;
+  /** Optional GitHub secret `USER_ID_ALLOWED`: positive Telegram user IDs allowed to use the bot in private chat (the admin is always allowed). */
+  USER_ID_ALLOWED?: string;
   FACEBED_BASE_URL?: string;
   BROWSER_ENABLED?: string;
   AI_API_KEY?: string;

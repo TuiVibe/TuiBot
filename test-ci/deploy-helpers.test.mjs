@@ -55,6 +55,46 @@ test("ALLOWED_CHAT_IDS accepts multiple comma-separated group IDs", async () => 
   assert.throws(() => parseAllowedChats(""), /ALLOWED_CHAT_IDS/);
 });
 
+test("USER_ID_ALLOWED accepts positive user IDs and validate-setup reports only the count", async () => {
+  const { parseAllowedUserIds } = await import("../scripts/ci/lib.mjs");
+  assert.deepEqual(parseAllowedUserIds("123,456"), ["123", "456"]);
+  assert.deepEqual(parseAllowedUserIds(" 123 ,\n 456, 123,\n"), ["123", "456"]);
+  assert.deepEqual(parseAllowedUserIds(""), []);
+  assert.deepEqual(parseAllowedUserIds(undefined), []);
+  assert.throws(() => parseAllowedUserIds("-100123"), /USER_ID_ALLOWED/);
+  assert.throws(() => parseAllowedUserIds("0"), /USER_ID_ALLOWED/);
+  assert.throws(() => parseAllowedUserIds("123,abc"), /USER_ID_ALLOWED/);
+  const run = (value) => spawnSync(process.execPath, ["scripts/ci/validate-setup.mjs"], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      ...secretsForTest,
+      BROWSER_ENABLED: "false",
+      JOBS_QUEUE_ID: jobsId,
+      DLQ_QUEUE_ID: dlqId,
+      GITHUB_ENV: "",
+      GITHUB_OUTPUT: "",
+      ...(value === undefined ? {} : { USER_ID_ALLOWED: value }),
+    },
+  });
+  const unset = run(undefined);
+  assert.equal(unset.status, 0, unset.stderr);
+  assert.match(unset.stdout, /USER_ID_ALLOWED is not set; private chats answer the admin only\./);
+  const set = run(" 111111111 , 222222222,111111111 ");
+  assert.equal(set.status, 0, set.stderr);
+  assert.match(set.stdout, /USER_ID_ALLOWED validated: 2 user ID\(s\)\./);
+  assert.equal(set.stdout.includes("111111111"), false);
+  const invalid = run("abc");
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /USER_ID_ALLOWED must be comma-separated positive numeric Telegram user IDs/);
+  const deploy = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
+  assert.match(deploy, /^\s+USER_ID_ALLOWED: \$\{\{ secrets\.USER_ID_ALLOWED \}\}$/m);
+  assert.match(deploy, /\$\{\{ secrets\.USER_ID_ALLOWED != '' && 'USER_ID_ALLOWED' \|\| '' \}\}/);
+  const wranglerConfig = readFileSync(join(root, "scripts/ci/wrangler-config.mjs"), "utf8");
+  assert.doesNotMatch(wranglerConfig, /USER_ID_ALLOWED/);
+});
+
 test("resource IDs can be discovered without cached GitHub variables", () => {
   assert.doesNotThrow(() => validation());
   assert.doesNotThrow(() => validation({ missingIds: true }));
