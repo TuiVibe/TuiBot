@@ -449,7 +449,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "api.fxtwitter.com", "api.vxtwitter.com", "api.fixvx.com", "pbs.twimg.com", "video.twimg.com",
   "reddit.com", "www.reddit.com", "embed.reddit.com", "redd.it", "i.redd.it", "preview.redd.it", "packaged-media.redd.it", "v.redd.it",
   "vang.today", "www.vang.today",
-  "api.binance.com", "data-api.binance.vision", "portal.vietcombank.com.vn",
+  "api.binance.com", "data-api.binance.vision", "portal.vietcombank.com.vn", "www.vietcombank.com.vn",
   "api.binance.us", "api1.binance.com", "api.coingecko.com", "api.coinbase.com", "www.okx.com", "api.bybit.com",
   "api.kraken.com", "www.bitstamp.net", "open.er-api.com", "www.bidv.com.vn",
 ]);
