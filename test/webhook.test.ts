@@ -6,7 +6,7 @@ import { network } from "./network.ts";
 import { testEnv, queuedMessages, queuedAiJobs, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 import { GOLD_API_URL, GOLD_ERROR_TEXT } from "../src/commands/giavang.ts";
-import { GAS_ERROR_TEXT, GAS_LOADING_TEXT, PETROLIMEX_API_URL } from "../src/commands/giaxang.ts";
+import { GAS_ERROR_TEXT, GAS_LOADING_TEXT, PETROLIMEX_API_URL, WEBGIA_PETROLIMEX_URL } from "../src/commands/giaxang.ts";
 import { BINANCE_DATA_ORIGIN, BINANCE_TICKER_ORIGIN, BINANCE_US_ORIGIN, BITSTAMP_TICKER_ORIGIN, COINBASE_SPOT_ORIGIN, VIETCOMBANK_EXRATE_URL, VIETCOMBANK_WEB_API_URL, resetCoinCaches } from "../src/commands/coin.ts";
 import { NOMINATIM_SEARCH_URL, OPEN_METEO_ECMWF_URL } from "../src/commands/weather.ts";
 import { notice } from "../src/i18n/index.ts";
@@ -1021,6 +1021,30 @@ describe("Fuel price command /giaxang", () => {
       expect(board).toContain("⛽✨ GIÁ XĂNG DẦU PETROLIMEX HÔM NAY ✨⛽");
       expect(board).toContain("🟠 Vùng 1: 23.090 đ/lít");
     }
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("still answers with the webgia mirror when the Petrolimex API fails (Cloudflare egress cannot reach petrolimex.com.vn)", async () => {
+    const update = groupUpdate(506_008, 96);
+    update.message.text = "/giaxang";
+    const telegram = recordTelegram();
+    const webgiaHtml = '<h1 class="h-head">Giá bán lẻ xăng dầu Petrolimex hôm nay <small>- Cập nhật lúc 10:00:23 01/01/2027</small></h1>'
+      + '<table><tr><th><a href="#">Xăng E10 RON 95 mức 5</a></th><td>23.090</td><td>23.550</td></tr>'
+      + '<tr><th><a href="#">Dầu hỏa 2-K</a></th><td>23.030</td><td>23.490</td></tr></table>';
+    network.use(
+      http.get(PETROLIMEX_API_URL, () => new HttpResponse(null, { status: 500 })),
+      http.get(WEBGIA_PETROLIMEX_URL, () => HttpResponse.html(webgiaHtml)),
+      telegram.sendMessage,
+      telegram.editMessageText,
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload.text).toBe(GAS_LOADING_TEXT);
+    const board = String(telegram.calls[1]!.payload.text);
+    expect(board).toContain("⛽✨ GIÁ XĂNG DẦU PETROLIMEX HÔM NAY ✨⛽");
+    expect(board).toContain("🕒 10:00 · 01/01/2027");
+    expect(board).toContain("⛽ Xăng E10 RON 95 mức 5\n   🟠 Vùng 1: 23.090 đ/lít\n   🔵 Vùng 2: 23.550 đ/lít");
+    expect(board).toContain("🪔 Dầu hỏa 2-K\n   🟠 Vùng 1: 23.030 đ/lít\n   🔵 Vùng 2: 23.490 đ/lít");
     expect(queuedMessages()).toHaveLength(0);
   });
 

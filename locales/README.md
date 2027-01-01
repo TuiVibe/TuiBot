@@ -4,8 +4,10 @@ Each `<language-code>.json` file holds the bot's fixed notices: loading
 placeholders, download/error messages, the AI thinking placeholder and the AI
 error notices, and the `/help` text.
 
-`/giavang` (the gold-price board and its failure line) is always Vietnamese
-and is deliberately not part of these catalogs. `/coin` (the cryptocurrency
+`/giavang` (the gold-price board and its failure line) and `/giaxang` (the
+Petrolimex fuel board with its `⏳ Đang tải giá xăng dầu...` placeholder and
+failure line) are always Vietnamese and are deliberately not part of these
+catalogs. `/coin` (the cryptocurrency
 board and its failure line) IS part of them: its labels are the `coin_*` keys
 — the English board never shows the USD → VND block, the Vietnamese board
 appends the Vietcombank rates (`coin_vnd_*`). The `/coin` loading placeholder

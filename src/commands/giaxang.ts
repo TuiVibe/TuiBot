@@ -1,8 +1,8 @@
 // /giaxang — Petrolimex retail fuel prices ("Giá bán lẻ xăng dầu"), always
 // Vietnamese and outside the `locales/` catalogs, like /giavang.
 //
-// Data source (discovered by reading the site's own JavaScript): the dropdown
-// on petrolimex.com.vn is filled by `__vieapps.prices.fetch` in
+// Primary source (discovered by reading the site's own JavaScript): the
+// dropdown on petrolimex.com.vn is filled by `__vieapps.prices.fetch` in
 // portals.petrolimex.com.vn/_themes/sunrise/js/all.js, which calls the VieApps
 // portals API:
 //   GET https://portals.petrolimex.com.vn/~apis/portals/cms.item/search?x-request=<base64url(JSON)>
@@ -11,6 +11,15 @@
 // RepositoryID, RepositoryEntityID, Status=Published), SortBy and Pagination.
 // The answer's `Objects[]` carry the rows of the dropdown: Title,
 // Zone1Price (Vùng 1), Zone2Price (Vùng 2), DIsplayOrder and LastModified.
+//
+// Fallback (measured: Cloudflare Worker egress cannot reach petrolimex.com.vn
+// at all — portals. and www. both time out from a US colo): webgia.com's
+// Petrolimex page https://webgia.com/gia-xang-dau/petrolimex/ mirrors the same
+// retail table ("Nguồn: Tập đoàn Xăng dầu Việt Nam - Petrolimex", Vùng 1 /
+// Vùng 2, đồng/lít) as plain server-rendered HTML and answers 200 from
+// Cloudflare. After a network-level failure of the Petrolimex API the fallback
+// is remembered for a short cooldown so the command does not wait for that
+// timeout on every call.
 
 import { isObject } from "../lib/json.ts";
 import { cleanText } from "../lib/text.ts";
@@ -43,9 +52,16 @@ export const PETROLIMEX_PRICE_FILTER = {
   SortBy: { LastModified: "Descending" },
   Pagination: { TotalRecords: -1, TotalPages: 0, PageSize: 0, PageNumber: 0 },
 } as const;
+/** webgia.com's Petrolimex retail price page (same table, server-rendered HTML). */
+export const WEBGIA_PETROLIMEX_URL = "https://webgia.com/gia-xang-dau/petrolimex/";
 
 const GAS_API_MAX_BYTES = 200_000;
 const GAS_API_TIMEOUT_MS = 8_000;
+/** How long the Petrolimex attempt may wait before the webgia fallback takes over. */
+const PETROLIMEX_ATTEMPT_TIMEOUT_MS = 4_000;
+const WEBGIA_ATTEMPT_TIMEOUT_MS = 6_000;
+/** After a Petrolimex network failure, go straight to webgia for this long. */
+export const PETROLIMEX_COOLDOWN_MS = 5 * 60_000;
 /** Vietnam time (UTC+7, no DST): Petrolimex announces prices in Vietnam time. */
 const VIETNAM_UTC_OFFSET_SECONDS = 7 * 3_600;
 
@@ -57,9 +73,9 @@ export interface GasPriceEntry {
 }
 
 export interface GasPriceSnapshot {
-  /** Rounded update time in Vietnam time, `HH:MM`; absent when the API gave no usable timestamp. */
+  /** Rounded update time in Vietnam time, `HH:MM`; absent when the source gave no usable timestamp. */
   readonly time?: string;
-  /** `DD/MM/YYYY` in Vietnam time; absent when the API gave no usable timestamp. */
+  /** `DD/MM/YYYY` in Vietnam time; absent when the source gave no usable timestamp. */
   readonly date?: string;
   readonly prices: readonly GasPriceEntry[];
 }
@@ -152,30 +168,135 @@ export function roundPetrolimexTime(epochMs: number): { time: string; date: stri
   };
 }
 
-/** Fetch and format the `/giaxang` reply text. Throws OperationError on failure. */
-export async function fetchGasPriceMessage(timeoutMs = GAS_API_TIMEOUT_MS): Promise<string> {
+/** Strip tags/whitespace from a small HTML fragment. */
+function fragmentText(html: string): string {
+  return cleanText(html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&"));
+}
+
+/**
+ * Parse webgia.com's Petrolimex page: the first table holds
+ * `<tr><th><a …>Xăng E10 RON 95 mức 5</a></th><td …>23.090</td><td …>23.550</td></tr>`
+ * rows (Vùng 1 / Vùng 2, đồng/lít) and the heading carries
+ * `Cập nhật lúc HH:MM:SS DD/MM/YYYY`.
+ */
+export function parseWebgiaPetrolimexPage(html: string): GasPriceSnapshot {
+  const rows: GasPriceEntry[] = [];
+  const rowPattern = /<tr[^>]*>\s*<th[^>]*>\s*(?:<a[^>]*>)?([^<]+?)(?:<\/a>)?\s*<\/th>\s*<td[^>]*>([^<]*)<\/td>\s*<td[^>]*>([^<]*)<\/td>\s*<\/tr>/gi;
+  for (let match = rowPattern.exec(html); match; match = rowPattern.exec(html)) {
+    const title = fragmentText(match[1]!);
+    if (!/^(?:xăng|dầu)\b/i.test(title)) continue;
+    const zone1 = parseWebgiaAmount(match[2]!);
+    const zone2 = parseWebgiaAmount(match[3]!);
+    if (zone1 === undefined && zone2 === undefined) continue;
+    rows.push({
+      title,
+      ...(zone1 !== undefined ? { zone1 } : {}),
+      ...(zone2 !== undefined ? { zone2 } : {}),
+      order: rows.length,
+    });
+  }
+  if (!rows.length) {
+    throw new OperationError("Webgia Petrolimex page had no fuel price table", "invalid_resolver_response", false);
+  }
+  const updated = html.match(/Cập nhật lúc\s+(\d{1,2}):(\d{2})(?::\d{2})?\s+(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return {
+    prices: rows,
+    ...(updated
+      ? {
+        time: `${updated[1]!.padStart(2, "0")}:${updated[2]}`,
+        date: `${updated[3]!.padStart(2, "0")}/${updated[4]!.padStart(2, "0")}/${updated[5]}`,
+      }
+      : {}),
+  };
+}
+
+function parseWebgiaAmount(cell: string): number | undefined {
+  const digits = fragmentText(cell).replace(/[^\d]/g, "");
+  if (!digits) return undefined;
+  const value = Number(digits);
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+async function readJsonDocument(url: URL, timeoutMs: number, maxBytes: number, label: string): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetchWithBudget(petrolimexRequestUrl(), {
+    response = await fetchWithBudget(url, {
       headers: { accept: "application/json", "user-agent": PUBLIC_BOT_UA },
       redirect: "follow",
     }, { timeoutMs, retries: 0 });
   } catch (error) {
     if (error instanceof OperationError) throw error;
-    throw new OperationError("Petrolimex price API request failed", "upstream_timeout", true);
+    throw new OperationError(`${label} request failed`, "upstream_timeout", true);
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
-    throw new OperationError(`Petrolimex price API returned HTTP ${response.status}`, "upstream_http_error", response.status === 429 || response.status >= 500);
+    throw new OperationError(`${label} returned HTTP ${response.status}`, "upstream_http_error", response.status === 429 || response.status >= 500);
   }
-  const raw = await readTextBounded(response, GAS_API_MAX_BYTES);
-  let payload: unknown;
+  const raw = await readTextBounded(response, maxBytes);
   try {
-    payload = JSON.parse(raw);
+    return JSON.parse(raw);
   } catch {
-    throw new OperationError("Petrolimex price API returned invalid JSON", "invalid_resolver_response", false);
+    throw new OperationError(`${label} returned invalid JSON`, "invalid_resolver_response", false);
   }
-  return formatGasPriceMessage(parsePetrolimexPrices(payload));
+}
+
+async function fetchPetrolimexSnapshot(timeoutMs: number): Promise<GasPriceSnapshot> {
+  const payload = await readJsonDocument(new URL(petrolimexRequestUrl()), timeoutMs, GAS_API_MAX_BYTES, "Petrolimex price API");
+  return parsePetrolimexPrices(payload);
+}
+
+async function fetchWebgiaSnapshot(timeoutMs: number): Promise<GasPriceSnapshot> {
+  let response: Response;
+  try {
+    response = await fetchWithBudget(WEBGIA_PETROLIMEX_URL, {
+      headers: { accept: "text/html,application/xhtml+xml", "accept-language": "vi,en;q=0.8", "user-agent": PUBLIC_BOT_UA },
+      redirect: "follow",
+    }, { timeoutMs, retries: 0 });
+  } catch (error) {
+    if (error instanceof OperationError) throw error;
+    throw new OperationError("Webgia Petrolimex page request failed", "upstream_timeout", true);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new OperationError(`Webgia Petrolimex page returned HTTP ${response.status}`, "upstream_http_error", response.status === 429 || response.status >= 500);
+  }
+  return parseWebgiaPetrolimexPage(await readTextBounded(response, GAS_API_MAX_BYTES));
+}
+
+// Public data only: after a network-level failure of the Petrolimex API
+// (timeouts from Cloudflare egress), remember it for a few minutes so the
+// next /giaxang goes straight to the webgia mirror.
+let petrolimexCooldownUntil = 0;
+
+/** Drop the module-scope source cooldown (tests). */
+export function resetGasCaches(): void {
+  petrolimexCooldownUntil = 0;
+}
+
+/**
+ * Fetch and format the `/giaxang` reply text. Tries the Petrolimex portals
+ * API first (unless its timeout cooldown is active), then the webgia.com
+ * Petrolimex mirror. Throws OperationError with the Petrolimex error when both
+ * sources fail.
+ */
+export async function fetchGasPriceMessage(timeoutMs = GAS_API_TIMEOUT_MS): Promise<string> {
+  let primaryError: unknown;
+  if (Date.now() >= petrolimexCooldownUntil) {
+    try {
+      return formatGasPriceMessage(await fetchPetrolimexSnapshot(Math.min(timeoutMs, PETROLIMEX_ATTEMPT_TIMEOUT_MS)));
+    } catch (error) {
+      primaryError = error;
+      if (error instanceof OperationError && error.code === "upstream_timeout") {
+        petrolimexCooldownUntil = Date.now() + PETROLIMEX_COOLDOWN_MS;
+      }
+    }
+  }
+  try {
+    return formatGasPriceMessage(await fetchWebgiaSnapshot(Math.min(timeoutMs, WEBGIA_ATTEMPT_TIMEOUT_MS)));
+  } catch (error) {
+    if (primaryError !== undefined) throw primaryError;
+    throw error;
+  }
 }
 
 /** Emoji per fuel group, chosen from the product title. */

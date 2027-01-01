@@ -1,18 +1,26 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import {
   GAS_ERROR_TEXT,
   GAS_LOADING_TEXT,
   PETROLIMEX_API_URL,
+  PETROLIMEX_COOLDOWN_MS,
+  WEBGIA_PETROLIMEX_URL,
   fetchGasPriceMessage,
   formatGasPriceMessage,
   parsePetrolimexPrices,
+  parseWebgiaPetrolimexPage,
   petrolimexRequestParam,
   petrolimexRequestUrl,
+  resetGasCaches,
   roundPetrolimexTime,
 } from "../src/commands/giaxang.ts";
 import { OperationError } from "../src/lib/util.ts";
 import { network } from "./network.ts";
+
+beforeEach(() => {
+  resetGasCaches();
+});
 
 /** Same shape as the live portals.petrolimex.com.vn/~apis/portals/cms.item/search answer (6 rows). */
 function livePayload() {
@@ -197,5 +205,111 @@ describe("fetchGasPriceMessage", () => {
     network.resetHandlers();
     network.use(http.get(PETROLIMEX_API_URL, () => HttpResponse.error()));
     await expect(fetchGasPriceMessage()).rejects.toMatchObject({ code: "upstream_timeout", retryable: true });
+  });
+});
+
+/** Snippet matching webgia.com/gia-xang-dau/petrolimex/ (heading time + the fuel table). */
+const WEBGIA_HTML = [
+  '<h1 class="h-head">Giá bán lẻ xăng dầu Petrolimex hôm nay <small>- Cập nhật lúc 10:00:23 01/01/2027</small></h1>',
+  '<table class="table table-radius table-hover">',
+  "<thead><tr><th>Sản phẩm</th><th class=\"text-right\">Vùng 1</th><th class=\"text-right\">Vùng 2</th></tr></thead>",
+  "<tbody>",
+  '<tr><th><a href="https://webgia.com/gia-xang-dau/petrolimex/" title="Giá bán lẻ Xăng E10 RON 95 mức 5 hôm nay">Xăng E10 RON 95 mức 5</a></th><td class="text-right">23.090</td><td class="text-right">23.550</td></tr>',
+  '<tr><th><a href="https://webgia.com/gia-xang-dau/petrolimex/" title="Giá bán lẻ Xăng E10 RON 95 mức 3 hôm nay">Xăng E10 RON 95 mức 3</a></th><td class="text-right">20.790</td><td class="text-right">21.200</td></tr>',
+  '<tr><th><a href="https://webgia.com/gia-xang-dau/petrolimex/" title="Giá bán lẻ Xăng E5 RON 92 mức 2 hôm nay">Xăng E5 RON 92 mức 2</a></th><td class="text-right">19.950</td><td class="text-right">20.340</td></tr>',
+  '<tr><th><a href="https://webgia.com/gia-xang-dau/petrolimex/" title="Giá bán lẻ Dầu DO 0,001S mức 5 hôm nay">Dầu DO 0,001S mức 5</a></th><td class="text-right">25.760</td><td class="text-right">26.270</td></tr>',
+  '<tr><th><a href="https://webgia.com/gia-xang-dau/petrolimex/" title="Giá bán lẻ Dầu DO 0,05S mức 2 hôm nay">Dầu DO 0,05S mức 2</a></th><td class="text-right">23.660</td><td class="text-right">24.130</td></tr>',
+  '<tr><th><a href="https://webgia.com/gia-xang-dau/petrolimex/" title="Giá bán lẻ Dầu hỏa 2-K hôm nay">Dầu hỏa 2-K</a></th><td class="text-right">23.030</td><td class="text-right">23.490</td></tr>',
+  '</tbody></table><p> Đơn vị: đồng / lít - Nguồn: Tập đoàn Xăng dầu Việt Nam - Petrolimex</p>',
+  // Other tables on the page (gold, currency) must be ignored.
+  '<table><thead><tr><th>Sản phẩm</th><th>Giá</th><th>Biến động</th></tr></thead><tbody><tr><th>Vàng miếng</th><td>129.100</td><td>+500</td></tr></tbody></table>',
+].join("");
+
+describe("webgia.com Petrolimex mirror (fallback source)", () => {
+  it("parses the Vùng 1 / Vùng 2 table and the page's update time, ignoring unrelated tables", () => {
+    const snapshot = parseWebgiaPetrolimexPage(WEBGIA_HTML);
+    expect(snapshot.time).toBe("10:00");
+    expect(snapshot.date).toBe("01/01/2027");
+    expect(snapshot.prices.map((row) => `${row.title}|${row.zone1}|${row.zone2}`)).toEqual([
+      "Xăng E10 RON 95 mức 5|23090|23550",
+      "Xăng E10 RON 95 mức 3|20790|21200",
+      "Xăng E5 RON 92 mức 2|19950|20340",
+      "Dầu DO 0,001S mức 5|25760|26270",
+      "Dầu DO 0,05S mức 2|23660|24130",
+      "Dầu hỏa 2-K|23030|23490",
+    ]);
+  });
+
+  it("rejects a page without the fuel table", () => {
+    expect(() => parseWebgiaPetrolimexPage("<html>maintenance</html>")).toThrow();
+    expect(() => parseWebgiaPetrolimexPage("<table><tr><th>Sản phẩm</th><td>1</td><td>2</td></tr></table>")).toThrow();
+  });
+
+  it("falls back to the webgia mirror when the Petrolimex API fails, and renders the board", async () => {
+    let webgiaCalls = 0;
+    network.use(
+      http.get(PETROLIMEX_API_URL, () => new HttpResponse(null, { status: 500 })),
+      http.get(WEBGIA_PETROLIMEX_URL, () => {
+        webgiaCalls++;
+        return HttpResponse.html(WEBGIA_HTML);
+      }),
+    );
+    const text = await fetchGasPriceMessage();
+    expect(webgiaCalls).toBe(1);
+    expect(text).toContain("⛽✨ GIÁ XĂNG DẦU PETROLIMEX HÔM NAY ✨⛽");
+    expect(text).toContain("🕒 10:00 · 01/01/2027");
+    expect(text).toContain("⛽ Xăng E10 RON 95 mức 5\n   🟠 Vùng 1: 23.090 đ/lít\n   🔵 Vùng 2: 23.550 đ/lít");
+    expect(text).toContain("🚛 Dầu DO 0,001S mức 5\n   🟠 Vùng 1: 25.760 đ/lít\n   🔵 Vùng 2: 26.270 đ/lít");
+    expect(text).toContain("🪔 Dầu hỏa 2-K");
+    expect(text).not.toContain("Vàng miếng");
+  });
+
+  it("does not call the webgia mirror when the Petrolimex API answers", async () => {
+    let webgiaCalls = 0;
+    network.use(
+      http.get(PETROLIMEX_API_URL, () => HttpResponse.json(livePayload())),
+      http.get(WEBGIA_PETROLIMEX_URL, () => { webgiaCalls++; return HttpResponse.html(WEBGIA_HTML); }),
+    );
+    const text = await fetchGasPriceMessage();
+    expect(webgiaCalls).toBe(0);
+    expect(text).toContain("⛽ Xăng E10 RON 95-V");
+    expect(text).toContain("🕒 00:00 · 01/01/2027");
+  });
+
+  it("skips the Petrolimex API during the cooldown after a network timeout, then retries it", async () => {
+    let petrolimexCalls = 0;
+    let webgiaCalls = 0;
+    network.use(
+      http.get(PETROLIMEX_API_URL, () => { petrolimexCalls++; return HttpResponse.error(); }),
+      http.get(WEBGIA_PETROLIMEX_URL, () => { webgiaCalls++; return HttpResponse.html(WEBGIA_HTML); }),
+    );
+    // First call: Petrolimex times out, webgia answers; the timeout starts the cooldown.
+    expect(await fetchGasPriceMessage()).toContain("Xăng E10 RON 95 mức 5");
+    expect(petrolimexCalls).toBe(1);
+    expect(webgiaCalls).toBe(1);
+    // Second call inside the cooldown: webgia only.
+    expect(await fetchGasPriceMessage()).toContain("Xăng E10 RON 95 mức 5");
+    expect(petrolimexCalls).toBe(1);
+    expect(webgiaCalls).toBe(2);
+    // After the cooldown (simulated by resetting the module cache), Petrolimex is tried again.
+    resetGasCaches();
+    expect(PETROLIMEX_COOLDOWN_MS).toBe(5 * 60_000);
+    await fetchGasPriceMessage();
+    expect(petrolimexCalls).toBe(2);
+  });
+
+  it("throws the Petrolimex error when both sources fail", async () => {
+    network.use(
+      http.get(PETROLIMEX_API_URL, () => HttpResponse.json({ Message: "The organization is invalid", Type: "InformationInvalidException" })),
+      http.get(WEBGIA_PETROLIMEX_URL, () => new HttpResponse(null, { status: 503 })),
+    );
+    await expect(fetchGasPriceMessage()).rejects.toMatchObject({ code: "invalid_resolver_response" });
+
+    network.resetHandlers();
+    network.use(
+      http.get(PETROLIMEX_API_URL, () => new HttpResponse(null, { status: 500 })),
+      http.get(WEBGIA_PETROLIMEX_URL, () => HttpResponse.html("<html>maintenance</html>")),
+    );
+    await expect(fetchGasPriceMessage()).rejects.toMatchObject({ code: "upstream_http_error" });
   });
 });
