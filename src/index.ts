@@ -450,6 +450,8 @@ const EGRESS_PROBE_HOSTS = new Set([
   "reddit.com", "www.reddit.com", "embed.reddit.com", "redd.it", "i.redd.it", "preview.redd.it", "packaged-media.redd.it", "v.redd.it",
   "vang.today", "www.vang.today",
   "api.binance.com", "data-api.binance.vision", "portal.vietcombank.com.vn",
+  "api.binance.us", "api1.binance.com", "api.coingecko.com", "api.coinbase.com", "www.okx.com", "api.bybit.com",
+  "api.kraken.com", "www.bitstamp.net", "open.er-api.com", "www.bidv.com.vn",
 ]);
 
 async function probeEgress(input: unknown): Promise<Record<string, unknown>[]> {
