@@ -455,6 +455,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "api.binance.us", "api1.binance.com", "api.coingecko.com", "api.coinbase.com", "www.okx.com", "api.bybit.com",
   "api.kraken.com", "www.bitstamp.net", "open.er-api.com", "www.bidv.com.vn",
   "nominatim.openstreetmap.org", "api.open-meteo.com",
+  "portals.petrolimex.com.vn", "www.petrolimex.com.vn",
 ]);
 
 async function probeEgress(input: unknown): Promise<Record<string, unknown>[]> {
