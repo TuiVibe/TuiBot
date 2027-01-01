@@ -6,7 +6,7 @@ import { network } from "./network.ts";
 import { testEnv, queuedMessages, queuedAiJobs, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 import { GOLD_API_URL, GOLD_ERROR_TEXT } from "../src/commands/giavang.ts";
-import { BINANCE_DATA_ORIGIN, BINANCE_TICKER_ORIGIN, VIETCOMBANK_EXRATE_URL, resetCoinCaches } from "../src/commands/coin.ts";
+import { BINANCE_DATA_ORIGIN, BINANCE_TICKER_ORIGIN, BINANCE_US_ORIGIN, BITSTAMP_TICKER_ORIGIN, COINBASE_SPOT_ORIGIN, VIETCOMBANK_EXRATE_URL, VIETCOMBANK_WEB_API_URL, resetCoinCaches } from "../src/commands/coin.ts";
 import { notice } from "../src/i18n/index.ts";
 import { decodeCarrier, encodeCarrier, extractCarrier } from "../src/ai/chain.ts";
 import type { Env } from "../src/types.ts";
@@ -541,7 +541,11 @@ describe("Coin price command /coin", () => {
     network.use(
       http.get(BINANCE_URL, () => new HttpResponse(null, { status: 500 })),
       http.get(`${BINANCE_DATA_ORIGIN}/api/v3/ticker/price`, () => new HttpResponse(null, { status: 500 })),
+      http.get(`${BINANCE_US_ORIGIN}/api/v3/ticker/price`, () => new HttpResponse(null, { status: 500 })),
+      http.get(`${COINBASE_SPOT_ORIGIN}/v2/prices/:pair/spot`, () => new HttpResponse(null, { status: 500 })),
+      http.get(`${BITSTAMP_TICKER_ORIGIN}/api/v2/ticker/:pair/`, () => new HttpResponse(null, { status: 500 })),
       http.get(VIETCOMBANK_EXRATE_URL, () => new HttpResponse(null, { status: 500 })),
+      http.get(VIETCOMBANK_WEB_API_URL, () => new HttpResponse(null, { status: 500 })),
       http.post(sendMessageUrl, async ({ request }) => {
         payload = await request.json() as Record<string, any>;
         return HttpResponse.json({ ok: true, result: { message_id: 912 } });

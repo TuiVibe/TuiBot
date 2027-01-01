@@ -3,14 +3,19 @@ import { http, HttpResponse } from "msw";
 import {
   BINANCE_DATA_ORIGIN,
   BINANCE_TICKER_ORIGIN,
+  BINANCE_US_ORIGIN,
+  BITSTAMP_TICKER_ORIGIN,
+  COINBASE_SPOT_ORIGIN,
   COIN_ITEMS,
   VIETCOMBANK_EXRATE_URL,
+  VIETCOMBANK_WEB_API_URL,
   fetchCoinMessage,
   fetchCoinSnapshot,
   fetchVietcombankRate,
   formatCoinMessage,
   parseTickerPrice,
   parseVietcombankRate,
+  parseVietcombankWebRate,
   resetCoinCaches,
   type CoinSnapshot,
 } from "../src/commands/coin.ts";
@@ -23,8 +28,9 @@ beforeEach(() => {
 
 const BINANCE_URL = `${BINANCE_TICKER_ORIGIN}/api/v3/ticker/price`;
 const BINANCE_MIRROR_URL = `${BINANCE_DATA_ORIGIN}/api/v3/ticker/price`;
+const BINANCE_US_URL = `${BINANCE_US_ORIGIN}/api/v3/ticker/price`;
 
-/** Live-shaped prices: six direct USD markets, TRX/LTC exist only against USDT on Binance. */
+/** Live-shaped prices: Binance.com lists six USD markets; TRX/LTC exist only against USDT there. */
 const PRICES: Readonly<Record<string, number>> = {
   BTCUSD: 49164.77,
   ETHUSD: 1587.58,
@@ -36,7 +42,41 @@ const PRICES: Readonly<Record<string, number>> = {
   USDCUSD: 1.00009,
 };
 
-/** Same shape as the live https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx feed. */
+/** Binance US lists every `<CODE>USD` pair the operator asked for (measured 200 from Cloudflare). */
+const PRICES_US: Readonly<Record<string, number>> = {
+  BTCUSD: 49198.42,
+  ETHUSD: 1591.18,
+  TRXUSD: 0.2855,
+  SOLUSD: 59.72,
+  BNBUSD: 462.9,
+  LTCUSD: 39.85,
+  USDTUSD: 0.99895,
+  USDCUSD: 1,
+};
+
+const COINBASE_PRICES: Readonly<Record<string, string>> = {
+  "BTC-USD": "49184.76",
+  "ETH-USD": "1590.85",
+  "TRX-USD": "0.2861362378366569",
+  "SOL-USD": "59.65",
+  "BNB-USD": "462.45",
+  "LTC-USD": "39.926",
+  "USDT-USD": "0.9987",
+  "USDC-USD": "1",
+};
+
+const BITSTAMP_PRICES: Readonly<Record<string, number>> = {
+  btcusd: 49189.43,
+  ethusd: 1591.25,
+  trxusd: 0.28596,
+  solusd: 59.659,
+  bnbusd: 462.932,
+  ltcusd: 39.886,
+  usdtusd: 0.99875,
+  usdcusd: 0.9998,
+};
+
+/** Same shape as the live https://portal.vietcombank.com.vn/Usercontrols/TVPortal/TyGia/pXML.aspx feed. */
 const VCB_XML = `<!--For reference only. Only one request every 5 minutes!-->
 <ExrateList>
   <DateTime>1/1/2027 8:51:43 AM</DateTime>
@@ -45,19 +85,52 @@ const VCB_XML = `<!--For reference only. Only one request every 5 minutes!-->
   <Source>Joint Stock Commercial Bank for Foreign Trade of Vietnam - Vietcombank</Source>
 </ExrateList>`;
 
+/** Same shape as https://www.vietcombank.com.vn/api/exchangerates?date= (the JSON behind their rates page). */
+const VCB_JSON = {
+  Count: 20,
+  Date: "2027-01-01T00:00:00",
+  UpdatedDate: "2026-12-31T23:00:00+07:00",
+  Data: [
+    { currencyName: "US DOLLAR", currencyCode: "USD", cash: "25790.00", transfer: "25820.00", sell: "26200.00" },
+    { currencyName: "EURO", currencyCode: "EUR", cash: "26803.97", transfer: "27074.72", sell: "28217.56" },
+  ],
+};
+
 interface BinanceOverride {
-  onRequest?: (symbol: string, origin: string) => Response | undefined;
+  onRequest?: (symbol: string) => Response | undefined;
 }
 
-function binanceResponse(url: URL, overrides: BinanceOverride = {}): Response {
-  const symbol = url.searchParams.get("symbol") || "";
-  const custom = overrides.onRequest?.(symbol, url.origin);
-  if (custom) return custom;
-  const price = PRICES[symbol];
-  if (price === undefined) {
-    return HttpResponse.json({ code: -1121, msg: "Invalid symbol." }, { status: 400 });
-  }
-  return HttpResponse.json({ symbol, price: price.toFixed(8) });
+function binanceResponse(prices: Readonly<Record<string, number>>, overrides: BinanceOverride = {}) {
+  return ({ request }: { request: Request }) => {
+    const symbol = new URL(request.url).searchParams.get("symbol") || "";
+    const custom = overrides.onRequest?.(symbol);
+    if (custom) return custom;
+    const price = prices[symbol];
+    if (price === undefined) {
+      return HttpResponse.json({ code: -1121, msg: "Invalid symbol." }, { status: 400 });
+    }
+    return HttpResponse.json({ symbol, price: price.toFixed(8) });
+  };
+}
+
+function coinbaseHandlers(overrides: Record<string, Response> = {}) {
+  return http.get(`${COINBASE_SPOT_ORIGIN}/v2/prices/:pair/spot`, ({ params }) => {
+    const pair = String(params.pair);
+    if (overrides[pair]) return overrides[pair];
+    const amount = COINBASE_PRICES[pair];
+    return amount === undefined
+      ? new HttpResponse(null, { status: 404 })
+      : HttpResponse.json({ data: { amount, base: pair.split("-")[0], currency: "USD" } });
+  });
+}
+
+function bitstampHandlers(overrides: Record<string, Response> = {}) {
+  return http.get(`${BITSTAMP_TICKER_ORIGIN}/api/v2/ticker/:pair/`, ({ params }) => {
+    const pair = String(params.pair);
+    if (overrides[pair]) return overrides[pair];
+    const last = BITSTAMP_PRICES[pair];
+    return last === undefined ? new HttpResponse(null, { status: 404 }) : HttpResponse.json({ last: String(last) });
+  });
 }
 
 /** Fixed instant: 2027-01-01 02:05 UTC = 09:05 in Vietnam (UTC+7). */
@@ -88,8 +161,8 @@ describe("Binance ticker/price parsing", () => {
   });
 });
 
-describe("Vietcombank exchange-rate feed", () => {
-  it("returns the USD buy, transfer and sell rates with the published Vietnam time", () => {
+describe("Vietcombank exchange-rate feeds", () => {
+  it("parses the pXML feed: USD buy, transfer and sell with the published Vietnam time", () => {
     expect(parseVietcombankRate(VCB_XML)).toEqual({
       buy: 25790,
       transfer: 25820,
@@ -108,17 +181,50 @@ describe("Vietcombank exchange-rate feed", () => {
     expect(parseVietcombankRate(midnight).time).toBe("00:15");
   });
 
-  it("throws when the feed has no USD row", () => {
+  it("parses the JSON endpoint behind Vietcombank's rate page (cash = buy, transfer, sell)", () => {
+    expect(parseVietcombankWebRate(VCB_JSON)).toEqual({
+      buy: 25790,
+      transfer: 25820,
+      sell: 26200,
+      date: "31/12/2026",
+      time: "23:00",
+    });
+    expect(() => parseVietcombankWebRate({ Data: [{ currencyCode: "EUR", cash: "1", transfer: "2", sell: "3" }] })).toThrow();
+    expect(() => parseVietcombankWebRate("<html>maintenance</html>")).toThrow();
+  });
+
+  it("throws when the XML feed has no USD row", () => {
     expect(() => parseVietcombankRate('<ExrateList><Exrate CurrencyCode="EUR" Buy="26,803.97" Sell="28,217.56" /></ExrateList>')).toThrow();
     expect(() => parseVietcombankRate("<html>maintenance</html>")).toThrow();
   });
 
+  it("falls back to the Vietcombank JSON endpoint when the portal XML host is unreachable", async () => {
+    network.use(
+      http.get(VIETCOMBANK_EXRATE_URL, () => new HttpResponse(null, { status: 503 })),
+      http.get(VIETCOMBANK_WEB_API_URL, () => HttpResponse.json(VCB_JSON)),
+    );
+    expect(await fetchVietcombankRate()).toEqual({ buy: 25790, transfer: 25820, sell: 26200, date: "31/12/2026", time: "23:00" });
+
+    network.resetHandlers();
+    network.use(
+      http.get(VIETCOMBANK_EXRATE_URL, () => new HttpResponse(null, { status: 500 })),
+      http.get(VIETCOMBANK_WEB_API_URL, () => new HttpResponse(null, { status: 500 })),
+    );
+    await expect(fetchVietcombankRate()).rejects.toMatchObject({ code: "upstream_http_error" });
+  });
+
   it("caches the rate for five minutes so repeated /coin calls hit the feed once", async () => {
     let calls = 0;
-    network.use(http.get(VIETCOMBANK_EXRATE_URL, () => {
-      calls++;
-      return HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } });
-    }));
+    network.use(
+      http.get(VIETCOMBANK_EXRATE_URL, () => {
+        calls++;
+        return HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } });
+      }),
+      http.get(VIETCOMBANK_WEB_API_URL, () => {
+        calls++;
+        return HttpResponse.json(VCB_JSON);
+      }),
+    );
     const first = await fetchVietcombankRate();
     const second = await fetchVietcombankRate();
     expect(calls).toBe(1);
@@ -193,10 +299,11 @@ describe("/coin board formatting", () => {
 });
 
 describe("fetchCoinSnapshot / fetchCoinMessage", () => {
-  it("fetches all eight coins (TRX and LTC fall back to USDT) and the Vietcombank rate for vi", async () => {
+  it("fetches all eight coins (TRX and LTC fall back to USDT on Binance.com) and the Vietcombank rate for vi", async () => {
     network.use(
-      http.get(BINANCE_URL, ({ request }) => binanceResponse(new URL(request.url))),
-      http.get(BINANCE_MIRROR_URL, ({ request }) => binanceResponse(new URL(request.url))),
+      http.get(BINANCE_URL, binanceResponse(PRICES)),
+      http.get(BINANCE_MIRROR_URL, binanceResponse(PRICES)),
+      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
       http.get(VIETCOMBANK_EXRATE_URL, () => HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } })),
     );
     const result = await fetchCoinSnapshot("vi");
@@ -226,15 +333,60 @@ describe("fetchCoinSnapshot / fetchCoinMessage", () => {
     }
   });
 
+  it("falls back to Binance US when api.binance.com answers 451 and the mirror 403 (Cloudflare egress)", async () => {
+    network.use(
+      http.get(BINANCE_URL, () => HttpResponse.json({ code: 0, msg: "Service unavailable from a restricted location" }, { status: 451 })),
+      http.get(BINANCE_MIRROR_URL, () => HttpResponse.html("<html>Access denied</html>", { status: 403 })),
+      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
+    );
+    const result = await fetchCoinSnapshot("en");
+    expect(result.prices.map((price) => `${price.code}:${price.symbol}:${price.unit}`)).toEqual([
+      "BTC:BTCUSD:USD",
+      "ETH:ETHUSD:USD",
+      "TRX:TRXUSD:USD",
+      "SOL:SOLUSD:USD",
+      "BNB:BNBUSD:USD",
+      "LTC:LTCUSD:USD",
+      "USDT:USDTUSD:USD",
+      "USDC:USDCUSD:USD",
+    ]);
+    const text = formatCoinMessage(result, "en");
+    expect(text).toContain("🟠 Bitcoin (BTC)\n   💵 49,198.42 USD");
+    expect(text).toContain("🔺 TRON (TRX)\n   💵 0.2855 USD");
+    // Every row is a direct USD market: no USDT substitution note.
+    expect(text).not.toContain("USDT is used");
+  });
+
+  it("falls back to Coinbase, then Bitstamp, when no Binance-compatible host answers", async () => {
+    const down = () => new HttpResponse(null, { status: 503 });
+    network.use(
+      http.get(BINANCE_URL, down),
+      http.get(BINANCE_MIRROR_URL, down),
+      http.get(BINANCE_US_URL, down),
+      coinbaseHandlers({ "TRX-USD": new HttpResponse(null, { status: 404 }), "LTC-USD": new HttpResponse(null, { status: 404 }) }),
+      bitstampHandlers(),
+    );
+    const result = await fetchCoinSnapshot("en");
+    expect(result.prices.map((price) => `${price.code}:${price.symbol}:${price.unit}:${price.price}`)).toEqual([
+      "BTC:BTC-USD:USD:49184.76",
+      "ETH:ETH-USD:USD:1590.85",
+      "TRX:trxusd:USD:0.28596",
+      "SOL:SOL-USD:USD:59.65",
+      "BNB:BNB-USD:USD:462.45",
+      "LTC:ltcusd:USD:39.886",
+      "USDT:USDT-USD:USD:0.9987",
+      "USDC:USDC-USD:USD:1",
+    ]);
+  });
+
   it("does not call the Vietcombank feed for the English board", async () => {
     let vcbCalls = 0;
     network.use(
-      http.get(BINANCE_URL, ({ request }) => binanceResponse(new URL(request.url))),
-      http.get(BINANCE_MIRROR_URL, ({ request }) => binanceResponse(new URL(request.url))),
-      http.get(VIETCOMBANK_EXRATE_URL, () => {
-        vcbCalls++;
-        return HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } });
-      }),
+      http.get(BINANCE_URL, binanceResponse(PRICES)),
+      http.get(BINANCE_MIRROR_URL, binanceResponse(PRICES)),
+      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
+      http.get(VIETCOMBANK_EXRATE_URL, () => { vcbCalls++; return HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } }); }),
+      http.get(VIETCOMBANK_WEB_API_URL, () => { vcbCalls++; return HttpResponse.json(VCB_JSON); }),
     );
     const text = await fetchCoinMessage("en");
     expect(vcbCalls).toBe(0);
@@ -242,56 +394,56 @@ describe("fetchCoinSnapshot / fetchCoinMessage", () => {
     expect(text).toContain("🟠 Bitcoin (BTC)\n   💵 49,164.77 USD");
   });
 
-  it("still shows the board when only the Vietcombank feed fails", async () => {
+  it("still shows the board when only the Vietcombank feeds fail", async () => {
     network.use(
-      http.get(BINANCE_URL, ({ request }) => binanceResponse(new URL(request.url))),
-      http.get(BINANCE_MIRROR_URL, ({ request }) => binanceResponse(new URL(request.url))),
+      http.get(BINANCE_URL, binanceResponse(PRICES)),
+      http.get(BINANCE_MIRROR_URL, binanceResponse(PRICES)),
+      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
       http.get(VIETCOMBANK_EXRATE_URL, () => new HttpResponse(null, { status: 503 })),
+      http.get(VIETCOMBANK_WEB_API_URL, () => new HttpResponse(null, { status: 503 })),
     );
     const text = await fetchCoinMessage("vi");
     expect(text).toContain("🟠 Bitcoin (BTC)");
     expect(text).toContain(notice("vi", "coin_vnd_unavailable"));
   });
 
-  it("uses the Binance data mirror when the main API refuses the Worker", async () => {
+  it("uses the Vietcombank JSON endpoint on the Vietnamese board when the portal XML times out", async () => {
     network.use(
-      http.get(BINANCE_URL, ({ request }) => {
-        const symbol = new URL(request.url).searchParams.get("symbol");
-        if (symbol === "SOLUSD") return new HttpResponse(null, { status: 451 });
-        const price = PRICES[symbol || ""];
-        return price === undefined
-          ? HttpResponse.json({ code: -1121, msg: "Invalid symbol." }, { status: 400 })
-          : HttpResponse.json({ symbol, price: price.toFixed(8) });
-      }),
-      http.get(BINANCE_MIRROR_URL, ({ request }) => {
-        const symbol = new URL(request.url).searchParams.get("symbol") || "";
-        const price = PRICES[symbol];
-        return price === undefined
-          ? HttpResponse.json({ code: -1121, msg: "Invalid symbol." }, { status: 400 })
-          : HttpResponse.json({ symbol, price: price.toFixed(8) });
-      }),
+      http.get(BINANCE_URL, binanceResponse(PRICES)),
+      http.get(BINANCE_MIRROR_URL, binanceResponse(PRICES)),
+      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
+      http.get(VIETCOMBANK_EXRATE_URL, () => HttpResponse.error()),
+      http.get(VIETCOMBANK_WEB_API_URL, () => HttpResponse.json(VCB_JSON)),
     );
-    const prices = (await fetchCoinSnapshot("en")).prices;
-    expect(prices.find((price) => price.code === "SOL")).toMatchObject({ symbol: "SOLUSD", price: 59.54 });
-    expect(prices).toHaveLength(8);
+    const text = await fetchCoinMessage("vi");
+    expect(text).toContain("💱 TỶ GIÁ USD → VND (Vietcombank)");
+    expect(text).toContain("   🟢 Mua vào: 25.790,00 đ");
+    expect(text).toContain("   🔵 Chuyển khoản: 25.820,00 đ");
+    expect(text).toContain("   🔴 Bán ra: 26.200,00 đ");
+    expect(text).toContain("   🕒 23:00 · 31/12/2026");
   });
 
   it("omits coins that could not be fetched and throws when none resolved", async () => {
-    const overrides: BinanceOverride = {
-      onRequest: (symbol) => (symbol === "ETHUSD" ? new HttpResponse(null, { status: 404 }) : undefined),
-    };
+    const failEth = (symbol: string) => (symbol === "ETHUSD" ? new HttpResponse(null, { status: 404 }) : undefined);
     network.use(
-      http.get(BINANCE_URL, ({ request }) => binanceResponse(new URL(request.url), overrides)),
-      http.get(BINANCE_MIRROR_URL, ({ request }) => binanceResponse(new URL(request.url), overrides)),
+      http.get(BINANCE_URL, binanceResponse(PRICES, { onRequest: failEth })),
+      http.get(BINANCE_MIRROR_URL, binanceResponse(PRICES, { onRequest: failEth })),
+      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
+      coinbaseHandlers({ "ETH-USD": new HttpResponse(null, { status: 503 }) }),
+      bitstampHandlers({ ethusd: new HttpResponse(null, { status: 503 }) }),
     );
     const partial = (await fetchCoinSnapshot("en")).prices;
     expect(partial.map((price) => price.code)).toEqual(["BTC", "TRX", "SOL", "BNB", "LTC", "USDT", "USDC"]);
     expect(formatCoinMessage({ prices: partial, fetchedAt: FETCHED_AT, vnd: null }, "en")).not.toContain("Ethereum");
 
     network.resetHandlers();
+    const down = () => new HttpResponse(null, { status: 500 });
     network.use(
-      http.get(BINANCE_URL, () => new HttpResponse(null, { status: 500 })),
-      http.get(BINANCE_MIRROR_URL, () => HttpResponse.html("<html>maintenance</html>")),
+      http.get(BINANCE_URL, down),
+      http.get(BINANCE_MIRROR_URL, down),
+      http.get(BINANCE_US_URL, down),
+      coinbaseHandlers(Object.fromEntries(Object.keys(COINBASE_PRICES).map((pair) => [pair, new HttpResponse(null, { status: 500 })]))),
+      bitstampHandlers(Object.fromEntries(Object.keys(BITSTAMP_PRICES).map((pair) => [pair, new HttpResponse(null, { status: 500 })]))),
     );
     await expect(fetchCoinMessage("en")).rejects.toMatchObject({ code: "invalid_resolver_response" });
   });
