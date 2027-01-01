@@ -15,6 +15,9 @@ const NATIVE_VIDEO_KEYS = [
   { key: "\"browser_native_sd_url\"", field: "sd_src_no_ratelimit" as const },
 ] as const;
 const POST_ID_IN_PAGE = /"post_id":"(\d+)"/g;
+/** Redirect path or page marker of a Facebook login wall (login.php, checkpoint, password form). */
+const LOGIN_PATH = /^\/(?:login|checkpoint|signin)(?:\.php|\/|$)/i;
+const LOGIN_FORM_HTML = /<input[^>]*\btype="password"|<input[^>]*\bname="pass"/i;
 
 interface PhotoNode {
   id?: string;
@@ -260,6 +263,12 @@ async function fetchPublicHtml(url: URL, timeoutMs: number): Promise<PublicPage>
     throw new OperationError("Facebook redirected to an unexpected site", "access_denied", false);
   }
   const html = await readTextBounded(response, MAX_HTML_BYTES);
+  // A public request that lands on Facebook's login page (login.php redirect,
+  // /checkpoint, or a password form) means the content requires a login — the
+  // failure must say so instead of looking like a post without media.
+  if (LOGIN_PATH.test(finalUrl.pathname) || LOGIN_FORM_HTML.test(html)) {
+    throw new OperationError("Facebook requires a login for this content", "access_denied", false);
+  }
   return { html, finalUrl };
 }
 

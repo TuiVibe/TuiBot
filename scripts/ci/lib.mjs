@@ -157,7 +157,9 @@ const SESSION_COOKIE_CONTROL = /[\u0000-\u001f\u007f]/;
  * Netscape cookies.txt export for the allowed domains and returns
  * { header, count } or null. Never log the input or its parts.
  */
-export function normalizeSessionCookie(input, { domains, nowSeconds = Math.floor(Date.now() / 1000) } = {}) {
+export const DEFAULT_REQUIRED_COOKIES = ["sessionid"];
+
+export function normalizeSessionCookie(input, { domains, required = DEFAULT_REQUIRED_COOKIES, nowSeconds = Math.floor(Date.now() / 1000) } = {}) {
   if (typeof input !== "string") return null;
   const raw = input.replace(/^\uFEFF/, "").trim();
   if (!raw || raw.length > SESSION_COOKIE_MAX_INPUT) return null;
@@ -167,7 +169,7 @@ export function normalizeSessionCookie(input, { domains, nowSeconds = Math.floor
   if (!pairs) return null;
   const byName = new Map();
   for (const [name, value] of pairs) byName.set(name, value);
-  if (!byName.has("sessionid")) return null;
+  if (!required.every((name) => byName.has(name))) return null;
   const header = [...byName].map(([name, value]) => `${name}=${value}`).join("; ");
   if (header.length > SESSION_COOKIE_MAX_HEADER) return null;
   return { header, count: byName.size };
@@ -179,6 +181,11 @@ export function normalizeInstagramCookie(input, nowSeconds = Math.floor(Date.now
 
 export function normalizeThreadsCookie(input, nowSeconds = Math.floor(Date.now() / 1000)) {
   return normalizeSessionCookie(input, { domains: ["threads.com", "threads.net"], nowSeconds });
+}
+
+/** Facebook sessions use `c_user` + `xs` instead of `sessionid`. */
+export function normalizeFacebookCookie(input, nowSeconds = Math.floor(Date.now() / 1000)) {
+  return normalizeSessionCookie(input, { domains: ["facebook.com"], required: ["c_user", "xs"], nowSeconds });
 }
 
 /**

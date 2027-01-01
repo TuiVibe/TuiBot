@@ -313,6 +313,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
     const resolvedPost = await resolvePost(link, diagConfig.facebedOrigin, trace, {
       instagramCookie: diagConfig.instagramCookie,
       threadsCookie: diagConfig.threadsCookie,
+      facebookCookie: diagConfig.facebookCookie,
     });
     // Mirror production: oversized or partly exposed albums are capped before
     // probing so the diagnostic reports the real publish count (and stays in
@@ -433,7 +434,7 @@ async function handleDiagFacebook(request: Request, env: Env): Promise<Response>
     }
   }
   const egress = await probeEgress(body.probe);
-  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe, probed, workerSend, egress, instagramSession: { configured: Boolean(diagConfig.instagramCookie) }, threadsSession: { configured: Boolean(diagConfig.threadsCookie) } });
+  return Response.json({ canonical: parsed.url, kind: parsed.kind, inspect, resolved, probe, probed, workerSend, egress, instagramSession: { configured: Boolean(diagConfig.instagramCookie) }, threadsSession: { configured: Boolean(diagConfig.threadsCookie) }, facebookSession: { configured: Boolean(diagConfig.facebookCookie) } });
 }
 
 // Only public resolver hosts may be probed by the secret-protected diagnostic
@@ -445,7 +446,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "toinstagram.com", "www.toinstagram.com", "d.toinstagram.com",
   "i.instagram.com", "api.instagram.com",
   "ddinstagram.com", "www.ddinstagram.com", "kkinstagram.com",
-  "facebook.com", "www.facebook.com", "facebed.com",
+  "facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com", "facebed.com",
   "threads.com", "www.threads.com", "threads.net", "www.threads.net", "fzthreads.com", "viewthreads.com",
   "tiktok.com", "www.tiktok.com", "tnktok.com", "tiktokez.com", "embedez.com", "www.tikwm.com", "tikwm.com",
   "x.com", "www.x.com", "api.x.com", "cdn.syndication.twimg.com", "abs.twimg.com",

@@ -1,4 +1,4 @@
-import { parseAllowedChats, requiredEnvironment, booleanVariable, RESOURCE_VARIABLES, isResourceIdentifier, normalizeInstagramCookie, normalizeThreadsCookie, normalizeNoticeLanguage, SUPPORTED_NOTICE_LANGUAGES, DEFAULT_NOTICE_LANGUAGE } from './lib.mjs';
+import { parseAllowedChats, requiredEnvironment, booleanVariable, RESOURCE_VARIABLES, isResourceIdentifier, normalizeInstagramCookie, normalizeThreadsCookie, normalizeFacebookCookie, normalizeNoticeLanguage, SUPPORTED_NOTICE_LANGUAGES, DEFAULT_NOTICE_LANGUAGE } from './lib.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
 const dryRun = process.argv.includes('--dry-run');
@@ -13,13 +13,13 @@ if (pkg.devDependencies?.wrangler !== '4.177.0' || pkg.engines?.node !== '>=24.1
 // a Cookie header string, Cookie-Editor JSON or a Netscape cookies.txt export.
 // Invalid values fail early without printing any part of the cookie; a blank
 // value keeps the deployment green with that fallback disabled.
-function validateSessionCookie(name, label, normalize) {
+function validateSessionCookie(name, label, normalize, requiredNames = 'a sessionid cookie', contentKind = 'posts') {
   if ((process.env[name] || '').trim()) {
     const cookie = normalize(process.env[name]);
-    if (!cookie) throw new Error(`${name} must be a Cookie header string, Cookie-Editor JSON export or Netscape cookies.txt containing a sessionid cookie`);
+    if (!cookie) throw new Error(`${name} must be a Cookie header string, Cookie-Editor JSON export or Netscape cookies.txt containing ${requiredNames}`);
     console.log(`${name} validated (${cookie.header.length} characters, ${cookie.count} cookies); ${label} session fallback enabled.`);
   } else {
-    console.log(`${name} is not set; login-required ${label} posts will report access denied.`);
+    console.log(`${name} is not set; login-required ${label} ${contentKind} will report access denied.`);
   }
 }
 
@@ -31,6 +31,8 @@ if (dryRun) {
   console.log(`ALLOWED_CHAT_IDS validated: ${allowedChats.length} chat ID(s).`);
   validateSessionCookie('INSTAGRAM_COOKIE', 'Instagram', normalizeInstagramCookie);
   validateSessionCookie('THREADS_COOKIE', 'Threads', normalizeThreadsCookie);
+  // Facebook sessions have no `sessionid`: the cookie must carry `c_user` and `xs`.
+  validateSessionCookie('FACEBOOK_COOKIE', 'Facebook', normalizeFacebookCookie, 'c_user and xs cookies', 'stories');
   // Optional BOT_LANGUAGE: language of the bot's fixed notices (loading
   // placeholder, errors, AI notices, /help). Blank means English; an
   // unsupported value fails the deploy without printing the value.

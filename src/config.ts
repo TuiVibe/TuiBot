@@ -16,6 +16,8 @@ export interface RuntimeConfig {
   instagramCookie: string | null;
   /** Normalized one-line `Cookie` header for Threads, or null when not configured/invalid. */
   threadsCookie: string | null;
+  /** Normalized one-line `Cookie` header for Facebook (stories only), or null when not configured/invalid. */
+  facebookCookie: string | null;
   /** Language of the bot's fixed notices (loading/error/placeholder texts); English by default. */
   noticeLanguage: NoticeLanguage;
 }
@@ -37,6 +39,7 @@ export function runtimeConfig(env: Env): RuntimeConfig {
     ai: aiRuntimeConfig(env),
     instagramCookie: parseInstagramCookie(env.INSTAGRAM_COOKIE),
     threadsCookie: parseThreadsCookie(env.THREADS_COOKIE),
+    facebookCookie: parseFacebookCookie(env.FACEBOOK_COOKIE),
     noticeLanguage: parseNoticeLanguage(env.BOT_LANGUAGE),
   };
 }
@@ -150,11 +153,15 @@ export type NormalizedInstagramCookie = NormalizedCookie;
 
 interface CookieDomainRule {
   domains: readonly string[];
+  /** Cookie names that must be present for the session to be usable. Defaults to ["sessionid"]. */
+  required?: readonly string[];
 }
+
+const DEFAULT_REQUIRED_COOKIES: readonly string[] = ["sessionid"];
 
 /**
  * Shared normalizer for the session-cookie secrets (`INSTAGRAM_COOKIE`,
- * `THREADS_COOKIE`). Accepts three common export shapes and returns one
+ * `THREADS_COOKIE`, `FACEBOOK_COOKIE`). Accepts three common export shapes and returns one
  * normalized Cookie header (or null when it cannot be used):
  *  - a Cookie header string: `sessionid=...; ds_user_id=...; csrftoken=...`
  *  - Cookie-Editor JSON: an array of `{name, value, domain?, expirationDate?}`,
@@ -162,7 +169,8 @@ interface CookieDomainRule {
  *  - Netscape cookies.txt: tab-separated lines, `#HttpOnly_` prefix allowed
  * Only cookies for the allowed domains are kept (JSON/Netscape domain
  * filtered), expired cookies are dropped, duplicate names keep the last value
- * and `sessionid` is mandatory. No input value is ever logged.
+ * and the rule's `required` cookie names (default `sessionid`; Facebook needs
+ * `c_user` and `xs`) are mandatory. No input value is ever logged.
  */
 export function normalizeSessionCookie(
   input: string | undefined | null,
@@ -178,7 +186,7 @@ export function normalizeSessionCookie(
   if (!pairs) return null;
   const byName = new Map<string, string>();
   for (const [name, value] of pairs) byName.set(name, value);
-  if (!byName.has("sessionid")) return null;
+  if (!(rule.required ?? DEFAULT_REQUIRED_COOKIES).every((name) => byName.has(name))) return null;
   const header = [...byName].map(([name, value]) => `${name}=${value}`).join("; ");
   if (header.length > SESSION_COOKIE_MAX_HEADER) return null;
   return { header, count: byName.size };
@@ -196,6 +204,17 @@ export function normalizeThreadsCookie(
   nowSeconds: number,
 ): NormalizedCookie | null {
   return normalizeSessionCookie(input, nowSeconds, { domains: ["threads.com", "threads.net"] });
+}
+
+/**
+ * Facebook session cookies have no `sessionid`: a logged-in session is identified
+ * by `c_user` (the user id) plus `xs` (the session token).
+ */
+export function normalizeFacebookCookie(
+  input: string | undefined | null,
+  nowSeconds: number,
+): NormalizedCookie | null {
+  return normalizeSessionCookie(input, nowSeconds, { domains: ["facebook.com"], required: ["c_user", "xs"] });
 }
 
 function parseSessionCookie(
@@ -221,6 +240,10 @@ function parseInstagramCookie(input: string | undefined): string | null {
 
 function parseThreadsCookie(input: string | undefined): string | null {
   return parseSessionCookie(input, "Threads", "threads_cookie_invalid", normalizeThreadsCookie);
+}
+
+function parseFacebookCookie(input: string | undefined): string | null {
+  return parseSessionCookie(input, "Facebook", "facebook_cookie_invalid", normalizeFacebookCookie);
 }
 
 function cookiePairsFromJson(text: string, nowSeconds: number, domains: readonly string[]): [string, string][] | null {

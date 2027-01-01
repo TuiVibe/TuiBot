@@ -51,7 +51,7 @@ TuiBot turns public links from **Facebook, Instagram, Threads, TikTok and Reddit
 
 | Platform | Accepted links | Notes |
 | --- | --- | --- |
-| **Facebook** | posts (`/<user>/posts/…`, `/posts/pfbid…`), `/story.php?story_fbid=…&id=…`, `/share/p/…`, `/share/r/…`, `/share/v/…`, `/share/<code>`, `/reel/<id>`, `/<user>/videos/<id>`, `/<user>/reel/<id>`, `/watch?v=<id>`, group posts `/groups/<group>/posts/<id>` or `/permalink/<id>`, `/groups/<group>?multi_permalinks=<id>` | Photos, albums, videos, reels and text-only posts. `m.` / `mbasic.` hosts are accepted and normalized. |
+| **Facebook** | posts (`/<user>/posts/…`, `/posts/pfbid…`), `/story.php?story_fbid=…&id=…`, `/share/p/…`, `/share/r/…`, `/share/v/…`, `/share/<code>`, `/reel/<id>`, `/<user>/videos/<id>`, `/<user>/reel/<id>`, `/watch?v=<id>`, group posts `/groups/<group>/posts/<id>` or `/permalink/<id>`, `/groups/<group>?multi_permalinks=<id>`, **stories** `/stories/<owner>/<token>/` (shared as `…/?view_single=1&source=shared_permalink`) | Photos, albums, videos, reels and text-only posts. `m.` / `mbasic.` hosts are accepted and normalized. **Stories always require a login**: they are fetched only when the operator configured the optional `FACEBOOK_COOKIE` session (see [README.md](../README.md)); otherwise the story gets `❌ Couldn't load the content.` with the “requires access” reason. Stories disappear after about 24 hours, so an older story link reports that the story is expired or unavailable. |
 | **Instagram** | `/p/<code>`, `/reel/<code>`, `/reels/<code>`, `/tv/<code>`, `/<user>/reel/<code>`, share links `/share/<token>`, `/share/p/<token>`, `/share/reel/<token>` | Photos, carousels and reels. Posts that require login reach the optional `INSTAGRAM_COOKIE` session fallback only after every public resolver failed. |
 | **Threads** | `threads.com/@user/post/<code>`, `threads.com/t/<code>`, share links `threads.com/share/<token>` | Photos, carousels and videos; share links are followed to the real post first. Login-required posts use the optional `THREADS_COOKIE` fallback. |
 | **TikTok** | `tiktok.com/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`; short links `vt.tiktok.com/…`, `vm.tiktok.com/…`, `/t/<code>` | Short links are followed to the canonical post first. A short link that points to a **sound page** (`/music/<id>`) or a profile is not a post and gets the failure reply with the sound-page reason. |
@@ -267,7 +267,7 @@ Always-Vietnamese command texts (outside `BOT_LANGUAGE`):
 
 - **No database**: the bot keeps no job history and has no `/status`, `/retry` or `/cancel` commands. Re-posting a link or a Telegram/Queue redelivery can send the same media again.
 - **No exactly-once delivery**: a Queue retry only re-runs a job when nothing was sent yet.
-- **No login, no private content**: only public posts are supported; two optional cookie fallbacks exist for login-required Instagram and Threads posts (see [README.md](../README.md)).
+- **No login, no private content**: only public posts are supported; optional cookie fallbacks exist for login-required Instagram posts, Threads posts and Facebook **stories** (see [README.md](../README.md) and [docs/README.vi.md](README.vi.md)). Other Facebook links never use a cookie.
 - AI chat has no server-side history: its context is the replied-to message plus the hidden carrier inside the bot's own answers.
 
 ---
@@ -317,7 +317,7 @@ TuiBot biến link công khai từ **Facebook, Instagram, Threads, TikTok và Re
 
 | Nền tảng | Link được nhận | Ghi chú |
 | --- | --- | --- |
-| **Facebook** | bài viết (`/<user>/posts/…`, `/posts/pfbid…`), `/story.php?story_fbid=…&id=…`, `/share/p/…`, `/share/r/…`, `/share/v/…`, `/share/<code>`, `/reel/<id>`, `/<user>/videos/<id>`, `/<user>/reel/<id>`, `/watch?v=<id>`, bài group `/groups/<group>/posts/<id>` hoặc `/permalink/<id>`, `/groups/<group>?multi_permalinks=<id>` | Ảnh, album, video, reel và bài chỉ có chữ. Host `m.` / `mbasic.` được nhận và chuẩn hoá. |
+| **Facebook** | bài viết (`/<user>/posts/…`, `/posts/pfbid…`), `/story.php?story_fbid=…&id=…`, `/share/p/…`, `/share/r/…`, `/share/v/…`, `/share/<code>`, `/reel/<id>`, `/<user>/videos/<id>`, `/<user>/reel/<id>`, `/watch?v=<id>`, bài group `/groups/<group>/posts/<id>` hoặc `/permalink/<id>`, `/groups/<group>?multi_permalinks=<id>`, **stories** `/stories/<owner>/<token>/` (chia sẻ dạng `…/?view_single=1&source=shared_permalink`) | Ảnh, album, video, reel và bài chỉ có chữ. Host `m.` / `mbasic.` được nhận và chuẩn hoá. **Stories luôn cần đăng nhập**: chỉ tải được khi chủ bot cấu hình phiên `FACEBOOK_COOKIE` (tùy chọn — xem [docs/README.vi.md](README.vi.md)); nếu không, story nhận `❌ Không tải được nội dung.` kèm lý do “yêu cầu quyền truy cập”. Story biến mất sau khoảng 24 giờ nên link story cũ báo story hết hạn hoặc không còn. |
 | **Instagram** | `/p/<code>`, `/reel/<code>`, `/reels/<code>`, `/tv/<code>`, `/<user>/reel/<code>`, link share `/share/<token>`, `/share/p/<token>`, `/share/reel/<token>` | Ảnh, carousel và reel. Bài cần đăng nhập mới đi qua fallback cookie `INSTAGRAM_COOKIE` (tuỳ chọn) sau khi mọi resolver công khai thất bại. |
 | **Threads** | `threads.com/@user/post/<code>`, `threads.com/t/<code>`, link share `threads.com/share/<token>` | Ảnh, carousel, video; link share được đi theo tới bài thật trước. Bài cần đăng nhập dùng fallback `THREADS_COOKIE` (tuỳ chọn). |
 | **TikTok** | `tiktok.com/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`; link rút gọn `vt.tiktok.com/…`, `vm.tiktok.com/…`, `/t/<code>` | Link rút gọn được đi theo tới URL bài chuẩn trước. Link rút gọn trỏ tới **trang âm thanh** (`/music/<id>`) hoặc trang cá nhân không phải bài đăng nên nhận báo lỗi kèm lý do trang âm thanh. |
@@ -533,5 +533,5 @@ Văn bản luôn tiếng Việt của các lệnh (ngoài `BOT_LANGUAGE`):
 
 - **Không có database**: bot không lưu lịch sử job và không có `/status`, `/retry` hay `/cancel`. Gửi lại link hoặc Telegram/Queue gửi lại tin có thể đăng lại cùng media.
 - **Không có đúng-một-lần**: Queue chỉ thử lại job khi chưa gửi được media nào.
-- **Không đăng nhập, không nội dung riêng tư**: chỉ hỗ trợ bài công khai; có hai fallback cookie tuỳ chọn cho bài Instagram/Threads cần đăng nhập (xem [docs/README.vi.md](README.vi.md)).
+- **Không đăng nhập, không nội dung riêng tư**: chỉ hỗ trợ bài công khai; có fallback cookie tuỳ chọn cho bài Instagram cần đăng nhập, bài Threads và **Facebook Stories** (xem [docs/README.vi.md](README.vi.md)). Các link Facebook khác không bao giờ dùng cookie.
 - Chat AI không có lịch sử phía server: ngữ cảnh là tin được reply cùng chuỗi ẩn trong chính câu trả lời của bot.

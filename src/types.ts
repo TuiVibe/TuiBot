@@ -14,6 +14,7 @@ export interface Env {
   TELEGRAM_BOT_USERNAME?: string;
   INSTAGRAM_COOKIE?: string;
   THREADS_COOKIE?: string;
+  FACEBOOK_COOKIE?: string;
   BOT_LANGUAGE?: string;
 }
 

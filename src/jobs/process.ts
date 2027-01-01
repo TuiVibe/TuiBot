@@ -52,6 +52,7 @@ async function processLink(env: Env, config: RuntimeConfig, job: LinkJob, link: 
     const resolved = await resolvePost(link, config.facebedOrigin, undefined, {
       instagramCookie: config.instagramCookie,
       threadsCookie: config.threadsCookie,
+      facebookCookie: config.facebookCookie,
     });
     // Albums with too many photos (or only partly exposed by the source) are
     // capped before probing so no subrequest is spent on media that will not

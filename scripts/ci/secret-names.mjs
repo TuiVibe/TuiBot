@@ -7,7 +7,9 @@ for (const name of REQUIRED_SECRETS) console.log(name);
 // Optional Instagram login-required fallback secret: INSTAGRAM_COOKIE (Cookie
 // header string, Cookie-Editor JSON or Netscape cookies.txt; operator-set).
 // Optional Threads login-required fallback secret: THREADS_COOKIE (same three
-// formats, for threads.com/threads.net cookies).
+// formats, for threads.com/threads.net cookies). Optional Facebook stories
+// fallback secret: FACEBOOK_COOKIE (same three formats, facebook.com cookies
+// with c_user and xs; used only for /stories/ links).
 // Optional BOT_LANGUAGE secret: language of the bot's fixed notices (loading
 // placeholder, errors, AI notices, /help): en (default) or vi. Translation
 // files live in locales/ (see locales/README.md).

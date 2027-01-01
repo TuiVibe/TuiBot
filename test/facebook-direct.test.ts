@@ -441,6 +441,24 @@ describe("Facebook direct public fallback", () => {
       .rejects.toMatchObject({ code: "no_media" });
   });
 
+  it("reports access_denied when a public request is redirected to Facebook's login page", async () => {
+    const canonical = "https://www.facebook.com/stories/102347695646910/UzpfSVNDOjExMTkzOTY4MjExMDYwMzM=/";
+    network.use(
+      http.get(canonical, () => HttpResponse.redirect("https://www.facebook.com/login.php?next=%2Fstories%2F102347695646910%2F", 302)),
+      http.get("https://www.facebook.com/login.php", () => HttpResponse.html('<html><head><title>Log in to Facebook</title></head><body><form><input name="email"><input type="password" name="pass"></form></body></html>')),
+    );
+    await expect(resolveFacebookDirect({ originalUrl: canonical, canonicalUrl: canonical, kind: "story", provider: "facebook", position: 0 }))
+      .rejects.toMatchObject({ code: "access_denied", retryable: false });
+  });
+
+  it("reports access_denied when the page served at the post URL is a login form", async () => {
+    const canonical = "https://www.facebook.com/stories/109461078041995/UzpfSVNDOjE5OTMxNDA3MTE2NjcxNzc=/";
+    const html = '<html><head><title>Đăng nhập vào Facebook</title></head><body><form><input name="email"><input type="password" name="pass"></form></body></html>';
+    network.use(http.get(canonical, () => HttpResponse.html(html)));
+    await expect(resolveFacebookDirect({ originalUrl: canonical, canonicalUrl: canonical, kind: "story", provider: "facebook", position: 0 }))
+      .rejects.toMatchObject({ code: "access_denied", retryable: false });
+  });
+
   it("uses the poster from the payload for a group post instead of the og:title post headline", async () => {
     const canonical = "https://www.facebook.com/groups/123/posts/456/";
     const html = [

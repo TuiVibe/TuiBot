@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAdmin, normalizeInstagramCookie, normalizeThreadsCookie, parseChatIds, runtimeConfig } from "../src/config.ts";
+import { isAdmin, normalizeFacebookCookie, normalizeInstagramCookie, normalizeThreadsCookie, parseChatIds, runtimeConfig } from "../src/config.ts";
 import type { Env } from "../src/types.ts";
 
 const env: Env = {
@@ -169,5 +169,67 @@ describe("THREADS_COOKIE normalization", () => {
     expect(missing.threadsCookie).toBeNull();
     const invalid = runtimeConfig({ ...env, THREADS_COOKIE: "garbage" });
     expect(invalid.threadsCookie).toBeNull();
+  });
+});
+
+describe("FACEBOOK_COOKIE normalization", () => {
+  const now = 1_800_000_000;
+
+  it("requires c_user and xs (Facebook has no sessionid) in a Cookie header string", () => {
+    expect(normalizeFacebookCookie("datr=d1; c_user=50000000000001; xs=fb-xs-1; fr=f1", now)).toEqual({
+      header: "datr=d1; c_user=50000000000001; xs=fb-xs-1; fr=f1",
+      count: 4,
+    });
+    expect(normalizeFacebookCookie("sessionid=only-instagram; ds_user_id=42", now)).toBeNull();
+    expect(normalizeFacebookCookie("c_user=50000000000001; fr=f1", now)).toBeNull();
+    expect(normalizeFacebookCookie("xs=fb-xs-1; fr=f1", now)).toBeNull();
+  });
+
+  it("accepts Cookie-Editor JSON for facebook.com hosts, dropping other domains and expired cookies", () => {
+    const json = JSON.stringify([
+      { domain: ".facebook.com", name: "c_user", value: "50000000000001", expirationDate: now + 3600, session: false },
+      { domain: ".facebook.com", name: "xs", value: "fb-xs-1", expirationDate: now + 3600, session: false },
+      { domain: ".facebook.com", name: "datr", value: "d1", expirationDate: now + 3600, session: false },
+      { domain: ".facebook.com", name: "old", value: "gone", expirationDate: now - 60, session: false },
+      { domain: ".instagram.com", name: "sessionid", value: "nope", expirationDate: now + 60, session: false },
+    ], null, 2);
+    expect(normalizeFacebookCookie(json, now)).toEqual({
+      header: "c_user=50000000000001; xs=fb-xs-1; datr=d1",
+      count: 3,
+    });
+  });
+
+  it("accepts { cookies: [...] } wrappers, flat objects and Netscape cookies.txt", () => {
+    expect(normalizeFacebookCookie(JSON.stringify({ cookies: [
+      { domain: ".facebook.com", name: "c_user", value: "50000000000001" },
+      { domain: ".facebook.com", name: "xs", value: "fb-xs-1" },
+    ] }), now)).toEqual({ header: "c_user=50000000000001; xs=fb-xs-1", count: 2 });
+    expect(normalizeFacebookCookie('{"c_user":"50000000000001","xs":"fb-xs-1"}', now))
+      .toEqual({ header: "c_user=50000000000001; xs=fb-xs-1", count: 2 });
+    const netscape = [
+      "# Netscape HTTP Cookie File",
+      ".facebook.com	TRUE	/	TRUE	0	c_user	50000000000001",
+      "#HttpOnly_.facebook.com	TRUE	/	TRUE	1800000300	xs	fb-xs-1",
+      ".facebook.com	TRUE	/	FALSE	1799999940	expired	gone",
+      ".instagram.com	TRUE	/	FALSE	0	sessionid	nope",
+      "",
+    ].join("\n");
+    expect(normalizeFacebookCookie(netscape, now)).toEqual({ header: "c_user=50000000000001; xs=fb-xs-1", count: 2 });
+  });
+
+  it("rejects malformed input and wires the header into runtimeConfig independently", () => {
+    expect(normalizeFacebookCookie("", now)).toBeNull();
+    expect(normalizeFacebookCookie(undefined, now)).toBeNull();
+    expect(normalizeFacebookCookie('[{"name":"c_user","value":"bad\u0007value"}]', now)).toBeNull();
+    expect(normalizeFacebookCookie("not a cookie", now)).toBeNull();
+
+    const config = runtimeConfig({ ...env, FACEBOOK_COOKIE: "c_user=50000000000001; xs=fb-xs-1", INSTAGRAM_COOKIE: "sessionid=s1" });
+    expect(config.facebookCookie).toBe("c_user=50000000000001; xs=fb-xs-1");
+    expect(config.instagramCookie).toBe("sessionid=s1");
+    expect(config.threadsCookie).toBeNull();
+    const missing = runtimeConfig({ ...env });
+    expect(missing.facebookCookie).toBeNull();
+    const invalid = runtimeConfig({ ...env, FACEBOOK_COOKIE: "sessionid=not-facebook" });
+    expect(invalid.facebookCookie).toBeNull();
   });
 });

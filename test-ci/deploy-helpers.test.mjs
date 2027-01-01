@@ -523,3 +523,72 @@ test("deploy uploads THREADS_COOKIE only as a Worker secret from the operator's 
   const wranglerConfig = readFileSync(join(root, "scripts/ci/wrangler-config.mjs"), "utf8");
   assert.doesNotMatch(wranglerConfig, /THREADS_COOKIE/);
 });
+
+test("FACEBOOK_COOKIE requires c_user and xs and accepts Cookie headers, JSON and Netscape exports without printing values", async () => {
+  const { normalizeFacebookCookie } = await import("../scripts/ci/lib.mjs");
+  const xs = "ci-facebook-xs-1";
+  const cu = "ci-facebook-cuser-1";
+  assert.deepEqual(normalizeFacebookCookie(`c_user=${cu}; xs=${xs}; datr=d1`), {
+    header: `c_user=${cu}; xs=${xs}; datr=d1`,
+    count: 3,
+  });
+  assert.deepEqual(normalizeFacebookCookie(JSON.stringify([
+    { domain: ".facebook.com", name: "c_user", value: cu, expirationDate: 1_900_000_000, session: false },
+    { domain: ".facebook.com", name: "xs", value: xs, expirationDate: 1_900_000_000, session: false },
+    { domain: ".instagram.com", name: "sessionid", value: "ignored", expirationDate: 1_900_000_000, session: false },
+    { domain: ".facebook.com", name: "expired", value: "ignored", expirationDate: 1, session: false },
+  ], null, 2)), { header: `c_user=${cu}; xs=${xs}`, count: 2 });
+  assert.deepEqual(normalizeFacebookCookie([
+    "# Netscape HTTP Cookie File",
+    `.facebook.com\tTRUE\t/\tTRUE\t0\tc_user\t${cu}`,
+    `#HttpOnly_.facebook.com\tTRUE\t/\tTRUE\t0\txs\t${xs}`,
+    "",
+  ].join("\n")), { header: `c_user=${cu}; xs=${xs}`, count: 2 });
+  assert.equal(normalizeFacebookCookie("sessionid=only-instagram; csrftoken=c1"), null);
+  assert.equal(normalizeFacebookCookie("c_user=only-cuser"), null);
+  assert.equal(normalizeFacebookCookie("xs=only-xs"), null);
+
+  const run = (cookie) => spawnSync(process.execPath, ["scripts/ci/validate-setup.mjs"], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      ...secretsForTest,
+      BROWSER_ENABLED: "false",
+      JOBS_QUEUE_ID: jobsId,
+      DLQ_QUEUE_ID: dlqId,
+      GITHUB_ENV: "",
+      GITHUB_OUTPUT: "",
+      ...(cookie === undefined ? {} : { FACEBOOK_COOKIE: cookie }),
+    },
+  });
+
+  const unset = run(undefined);
+  assert.equal(unset.status, 0);
+  assert.match(unset.stdout, /FACEBOOK_COOKIE is not set; login-required Facebook stories will report access denied\./);
+
+  for (const cookie of [
+    `c_user=${cu}; xs=${xs}`,
+    JSON.stringify([{ domain: ".facebook.com", name: "c_user", value: cu }, { domain: ".facebook.com", name: "xs", value: xs }]),
+    `.facebook.com\tTRUE\t/\tTRUE\t0\tc_user\t${cu}\n.facebook.com\tTRUE\t/\tTRUE\t0\txs\t${xs}\n`,
+  ]) {
+    const result = run(cookie);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /FACEBOOK_COOKIE validated \(\d+ characters, \d+ cookies?\)/);
+    assert.equal((result.stdout + result.stderr).includes(xs), false);
+    assert.equal((result.stdout + result.stderr).includes(cu), false);
+  }
+
+  const wrongShape = run(`sessionid=${xs}; csrftoken=c1`);
+  assert.notEqual(wrongShape.status, 0);
+  assert.match(wrongShape.stderr, /FACEBOOK_COOKIE must be .*c_user and xs/);
+  assert.equal((wrongShape.stdout + wrongShape.stderr).includes(xs), false);
+});
+
+test("deploy uploads FACEBOOK_COOKIE only as a Worker secret from the operator's GitHub secret", () => {
+  const deploy = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
+  assert.match(deploy, /^\s+FACEBOOK_COOKIE: \$\{\{ secrets\.FACEBOOK_COOKIE \}\}$/m);
+  assert.match(deploy, /\$\{\{ secrets\.FACEBOOK_COOKIE != '' && 'FACEBOOK_COOKIE' \|\| '' \}\}/);
+  const wranglerConfig = readFileSync(join(root, "scripts/ci/wrangler-config.mjs"), "utf8");
+  assert.doesNotMatch(wranglerConfig, /FACEBOOK_COOKIE/);
+});

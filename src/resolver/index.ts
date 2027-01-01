@@ -2,6 +2,7 @@ import { OperationError } from "../lib/util.ts";
 import type { ResolvedPost, SourceLink } from "../types.ts";
 import { resolveFacebed } from "./facebed.ts";
 import { resolveFacebookDirect } from "./facebook-direct.ts";
+import { resolveFacebookSession } from "./facebook-session.ts";
 import { resolveInstagramDirect } from "./instagram-direct.ts";
 import { resolveInstagramEmbed } from "./instagram-embed.ts";
 import { resolveInstagramfix } from "./instagramfix.ts";
@@ -41,6 +42,8 @@ export interface ResolvePostOptions {
   instagramCookie?: string | null;
   /** Normalized one-line Threads `Cookie` header; enables the last-resort session resolver. */
   threadsCookie?: string | null;
+  /** Normalized one-line Facebook `Cookie` header; enables the last-resort resolver for stories only. */
+  facebookCookie?: string | null;
 }
 
 interface Resolver {
@@ -98,11 +101,17 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string, trace
   }
   if (link.provider === "twitter") return resolveTwitterWithFallback(link, trace);
   if (link.provider === "reddit") return resolveWithFallback([{ name: "reddit_embed", run: () => resolveRedditEmbed(link) }], trace);
-  if (link.provider === "facebook") return resolveFacebookWithFallback(link, facebedOrigin, trace);
+  if (link.provider === "facebook") return resolveFacebookWithFallback(link, facebedOrigin, trace, options.facebookCookie);
   return resolveFacebed(link, facebedOrigin);
 }
 
-async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: string, trace?: ResolverTrace): Promise<ResolvedPost> {
+async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: string, trace?: ResolverTrace, facebookCookie?: string | null): Promise<ResolvedPost> {
+  // Stories are login-walled for every public source (www redirects to
+  // login.php, mbasic asks for a login, Facebed just redirects back to
+  // facebook.com), so they take their own short chain: direct public HTML
+  // first (in case Facebook ever serves a public story), then the cookie
+  // session resolver when FACEBOOK_COOKIE is configured. Facebed is skipped.
+  if (link.kind === "story") return resolveFacebookStory(link, trace, facebookCookie);
   // Direct public Facebook HTML is the primary source (albums, photos and
   // native progressive videos). Facebed is only the fallback.
   let direct: ResolvedPost | null = null;
@@ -142,6 +151,35 @@ async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: stri
   }
   if (direct) return direct;
   throw chooseError([directError, facebedError]);
+}
+
+async function resolveFacebookStory(link: SourceLink, trace?: ResolverTrace, facebookCookie?: string | null): Promise<ResolvedPost> {
+  let directError: unknown;
+  try {
+    const direct = await resolveFacebookDirect(link);
+    trace?.push({ resolver: "facebook_direct", ok: true, mediaCount: direct.media.length, completeness: direct.completeness });
+    return direct;
+  } catch (error) {
+    directError = error;
+    trace?.push(traceEntry("facebook_direct", error));
+  }
+  const cookie = facebookCookie?.trim() || "";
+  if (cookie) {
+    try {
+      const session = await resolveFacebookSession(link, cookie);
+      trace?.push({ resolver: "facebook_session", ok: true, mediaCount: session.media.length, completeness: session.completeness });
+      return session;
+    } catch (error) {
+      trace?.push(traceEntry("facebook_session", error));
+      // With a session configured its answer is authoritative: a rejected
+      // cookie (access_denied) or an expired story (no_media) must reach the
+      // user as-is instead of being replaced by the public login-wall error;
+      // a transient failure stays retryable for the Queue.
+      if (error instanceof OperationError) throw error;
+      throw chooseError([directError, error]);
+    }
+  }
+  throw chooseError([directError]);
 }
 
 async function resolveTwitterWithFallback(link: SourceLink, trace?: ResolverTrace): Promise<ResolvedPost> {
