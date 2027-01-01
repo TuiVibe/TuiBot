@@ -75,6 +75,8 @@ describe("Direct Instagram scraper", () => {
           '<meta property="og:title" content="Carousel Author"><meta property="og:image" content="https://oginstagram.com/offload/CAR2/1?v=2">',
         );
       }),
+      http.get("https://instagramfix.com/p/CAR2/", () => new HttpResponse(null, { status: 403 })),
+      http.get("https://instagramfix.com/images/CAR2/1", () => new HttpResponse(null, { status: 404 })),
     );
     const post = await resolvePost(link("/p/CAR2/"), "https://facebed.com");
     expect(ogCalled).toBe(true);
