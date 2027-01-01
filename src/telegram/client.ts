@@ -78,6 +78,33 @@ export function topicFields(topic: { chatId: string; threadId: number | null }):
   return topic.threadId === null ? { chat_id: topic.chatId } : { chat_id: topic.chatId, message_thread_id: topic.threadId };
 }
 
+export type TopicPlacement = "in_topic" | "out_of_topic" | "unknown";
+
+/**
+ * Where a sent Message landed relative to the forum topic it was addressed to.
+ * Telegram echoes `message_thread_id` on every message sent into a topic and
+ * omits it for the General topic: when a reply target was deleted while the
+ * job ran, Telegram can drop the reply and route the message to General.
+ */
+export function messageTopicPlacement(message: TelegramMessage, threadId: number | null): TopicPlacement {
+  if (threadId === null) return "in_topic";
+  if (message.message_thread_id === threadId) return "in_topic";
+  // Real Bot API messages always carry `chat`; a response without it cannot
+  // prove the message left the topic, so leave the send alone.
+  if ((message as { chat?: unknown }).chat == null) return "unknown";
+  return "out_of_topic";
+}
+
+/** True when any returned message landed outside the requested forum topic. */
+export function messagesLeftTopic(messages: TelegramMessage[], threadId: number | null): boolean {
+  return messages.some((message) => messageTopicPlacement(message, threadId) === "out_of_topic");
+}
+
+/** True when Telegram rejected a reply because the replied-to message is gone. */
+export function isMissingReplyTarget(error: unknown): boolean {
+  return error instanceof OperationError && /message to be replied not found|replied message not found|replied not found/i.test(error.message);
+}
+
 /** Error code -> translation key of its user-facing reason line. */
 const LIMITATION_KEYS: Record<string, NoticeKey> = {
   no_media: "error_no_media",

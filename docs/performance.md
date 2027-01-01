@@ -244,6 +244,15 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 - Story sống ~24 giờ → kiểm thử phải dùng story mới đang live; story hết hạn báo `no_media` dù cookie hợp lệ.
 - Kiểm chứng production (diagnose 53102750822 / 53102767199, `FACEBOOK_COOKIE` của tài khoản phụ): story ảnh `109461078041995/Uzpf…` → `facebook_direct` `access_denied` → `facebook_session` ok, 1 ảnh `image/jpeg` **371 027 B** (`scontent-dfw5-2.xx.fbcdn.net`), tác giả “Lien Cosplay”, `workerSend ok`; story video `102347695646910/Uzpf…` → `facebook_session` ok, 1 video `video/mp4` **820 598 B** (`scontent-sea5-1.xx.fbcdn.net`), tác giả “Tôi phát Sauce free”, `workerSend ok`. Không có cookie: `facebook_direct` `access_denied` (1 request, không gọi Facebed).
 
+### 2.25 Reply vào đúng topic khi tin nguồn bị xoá giữa chừng (Telegram rơi về General)
+
+- Triệu chứng production: người dùng đăng link trong topic A rồi xoá bài ngay khi bot đang tải; tin bot trả lời (media / bài chữ / placeholder) xuất hiện ở **General** thay vì topic A.
+- Nguyên nhân: các lần gửi gắn `reply_parameters` trỏ tới tin nguồn (`message_id: job.messageId`) và `message_thread_id: A`. Khi tin nguồn đã bị xoá, Telegram bỏ luôn reply và định tuyến tin nhắn vào General (hoặc trả `400 message to be replied not found`) dù payload vẫn có `message_thread_id`.
+- Cách sửa: `messageTopicPlacement` / `messagesLeftTopic` / `isMissingReplyTarget` (`src/telegram/client.ts`) + `sendKeepingTopic` (`src/telegram/publisher.ts`). Mọi lời gửi có reply — `sendSourceReply`, `sendSourceRichReply`, `sendPhoto`, `sendMediaGroup`, `sendVideo` trực tiếp, `uploadVideo` multipart — đi qua helper: sau khi gửi, đọc `Message` trả về; nếu có `chat` (Message thật của Bot API luôn có) mà `message_thread_id` khác `topic.threadId` thì tin đã rơi khỏi topic → `deleteMessage` bản lạc rồi gửi lại **đúng 1 lần không kèm `reply_parameters`** (giữ `message_thread_id`). Gặp lỗi `message to be replied not found` cũng gửi lại như vậy.
+- Chi phí: đường bình thường **0 request thêm** (chỉ đọc field của response sẵn có); đường sự cố thêm ≤ (số tin lạc + 1) request, vẫn trong hạn mức 50 subrequest.
+- Tương thích: chỉ coi là “rơi khỏi topic” khi response có `chat` và thiếu/sai `message_thread_id`; response rút gọn không có `chat` được coi là không xác định (không gửi lại) nên fixture cũ trong test không bị ảnh hưởng.
+- Test: `test/publisher.test.ts` (chữ, album, video multipart, giữ reply khi đúng topic, lỗi 400 replied-not-found) và `test/webhook.test.ts` (placeholder rơi General → xoá và gửi lại đúng topic, `loadingMessageId` lấy id mới).
+
 ## 3. Giới hạn mạng và Queue cần nhớ
 
 - Mỗi lời gọi resolver → fetch trang → (tuỳ nguồn) fetch trang phụ như `media/set`, trang carousel `?img_index=N`, trang `/m/<code>/<n>` `/images/<code>/<n>` có thể là nhiều subrequest tuần tự. Chỉ chạy các bước đó khi resolver chính thất bại/không đủ; không gọi song song mọi fallback (sẽ nhân đôi traffic tới dịch vụ công khai).

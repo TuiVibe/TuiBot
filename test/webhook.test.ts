@@ -64,6 +64,36 @@ describe("Telegram webhook enqueue and admin isolation", () => {
     expect(queuedMessages()[0]?.loadingMessageId).toBe(777);
   });
 
+  it("recovers the loading placeholder into the source topic when the source message was deleted before it was sent", async () => {
+    const group = groupUpdate(502_000, 77);
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    network.use(http.post(/https:\/\/api\.telegram\.org\/bottest-bot-token-not-a-real-token\/(sendMessage|deleteMessage)/, async ({ request }) => {
+      const method = new URL(request.url).pathname.split("/").pop()!;
+      const payload = await request.json() as Record<string, any>;
+      calls.push({ method, payload });
+      if (method === "deleteMessage") return HttpResponse.json({ ok: true, result: true });
+      const chat = { id: Number(PRIVATE_CHAT_ID), type: "supergroup" };
+      if (calls.length === 1) return HttpResponse.json({ ok: true, result: { message_id: 888, chat } });
+      return HttpResponse.json({ ok: true, result: { message_id: 889, message_thread_id: 77, is_topic_message: true, chat } });
+    }));
+    expect((await callWebhook(group)).status).toBe(200);
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "deleteMessage", "sendMessage"]);
+    expect(calls[0]!.payload).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 77,
+      reply_parameters: { message_id: group.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(calls[1]!.payload).toEqual({ chat_id: PRIVATE_CHAT_ID, message_id: 888 });
+    expect(calls[2]!.payload).toEqual({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 77,
+      text: notice("en", "loading_content"),
+      disable_web_page_preview: true,
+    });
+    expect(queuedMessages()).toHaveLength(1);
+    expect(queuedMessages()[0]?.loadingMessageId).toBe(889);
+  });
+
   it("uses the configured BOT_LANGUAGE for the loading placeholder (English by default)", async () => {
     let payload: Record<string, any> = {};
     network.use(http.post("https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage", async ({ request }) => {
@@ -1499,6 +1529,8 @@ describe("AI chat webhook triggers", () => {
     const summary = JSON.parse(String(sent[0]!.text)) as Record<string, any>;
     expect(summary).toMatchObject({
       inspected: "replied_message",
+      threadId: 120,
+      targetThreadId: null,
       textLen: postText.length,
       captionLen: 0,
       hasSocialUrl: false,

@@ -33,6 +33,8 @@ export function linkDebugSummary(message: TelegramMessage, ai: Pick<AiRuntimeCon
   const targetReply = target.reply_to_message;
   return JSON.stringify({
     inspected: replied ? "replied_message" : "command_message",
+    threadId: message.message_thread_id ?? null,
+    targetThreadId: target.message_thread_id ?? null,
     textLen: target.text?.length ?? 0,
     captionLen: target.caption?.length ?? 0,
     entityTypes: entityTypeCounts(target),

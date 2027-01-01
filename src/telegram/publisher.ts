@@ -3,7 +3,7 @@ import { OperationError, readBytesBounded } from "../lib/util.ts";
 import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
 import type { TelegramMessage } from "../links.ts";
 import type { ResolvedMedia, Topic } from "../types.ts";
-import { telegramCall, telegramJson, topicFields } from "./client.ts";
+import { telegramCall, telegramJson, topicFields, isMissingReplyTarget, messagesLeftTopic } from "./client.ts";
 import { publicationFields, type PublishOptions } from "./presentation.ts";
 
 // Telegram must fetch remote media before returning the message ids; observed
@@ -11,16 +11,49 @@ import { publicationFields, type PublishOptions } from "./presentation.ts";
 const MEDIA_SEND_TIMEOUT_MS = 90_000;
 const MEDIA_DOWNLOAD_TIMEOUT_MS = 30_000;
 
-function sourceReplyPayload(topic: Topic, replyToMessageId: number, text: string): Record<string, unknown> {
+function sourceReplyPayload(topic: Topic, replyToMessageId: number, text: string, withReply: boolean): Record<string, unknown> {
   return {
     ...topicFields(topic),
     text,
     disable_web_page_preview: true,
-    reply_parameters: {
-      message_id: replyToMessageId,
-      allow_sending_without_reply: true,
-    },
+    ...(withReply ? { reply_parameters: { message_id: replyToMessageId, allow_sending_without_reply: true } } : {}),
   };
+}
+
+/** Publication fields for one send, optionally without reply_parameters. */
+function publishFields(topic: Topic, options: PublishOptions, withReply: boolean): Record<string, unknown> {
+  const { reply_parameters: reply, ...rest } = publicationFields(topic, options);
+  return withReply && reply !== undefined ? { ...rest, reply_parameters: reply } : rest;
+}
+
+/**
+ * Send into the source topic while replying to the source message. When that
+ * message was deleted while the job ran (or the bot's placeholder was sent
+ * after the deletion), Telegram either rejects the reply with "message to be
+ * replied not found" or drops the reply and routes the message to the General
+ * topic. Both are recovered by deleting any stray copy and sending once more
+ * in the original topic without reply_parameters.
+ */
+async function sendKeepingTopic(
+  token: string,
+  topic: Topic,
+  fetcher: typeof fetch,
+  withReply: boolean,
+  send: (withReply: boolean) => Promise<TelegramMessage[]>,
+): Promise<TelegramMessage[]> {
+  if (!withReply) return send(false);
+  let messages: TelegramMessage[];
+  try {
+    messages = await send(true);
+  } catch (error) {
+    if (isMissingReplyTarget(error)) return send(false);
+    throw error;
+  }
+  if (!messagesLeftTopic(messages, topic.threadId)) return messages;
+  for (const message of messages) {
+    if (typeof message.message_id === "number") await deleteTopicMessage(token, topic.chatId, message.message_id, fetcher).catch(() => undefined);
+  }
+  return send(false);
 }
 
 export async function sendSourceReply(
@@ -30,11 +63,12 @@ export async function sendSourceReply(
   text: string,
   fetcher: typeof fetch = fetch,
 ): Promise<number | undefined> {
-  const result = await telegramJson(token, "sendMessage", sourceReplyPayload(topic, replyToMessageId, text), {
-    fetcher,
-    attempts: 1,
-    timeoutMs: 8_000,
-  });
+  const result = await sendKeepingTopic(token, topic, fetcher, true, (withReply) =>
+    telegramJson(token, "sendMessage", sourceReplyPayload(topic, replyToMessageId, text, withReply), {
+      fetcher,
+      attempts: 1,
+      timeoutMs: 8_000,
+    }));
   return result[0]?.message_id;
 }
 
@@ -82,11 +116,12 @@ export async function sendSourceRichReply(
   markdown: string,
   fetcher: typeof fetch = fetch,
 ): Promise<number | undefined> {
-  const result = await telegramJson(token, "sendRichMessage", {
-    ...topicFields(topic),
-    rich_message: { markdown },
-    reply_parameters: { message_id: replyToMessageId, allow_sending_without_reply: true },
-  }, { fetcher, attempts: 1, timeoutMs: 10_000 });
+  const result = await sendKeepingTopic(token, topic, fetcher, true, (withReply) =>
+    telegramJson(token, "sendRichMessage", {
+      ...topicFields(topic),
+      rich_message: { markdown },
+      ...(withReply ? { reply_parameters: { message_id: replyToMessageId, allow_sending_without_reply: true } } : {}),
+    }, { fetcher, attempts: 1, timeoutMs: 10_000 }));
   return result[0]?.message_id;
 }
 
@@ -99,9 +134,10 @@ function withCaption(payload: Record<string, unknown>, caption: string | undefin
 }
 
 async function sendPhoto(token: string, topic: Topic, options: PublishOptions, url: string, fetcher: typeof fetch): Promise<number[]> {
-  const payload = withCaption({ ...publicationFields(topic, options), photo: url }, options.caption);
+  const withReply = options.replyToMessageId !== undefined;
   // Telegram downloads the remote URL before responding; albums can take tens of seconds.
-  const result = await telegramJson(token, "sendPhoto", payload, { fetcher, timeoutMs: MEDIA_SEND_TIMEOUT_MS, attempts: 1 });
+  const result = await sendKeepingTopic(token, topic, fetcher, withReply, (reply) =>
+    telegramJson(token, "sendPhoto", withCaption({ ...publishFields(topic, options, reply), photo: url }, options.caption), { fetcher, timeoutMs: MEDIA_SEND_TIMEOUT_MS, attempts: 1 }));
   return result.map((message) => message.message_id);
 }
 
@@ -119,14 +155,16 @@ export async function publishPost(token: string, topic: Topic, media: ResolvedMe
       if (group.length === 1) {
         messageIds.push(...await sendPhoto(token, topic, options, group[0]!.sourceUrl, fetcher));
       } else {
-        const result = await telegramJson(token, "sendMediaGroup", {
-          ...publicationFields(topic, options),
-          media: group.map((item, index) => ({
-            type: "photo",
-            media: item.sourceUrl,
-            ...(index === 0 && options.caption ? { caption: options.caption } : {}),
-          })),
-        }, { fetcher, timeoutMs: MEDIA_SEND_TIMEOUT_MS, attempts: 1 });
+        const withReply = options.replyToMessageId !== undefined;
+        const result = await sendKeepingTopic(token, topic, fetcher, withReply, (reply) =>
+          telegramJson(token, "sendMediaGroup", {
+            ...publishFields(topic, options, reply),
+            media: group.map((item, index) => ({
+              type: "photo",
+              media: item.sourceUrl,
+              ...(index === 0 && options.caption ? { caption: options.caption } : {}),
+            })),
+          }, { fetcher, timeoutMs: MEDIA_SEND_TIMEOUT_MS, attempts: 1 }));
         messageIds.push(...result.map((message) => message.message_id));
       }
     }
@@ -157,12 +195,13 @@ async function publishVideo(token: string, topic: Topic, media: ResolvedMedia, f
   if (media.size !== null && media.size > VIDEO_LIMIT) throw new OperationError("Video is too large for Telegram", "too_large", false);
   if (media.referer) return uploadVideo(token, topic, media, fetcher, options);
   if (media.size !== null && media.size <= DIRECT_VIDEO_LIMIT) {
-    const payload = withCaption({
-      ...publicationFields(topic, options),
-      video: media.sourceUrl,
-      supports_streaming: true,
-    }, options.caption);
-    const result = await telegramJson(token, "sendVideo", payload, { fetcher, timeoutMs: MEDIA_SEND_TIMEOUT_MS, attempts: 1 });
+    const withReply = options.replyToMessageId !== undefined;
+    const result = await sendKeepingTopic(token, topic, fetcher, withReply, (reply) =>
+      telegramJson(token, "sendVideo", withCaption({
+        ...publishFields(topic, options, reply),
+        video: media.sourceUrl,
+        supports_streaming: true,
+      }, options.caption), { fetcher, timeoutMs: MEDIA_SEND_TIMEOUT_MS, attempts: 1 }));
     return { messageIds: result.map((item) => item.message_id), fileId: videoFileId(result) };
   }
   // Unknown or large lengths are not prevalidated. Do not automatically buffer,
@@ -209,22 +248,27 @@ async function uploadVideo(token: string, topic: Topic, media: ResolvedMedia, fe
     if (error instanceof OperationError) throw error;
     throw new OperationError("Video download failed", "invalid_media", false);
   }
-  const form = new FormData();
-  form.set("chat_id", topic.chatId);
-  if (topic.threadId !== null) form.set("message_thread_id", String(topic.threadId));
-  if (options.caption) form.set("caption", options.caption);
-  if (options.disableNotification) form.set("disable_notification", "true");
-  if (options.replyToMessageId !== undefined) {
-    form.set("reply_parameters", JSON.stringify({ message_id: options.replyToMessageId, allow_sending_without_reply: true }));
-  }
-  form.set("supports_streaming", "true");
-  form.set("video", new File([bytes], "video.mp4", { type: media.contentType || "video/mp4" }));
-  const result = await telegramCall(token, "sendVideo", form, undefined, {
-    fetcher,
-    timeoutMs: MEDIA_SEND_TIMEOUT_MS,
-    attempts: 1,
-    upload: true,
-  });
+  const withReply = options.replyToMessageId !== undefined;
+  const buildForm = (reply: boolean): FormData => {
+    const form = new FormData();
+    form.set("chat_id", topic.chatId);
+    if (topic.threadId !== null) form.set("message_thread_id", String(topic.threadId));
+    if (options.caption) form.set("caption", options.caption);
+    if (options.disableNotification) form.set("disable_notification", "true");
+    if (reply && options.replyToMessageId !== undefined) {
+      form.set("reply_parameters", JSON.stringify({ message_id: options.replyToMessageId, allow_sending_without_reply: true }));
+    }
+    form.set("supports_streaming", "true");
+    form.set("video", new File([bytes], "video.mp4", { type: media.contentType || "video/mp4" }));
+    return form;
+  };
+  const result = await sendKeepingTopic(token, topic, fetcher, withReply, (reply) =>
+    telegramCall(token, "sendVideo", buildForm(reply), undefined, {
+      fetcher,
+      timeoutMs: MEDIA_SEND_TIMEOUT_MS,
+      attempts: 1,
+      upload: true,
+    }));
   return { messageIds: result.map((item) => item.message_id), fileId: videoFileId(result) };
 }
 
