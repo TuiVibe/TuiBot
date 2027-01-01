@@ -88,7 +88,9 @@ export interface MediaCandidate {
     | "tiktok_photo"
     | "tiktok_video"
     | "reddit_photo"
-    | "reddit_video";
+    | "reddit_video"
+    | "facebook_photo"
+    | "facebook_video";
   width?: number;
   height?: number;
   /**

@@ -305,7 +305,7 @@ function jsonObjectsAfter(html: string, anchor: string, window: number, limit = 
   return out;
 }
 
-function mediaFromObject(object: JsonObject, kind: "image" | "video", sourceField: string): MediaCandidate[] {
+function mediaFromObject(object: JsonObject, kind: "image" | "video"): MediaCandidate[] {
   const url = safeFacebookMedia(typeof object.url === "string" ? object.url : undefined);
   if (!url) return [];
   const width = positiveInt(object.width);
@@ -313,7 +313,7 @@ function mediaFromObject(object: JsonObject, kind: "image" | "video", sourceFiel
   return [{
     url,
     kind,
-    sourceField,
+    sourceField: kind === "video" ? "facebook_video" : "facebook_photo",
     ...(width !== undefined ? { width } : {}),
     ...(height !== undefined ? { height } : {}),
   }];
@@ -349,12 +349,12 @@ function storyVideos(html: string): MediaCandidate[] {
   for (const key of STORY_VIDEO_KEYS) {
     for (const raw of jsonStringsAfter(html, key)) {
       const url = safeFacebookMedia(raw);
-      if (url) out.push({ url, kind: "video", sourceField: key.replace(/["":]/g, "") });
+      if (url) out.push({ url, kind: "video", sourceField: "facebook_video" });
     }
   }
   const versions: MediaCandidate[] = [];
   for (const object of jsonObjectsAfter(html, "\"video_versions\":", 4_000)) {
-    versions.push(...mediaFromObject(object, "video", "video_versions"));
+    versions.push(...mediaFromObject(object, "video"));
   }
   versions.sort((a, b) => area(b) - area(a));
   out.push(...versions);
@@ -364,7 +364,7 @@ function storyVideos(html: string): MediaCandidate[] {
 function storyImages(html: string): MediaCandidate[] {
   const out: MediaCandidate[] = [];
   for (const object of jsonObjectsAfter(html, "\"image_versions2\":", 4_000)) {
-    out.push(...mediaFromObject(object, "image", "image_versions2"));
+    out.push(...mediaFromObject(object, "image"));
   }
   out.sort((a, b) => area(b) - area(a));
   return out;
@@ -387,7 +387,7 @@ function storyFallbackMedia(html: string): MediaCandidate[] {
       const url = safeFacebookMedia(decoded);
       if (!url) continue;
       const isVideo = /\.mp4(?:[?&]|$)/i.test(url) || new URL(url).hostname.toLowerCase().startsWith("video");
-      out.push({ url, kind: isVideo ? "video" : "image", sourceField: "story_region_url" });
+      out.push({ url, kind: isVideo ? "video" : "image", sourceField: isVideo ? "facebook_video" : "facebook_photo" });
     }
     if (out.length) break;
   }
@@ -402,18 +402,18 @@ export function parseMbasicStoryHtml(html: string): FacebookStoryParse {
   const media: MediaCandidate[] = [];
   for (const match of html.matchAll(/<video[^>]+src="([^"]+)"/gi)) {
     const url = safeFacebookMedia(decodeAttribute(match[1]!));
-    if (url) media.push({ url, kind: "video", sourceField: "mbasic_video" });
+    if (url) media.push({ url, kind: "video", sourceField: "facebook_video" });
   }
   for (const match of html.matchAll(/\/video_redirect\/\?src=([^"'&>]+)/gi)) {
     const url = safeFacebookMedia(decodeAttribute(decodeURIComponent(match[1]!)));
-    if (url) media.push({ url, kind: "video", sourceField: "mbasic_video_redirect" });
+    if (url) media.push({ url, kind: "video", sourceField: "facebook_video" });
   }
   if (!media.length) {
     for (const match of html.matchAll(/<img[^>]+src="([^"]+)"/gi)) {
       const raw = decodeAttribute(match[1]!);
       if (/(?:p(?:32|40|50|64)x\d+|_s\.jpg|_t\.jpg|c0\.\d+\.\d+\.\d+_q)/i.test(raw)) continue;
       const url = safeFacebookMedia(raw);
-      if (url) media.push({ url, kind: "image", sourceField: "mbasic_image" });
+      if (url) media.push({ url, kind: "image", sourceField: "facebook_photo" });
     }
   }
   const author = storyAuthor(html);

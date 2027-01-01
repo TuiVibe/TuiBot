@@ -120,7 +120,7 @@ describe("Facebook story HTML parsing", () => {
     expect(parsed.media[0]).toEqual({
       url: "https://video.xx.fbcdn.net/v/t42/hd-stream.mp4?oh=3&oe=4",
       kind: "video",
-      sourceField: "video_versions",
+      sourceField: "facebook_video",
       width: 720,
       height: 1280,
     });
@@ -146,7 +146,7 @@ describe("Facebook story HTML parsing", () => {
     expect(photo.media[0]).toEqual({
       url: "https://scontent.xx.fbcdn.net/v/large-story.jpg?oh=2",
       kind: "image",
-      sourceField: "image_versions2",
+      sourceField: "facebook_photo",
       width: 1080,
       height: 1920,
     });
@@ -177,12 +177,12 @@ describe("Facebook story HTML parsing", () => {
     const video = parseMbasicStoryHtml([
       '<html><body><video src="https://video.xx.fbcdn.net/v/t42/mbasic.mp4?oh=1"></video></body></html>',
     ].join(""));
-    expect(video.media).toEqual([{ url: "https://video.xx.fbcdn.net/v/t42/mbasic.mp4?oh=1", kind: "video", sourceField: "mbasic_video" }]);
+    expect(video.media).toEqual([{ url: "https://video.xx.fbcdn.net/v/t42/mbasic.mp4?oh=1", kind: "video", sourceField: "facebook_video" }]);
 
     const redirect = parseMbasicStoryHtml([
       '<html><body><a href="/video_redirect/?src=https%3A%2F%2Fvideo.xx.fbcdn.net%2Fv%2Ft42%2Fredir.mp4%3Foh%3D2&amp;ref=1">Watch</a></body></html>',
     ].join(""));
-    expect(redirect.media).toEqual([{ url: "https://video.xx.fbcdn.net/v/t42/redir.mp4?oh=2", kind: "video", sourceField: "mbasic_video_redirect" }]);
+    expect(redirect.media).toEqual([{ url: "https://video.xx.fbcdn.net/v/t42/redir.mp4?oh=2", kind: "video", sourceField: "facebook_video" }]);
 
     const photo = parseMbasicStoryHtml([
       '<html><body>',
@@ -190,7 +190,7 @@ describe("Facebook story HTML parsing", () => {
       '<img src="https://scontent.xx.fbcdn.net/v/t39/story-photo.jpg?oh=2">',
       "</body></html>",
     ].join(""));
-    expect(photo.media).toEqual([{ url: "https://scontent.xx.fbcdn.net/v/t39/story-photo.jpg?oh=2", kind: "image", sourceField: "mbasic_image" }]);
+    expect(photo.media).toEqual([{ url: "https://scontent.xx.fbcdn.net/v/t39/story-photo.jpg?oh=2", kind: "image", sourceField: "facebook_photo" }]);
   });
 });
 
@@ -234,7 +234,7 @@ describe("Facebook session resolver (FACEBOOK_COOKIE fallback)", () => {
       http.get(MBASIC_URL, () => HttpResponse.html('<html><body><img src="https://scontent.xx.fbcdn.net/v/t39/mbasic-story.jpg?oh=7"></body></html>')),
     );
     const post = await resolveFacebookSession(storyLink(), STORY_COOKIE);
-    expect(post.media).toEqual([{ url: "https://scontent.xx.fbcdn.net/v/t39/mbasic-story.jpg?oh=7", kind: "image", sourceField: "mbasic_image" }]);
+    expect(post.media).toEqual([{ url: "https://scontent.xx.fbcdn.net/v/t39/mbasic-story.jpg?oh=7", kind: "image", sourceField: "facebook_photo" }]);
   });
 
   it("still resolves through mbasic when the www page answers an HTML login form", async () => {
@@ -243,7 +243,7 @@ describe("Facebook session resolver (FACEBOOK_COOKIE fallback)", () => {
       http.get(MBASIC_URL, () => HttpResponse.html('<html><body><video src="https://video.xx.fbcdn.net/v/t42/mbasic-fallback.mp4?oh=5"></video></body></html>')),
     );
     const post = await resolveFacebookSession(storyLink(), STORY_COOKIE);
-    expect(post.media).toEqual([{ url: "https://video.xx.fbcdn.net/v/t42/mbasic-fallback.mp4?oh=5", kind: "video", sourceField: "mbasic_video" }]);
+    expect(post.media).toEqual([{ url: "https://video.xx.fbcdn.net/v/t42/mbasic-fallback.mp4?oh=5", kind: "video", sourceField: "facebook_video" }]);
   });
 
   it("reports a login redirect or login form as a non-retryable access_denied without echoing cookie parts", async () => {
