@@ -100,20 +100,6 @@ Public requests to a Facebook story (`https://www.facebook.com/stories/<owner>/<
 
 The cookie travels only in the request header — never in variables, the repository, logs or diagnostic traces. With `FACEBOOK_COOKIE` unset the feature is off and story links keep the usual failure reply. Stories live for about 24 hours: a link to an older or deleted story reports `no_media` ("story is expired or unavailable") even with a valid session. Every other Facebook link (posts, albums, reels) never uses the cookie.
 
-### Reddit links
-
-Reddit posts are resolved through the official embed page `embed.reddit.com` (the regular `www.reddit.com` JSON/HTML and `old.reddit.com` are blocked for anonymous clients with HTTP 403 / a login wall, and the embed page is public). One embed request per post exposes the title, the author (`u/<name>`), image previews that map back to the original `i.redd.it/<id>.<ext>` files, and the progressive MP4 video renditions with audio (`packaged-media.redd.it`); HLS-only videos and poster images are never published.
-
-Supported links: `/r/<sub>/comments/<id>/<slug>/` (tracking query `utm_*`, `mweb_loid`, `target_user`, `share_id` is dropped), app share links `/r/<sub>/s/<token>` (their 301 is followed first), `/comments/<id>`, `redd.it/<id>` and `/gallery/<id>`; `old.`/`new.`/`m.`/`embed.` hosts are normalized to `www.reddit.com`. Up to 20 images are published per post (a trimmed gallery gets the short notice), videos pick the highest MP4 rendition at or under Telegram's 20 MB direct-URL limit, and text-only or external-link Reddit posts get the usual failure reply. No cookie or secret is required.
-
-### TikTok links
-
-TikTok post links (`/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`) resolve through FxTikTok (`tnktok.com`, preferred), EmbedEZ (`tiktokez.com`, fallback), the official post page (`tiktok_page`: reads `webapp.video-detail` from `www.tiktok.com`, and because TikTok's CDN requires a TikTok `Referer` that Telegram does not send, the Worker downloads the video with that header and uploads it to Telegram as multipart) and finally tikwm (`www.tikwm.com/api`, last resort). Short links (`vt.tiktok.com/<code>`, `vm.tiktok.com/<code>`, `/t/<code>`) are redirectors: the Worker follows only the redirect's `Location` header to the canonical post URL first. A short link that redirects to a TikTok **sound page** (`/music/<id>` — the original-sound page shared from the app) or a profile is not a post and gets the usual failure reply; EmbedEZ's error card (`Couldn't load this post` / `Try again in a minute.`) and its own placeholder images are never published as media.
-
-### Bot notice language, commands and usage (optional)
-
-The optional notice language (`BOT_LANGUAGE`) and the **full guide to every command and how to use the bot** — `/giavang`, `/giaxang`, `/coin`, `/weather`, `/help`, `/aiquote`, `/linkdebug`, AI chat, reply context, vision, limits and the notice texts — live in **[docs/commands.md](docs/commands.md)** (English and Tiếng Việt).
-
 ## Deploy with GitHub Actions
 
 There is no local build/deploy step. Push the reviewed code to **`main`** and drive everything from GitHub Actions (or `gh` CLI). The single workflow `.github/workflows/deploy.yml` (**Build and deploy production**) contains both the `validate` job and the `production` job.

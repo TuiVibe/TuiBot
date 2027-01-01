@@ -100,20 +100,6 @@ Request công khai tới story Facebook (`https://www.facebook.com/stories/<owne
 
 Cookie chỉ nằm trong header request — không vào Variables, repo, log hay trace chẩn đoán. Khi `FACEBOOK_COOKIE` trống, tính năng tắt và link story vẫn nhận câu báo lỗi như cũ. Story chỉ sống khoảng 24 giờ: link tới story cũ/đã xoá báo `no_media` ("story is expired or unavailable") dù phiên còn hợp lệ. Mọi link Facebook khác (bài, album, reel) không bao giờ dùng cookie này.
 
-### Link Reddit
-
-Bài Reddit được tải qua trang embed chính thức `embed.reddit.com` (`www.reddit.com` dạng JSON/HTML thường và `old.reddit.com` bị chặn với client không đăng nhập — HTTP 403 / login wall — còn trang embed thì công khai). Mỗi bài chỉ cần một request embed: có tiêu đề, tác giả (`u/<tên>`), preview ảnh suy ra file gốc `i.redd.it/<id>.<ext>`, và các bản video MP4 có tiếng (`packaged-media.redd.it`); video chỉ có HLS và ảnh poster không bao giờ được đăng.
-
-Link hỗ trợ: `/r/<sub>/comments/<id>/<slug>/` (bỏ query theo dõi `utm_*`, `mweb_loid`, `target_user`, `share_id`), link share `/r/<sub>/s/<token>` (đi theo 301 trước), `/comments/<id>`, `redd.it/<id>` và `/gallery/<id>`; host `old.`/`new.`/`m.`/`embed.` được chuẩn hoá về `www.reddit.com`. Tối đa 20 ảnh mỗi bài (gallery bị cắt có thông báo ngắn), video chọn bản MP4 cao nhất ≤ 20 MB (giới hạn URL trực tiếp của Telegram), bài chỉ chữ hoặc link ngoài nhận câu báo lỗi như cũ. Không cần cookie hay secret.
-
-### Link TikTok
-
-Link bài TikTok (`/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`) tải qua FxTikTok (`tnktok.com`, ưu tiên), EmbedEZ (`tiktokez.com`, dự phòng), trang bài chính thức (`tiktok_page`: đọc `webapp.video-detail` từ `www.tiktok.com`; vì CDN TikTok đòi header `Referer` của TikTok mà Telegram không gửi, Worker tự tải video về kèm header đó rồi upload lên Telegram dạng multipart) và cuối cùng là tikwm (`www.tikwm.com/api`, fallback cuối). Link rút gọn (`vt.tiktok.com/<code>`, `vm.tiktok.com/<code>`, `/t/<code>`) chỉ là chuyển hướng: Worker đi theo header `Location` (không tải body) tới URL bài chuẩn trước khi resolve. Link rút gọn trỏ tới trang **âm thanh** TikTok (`/music/<id>` — trang “âm thanh gốc” khi chia sẻ từ app) hoặc trang cá nhân không phải bài đăng nên nhận câu báo lỗi như cũ; thẻ lỗi của EmbedEZ (“Couldn't load this post” / “Try again in a minute.”) và ảnh placeholder của EmbedEZ không bao giờ bị đăng thay media.
-
-### Ngôn ngữ thông báo, lệnh và cách dùng (tùy chọn)
-
-Ngôn ngữ thông báo (`BOT_LANGUAGE`) và **hướng dẫn đầy đủ mọi lệnh, cách dùng bot** — `/giavang`, `/giaxang`, `/coin`, `/weather`, `/help`, `/aiquote`, `/linkdebug`, chat AI, ngữ cảnh reply, vision, giới hạn và toàn bộ văn bản thông báo — nằm trong **[commands.md](commands.md)** (English · Tiếng Việt).
-
 ## Deploy bằng GitHub Actions
 
 Không có bước build/deploy local. Push code đã review lên **`main`** và thao tác hoàn toàn trên GitHub Actions (hoặc `gh` CLI). Workflow duy nhất `.github/workflows/deploy.yml` (**Build and deploy production**) chứa cả job `validate` và job `production`.

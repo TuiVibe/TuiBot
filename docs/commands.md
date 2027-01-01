@@ -54,9 +54,9 @@ TuiBot turns public links from **Facebook, Instagram, Threads, TikTok and Reddit
 | **Facebook** | posts (`/<user>/posts/…`, `/posts/pfbid…`), `/story.php?story_fbid=…&id=…`, `/share/p/…`, `/share/r/…`, `/share/v/…`, `/share/<code>`, `/reel/<id>`, `/<user>/videos/<id>`, `/<user>/reel/<id>`, `/watch?v=<id>`, group posts `/groups/<group>/posts/<id>` or `/permalink/<id>`, `/groups/<group>?multi_permalinks=<id>`, **stories** `/stories/<owner>/<token>/` (shared as `…/?view_single=1&source=shared_permalink`) | Photos, albums, videos, reels and text-only posts. `m.` / `mbasic.` hosts are accepted and normalized. **Stories always require a login**: they are fetched only when the operator configured the optional `FACEBOOK_COOKIE` session (see [README.md](../README.md)); otherwise the story gets `❌ Couldn't load the content.` with the “requires access” reason. Stories disappear after about 24 hours, so an older story link reports that the story is expired or unavailable. |
 | **Instagram** | `/p/<code>`, `/reel/<code>`, `/reels/<code>`, `/tv/<code>`, `/<user>/reel/<code>`, share links `/share/<token>`, `/share/p/<token>`, `/share/reel/<token>` | Photos, carousels and reels. Posts that require login reach the optional `INSTAGRAM_COOKIE` session fallback only after every public resolver failed. |
 | **Threads** | `threads.com/@user/post/<code>`, `threads.com/t/<code>`, share links `threads.com/share/<token>` | Photos, carousels and videos; share links are followed to the real post first. Login-required posts use the optional `THREADS_COOKIE` fallback. |
-| **TikTok** | `tiktok.com/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`; short links `vt.tiktok.com/…`, `vm.tiktok.com/…`, `/t/<code>` | Short links are followed to the canonical post first. A short link that points to a **sound page** (`/music/<id>`) or a profile is not a post and gets the failure reply with the sound-page reason. |
+| **TikTok** | `tiktok.com/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`; short links `vt.tiktok.com/…`, `vm.tiktok.com/…`, `/t/<code>` | Post links resolve through FxTikTok (`tnktok.com`), EmbedEZ (`tiktokez.com`), the official post page (`tiktok_page`: reads `webapp.video-detail` from `www.tiktok.com`; because TikTok's CDN needs a TikTok `Referer` that Telegram does not send, the Worker downloads the video with that header and uploads it as multipart) and finally tikwm (`www.tikwm.com/api`). Short links are followed to the canonical post first. A short link that points to a **sound page** (`/music/<id>`) or a profile is not a post and gets the failure reply with the sound-page reason; EmbedEZ's error card and placeholder images are never published. |
 | **X / Twitter** | `x.com/<user>/status/<id>`, `twitter.com/<user>/status/<id>` | Photos, videos and **text-only posts** (full text up to Telegram's 4096-character limit). Resolved through FxEmbed with vxTwitter as fallback. |
-| **Reddit** | `/r/<sub>/comments/<id>/<slug>/`, `/r/<sub>/s/<token>`, `/comments/<id>`, `redd.it/<id>`, `/gallery/<id>`; `old.`/`new.`/`m.`/`embed.` hosts normalized | Images, galleries (up to 20) and MP4 videos with audio. Text-only or external-link Reddit posts get the failure reply. |
+| **Reddit** | `/r/<sub>/comments/<id>/<slug>/`, `/r/<sub>/s/<token>`, `/comments/<id>`, `redd.it/<id>`, `/gallery/<id>`; `old.`/`new.`/`m.`/`embed.` hosts normalized | Resolved through the official embed page `embed.reddit.com` (the regular `www.reddit.com` JSON/HTML and `old.reddit.com` are blocked HTTP 403 / login wall for anonymous clients). One embed request gives the title, the author (`u/<name>`), original `i.redd.it/<id>.<ext>` images (up to 20 per post; a trimmed gallery gets the short notice) and progressive MP4 video renditions with audio (`packaged-media.redd.it`, highest at or under Telegram's 20 MB limit); HLS-only videos and poster images are never published. Text-only or external-link Reddit posts get the failure reply. No cookie or secret is needed. |
 
 ### Commands
 
@@ -218,6 +218,8 @@ A short request that mentions no subject — like “dịch đoạn văn trên�
 
 `BOT_LANGUAGE` selects the language of the bot's fixed notices: loading placeholders, download/error replies and their reason lines, the AI placeholder and AI error notices, and `/help`. Supported values: `en` (English, the default when unset) and `vi` (Tiếng Việt); translations live in [`locales/`](../locales/README.md).
 
+It is the optional repository secret `BOT_LANGUAGE` (Settings → Secrets and variables → Actions). Leave it unset for English or set it to `vi` for Vietnamese; any unsupported value falls back to English and an invalid value fails the deploy validation before anything is uploaded. The deploy log prints `BOT_LANGUAGE is not set; bot notices use English (en).` or `BOT_LANGUAGE validated; bot notices use the configured language.` — never the value.
+
 | Notice | Always | Follows `BOT_LANGUAGE` |
 | --- | --- | --- |
 | Loading placeholders, download/error replies + reason lines | | ✅ |
@@ -229,6 +231,8 @@ A short request that mentions no subject — like “dịch đoạn văn trên�
 | `/giaxang` board, placeholder + failure line | ✅ always Vietnamese | |
 
 AI answers themselves are not translated by this setting: the model replies in the language of the user.
+
+The texts live in [`locales/`](../locales/README.md): `en.json` (the reference catalog), `vi.json`, and any language added later. To contribute a translation, copy `locales/en.json` to `locales/<code>.json`, translate the values (keeping emoji, keys and `{placeholders}`), register it in `src/i18n/index.ts` and in `SUPPORTED_NOTICE_LANGUAGES` in `scripts/ci/lib.mjs` — the tests fail if a key or placeholder is missing.
 
 ### Notices and reasons
 
@@ -320,9 +324,9 @@ TuiBot biến link công khai từ **Facebook, Instagram, Threads, TikTok và Re
 | **Facebook** | bài viết (`/<user>/posts/…`, `/posts/pfbid…`), `/story.php?story_fbid=…&id=…`, `/share/p/…`, `/share/r/…`, `/share/v/…`, `/share/<code>`, `/reel/<id>`, `/<user>/videos/<id>`, `/<user>/reel/<id>`, `/watch?v=<id>`, bài group `/groups/<group>/posts/<id>` hoặc `/permalink/<id>`, `/groups/<group>?multi_permalinks=<id>`, **stories** `/stories/<owner>/<token>/` (chia sẻ dạng `…/?view_single=1&source=shared_permalink`) | Ảnh, album, video, reel và bài chỉ có chữ. Host `m.` / `mbasic.` được nhận và chuẩn hoá. **Stories luôn cần đăng nhập**: chỉ tải được khi chủ bot cấu hình phiên `FACEBOOK_COOKIE` (tùy chọn — xem [docs/README.vi.md](README.vi.md)); nếu không, story nhận `❌ Không tải được nội dung.` kèm lý do “yêu cầu quyền truy cập”. Story biến mất sau khoảng 24 giờ nên link story cũ báo story hết hạn hoặc không còn. |
 | **Instagram** | `/p/<code>`, `/reel/<code>`, `/reels/<code>`, `/tv/<code>`, `/<user>/reel/<code>`, link share `/share/<token>`, `/share/p/<token>`, `/share/reel/<token>` | Ảnh, carousel và reel. Bài cần đăng nhập mới đi qua fallback cookie `INSTAGRAM_COOKIE` (tuỳ chọn) sau khi mọi resolver công khai thất bại. |
 | **Threads** | `threads.com/@user/post/<code>`, `threads.com/t/<code>`, link share `threads.com/share/<token>` | Ảnh, carousel, video; link share được đi theo tới bài thật trước. Bài cần đăng nhập dùng fallback `THREADS_COOKIE` (tuỳ chọn). |
-| **TikTok** | `tiktok.com/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`; link rút gọn `vt.tiktok.com/…`, `vm.tiktok.com/…`, `/t/<code>` | Link rút gọn được đi theo tới URL bài chuẩn trước. Link rút gọn trỏ tới **trang âm thanh** (`/music/<id>`) hoặc trang cá nhân không phải bài đăng nên nhận báo lỗi kèm lý do trang âm thanh. |
+| **TikTok** | `tiktok.com/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`; link rút gọn `vt.tiktok.com/…`, `vm.tiktok.com/…`, `/t/<code>` | Bài TikTok tải qua FxTikTok (`tnktok.com`), EmbedEZ (`tiktokez.com`), trang bài chính thức (`tiktok_page`: đọc `webapp.video-detail` từ `www.tiktok.com`; vì CDN TikTok đòi header `Referer` của TikTok mà Telegram không gửi, Worker tự tải video về kèm header đó rồi upload lên Telegram dạng multipart) và cuối cùng là tikwm (`www.tikwm.com/api`). Link rút gọn được đi theo tới URL bài chuẩn trước. Link rút gọn trỏ tới **trang âm thanh** (`/music/<id>`) hoặc trang cá nhân không phải bài đăng nên nhận báo lỗi kèm lý do trang âm thanh; thẻ lỗi và ảnh placeholder của EmbedEZ không bao giờ được đăng. |
 | **X / Twitter** | `x.com/<user>/status/<id>`, `twitter.com/<user>/status/<id>` | Ảnh, video và **bài chỉ có chữ** (toàn bộ chữ, tối đa 4096 ký tự như Telegram). Tải qua FxEmbed, fallback vxTwitter. |
-| **Reddit** | `/r/<sub>/comments/<id>/<slug>/`, `/r/<sub>/s/<token>`, `/comments/<id>`, `redd.it/<id>`, `/gallery/<id>`; host `old.`/`new.`/`m.`/`embed.` được chuẩn hoá | Ảnh, gallery (tối đa 20) và video MP4 có tiếng. Bài chỉ chữ hoặc link ngoài nhận tin báo lỗi. |
+| **Reddit** | `/r/<sub>/comments/<id>/<slug>/`, `/r/<sub>/s/<token>`, `/comments/<id>`, `redd.it/<id>`, `/gallery/<id>`; host `old.`/`new.`/`m.`/`embed.` được chuẩn hoá | Tải qua trang embed chính thức `embed.reddit.com` (`www.reddit.com` JSON/HTML thường và `old.reddit.com` bị chặn HTTP 403 / login wall với client không đăng nhập). Một request embed có tiêu đề, tác giả (`u/<tên>`), ảnh gốc `i.redd.it/<id>.<ext>` (tối đa 20 ảnh mỗi bài; gallery bị cắt có thông báo ngắn) và các bản video MP4 có tiếng (`packaged-media.redd.it`, bản cao nhất ≤ 20 MB); video chỉ có HLS và ảnh poster không bao giờ được đăng. Bài chỉ chữ hoặc link ngoài nhận tin báo lỗi. Không cần cookie hay secret. |
 
 ### Các lệnh
 
@@ -484,6 +488,8 @@ Vì vậy câu yêu cầu ngắn không nêu chủ ngữ — như “dịch đo�
 
 `BOT_LANGUAGE` chọn ngôn ngữ cho các thông báo cố định của bot: placeholder đang tải, tin báo lỗi khi tải và dòng lý do, placeholder AI và thông báo lỗi AI, và `/help`. Giá trị hỗ trợ: `en` (tiếng Anh, mặc định khi trống) và `vi` (Tiếng Việt); bản dịch nằm trong [`locales/`](../locales/README.md).
 
+Đây là secret GitHub tùy chọn `BOT_LANGUAGE` (Settings → Secrets and variables → Actions). Bỏ trống để dùng tiếng Anh hoặc đặt `vi` để dùng tiếng Việt; giá trị không hỗ trợ sẽ rơi về tiếng Anh và giá trị sai làm bước validate deploy fail trước khi upload. Log deploy in `BOT_LANGUAGE is not set; bot notices use English (en).` hoặc `BOT_LANGUAGE validated; bot notices use the configured language.` — không bao giờ in giá trị.
+
 | Thông báo | Luôn cố định | Theo `BOT_LANGUAGE` |
 | --- | --- | --- |
 | Placeholder đang tải, tin báo lỗi tải + dòng lý do | | ✅ |
@@ -495,6 +501,8 @@ Vì vậy câu yêu cầu ngắn không nêu chủ ngữ — như “dịch đo�
 | Bảng `/giaxang`, placeholder + dòng lỗi | ✅ luôn tiếng Việt | |
 
 Câu trả lời của AI không bị dịch bởi cài đặt này: model trả lời theo ngôn ngữ người dùng dùng.
+
+Nội dung dịch nằm trong [`locales/`](../locales/README.md): `en.json` (bản gốc), `vi.json`, và các ngôn ngữ thêm sau này. Muốn đóng góp bản dịch: sao `locales/en.json` thành `locales/<mã>.json`, dịch phần giá trị (giữ nguyên emoji, khoá và `{placeholder}`), khai báo trong `src/i18n/index.ts` và `SUPPORTED_NOTICE_LANGUAGES` trong `scripts/ci/lib.mjs` — test sẽ fail nếu thiếu khoá hoặc placeholder.
 
 ### Thông báo & lý do
 
