@@ -191,19 +191,25 @@ describe("fetchGasPriceMessage", () => {
   });
 
   it("maps HTTP failures, network errors and invalid JSON to OperationError", async () => {
-    network.use(http.get(PETROLIMEX_API_URL, () => new HttpResponse(null, { status: 500 })));
+    // resetHandlers() also removes the setup's deny-all catch handler, so every case
+    // mocks the webgia fallback as failing too (both sources down -> the Petrolimex error).
+    const webgiaDown = () => http.get(WEBGIA_PETROLIMEX_URL, () => new HttpResponse(null, { status: 503 }));
+    network.use(http.get(PETROLIMEX_API_URL, () => new HttpResponse(null, { status: 500 })), webgiaDown());
     await expect(fetchGasPriceMessage()).rejects.toMatchObject({ code: "upstream_http_error" });
 
     network.resetHandlers();
-    network.use(http.get(PETROLIMEX_API_URL, () => new HttpResponse(JSON.stringify({ Message: "The organization is invalid", Type: "InformationInvalidException" }), { status: 400, headers: { "content-type": "application/json" } })));
+    network.use(
+      http.get(PETROLIMEX_API_URL, () => new HttpResponse(JSON.stringify({ Message: "The organization is invalid", Type: "InformationInvalidException" }), { status: 400, headers: { "content-type": "application/json" } })),
+      webgiaDown(),
+    );
     await expect(fetchGasPriceMessage()).rejects.toMatchObject({ code: "upstream_http_error" });
 
     network.resetHandlers();
-    network.use(http.get(PETROLIMEX_API_URL, () => HttpResponse.html("<html>maintenance</html>")));
+    network.use(http.get(PETROLIMEX_API_URL, () => HttpResponse.html("<html>maintenance</html>")), webgiaDown());
     await expect(fetchGasPriceMessage()).rejects.toMatchObject({ code: "invalid_resolver_response" });
 
     network.resetHandlers();
-    network.use(http.get(PETROLIMEX_API_URL, () => HttpResponse.error()));
+    network.use(http.get(PETROLIMEX_API_URL, () => HttpResponse.error()), webgiaDown());
     await expect(fetchGasPriceMessage()).rejects.toMatchObject({ code: "upstream_timeout", retryable: true });
   });
 });
