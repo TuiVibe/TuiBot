@@ -100,9 +100,10 @@ describe("Vietcombank exchange-rate feed", () => {
   });
 
   it("skips rates published as '-' and converts PM times to 24 hours", () => {
+    // Vietcombank publishes its clock in US style (M/d/yyyy h:mm:ss AM/PM), so 2/3/2027 is 3 February.
     const xml = `<ExrateList><DateTime>2/3/2027 12:15:00 PM</DateTime>`
       + `<Exrate CurrencyCode="USD" Buy="-" Transfer="25,820.00" Sell="26,200.00" /></ExrateList>`;
-    expect(parseVietcombankRate(xml)).toEqual({ transfer: 25820, sell: 26200, date: "02/03/2027", time: "12:15" });
+    expect(parseVietcombankRate(xml)).toEqual({ transfer: 25820, sell: 26200, date: "03/02/2027", time: "12:15" });
     const midnight = xml.replace("2/3/2027 12:15:00 PM", "2/3/2027 12:15:00 AM");
     expect(parseVietcombankRate(midnight).time).toBe("00:15");
   });

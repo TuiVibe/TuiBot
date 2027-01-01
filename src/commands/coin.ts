@@ -159,6 +159,8 @@ export async function fetchCoinPrices(timeoutMs = COIN_FETCH_TIMEOUT_MS): Promis
 const XML_ATTRIBUTE = /([A-Za-z][A-Za-z0-9]*)="([^"]*)"/g;
 const VCB_EXRATE_TAG = /<Exrate\b[^>]*>/g;
 const VCB_DATE_TIME = /<DateTime>([^<]*)<\/DateTime>/;
+// Vietcombank publishes the feed clock in US style (`M/d/yyyy h:mm:ss AM/PM`,
+// e.g. `1/1/2027 8:51:43 AM`); the board shows it as `dd/mm/yyyy` and 24-hour time.
 const VCB_DATE_TIME_VALUE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*(AM|PM))?)?$/i;
 
 /** Parse the Vietcombank `pXML.aspx` feed and return the USD row's buy/transfer/sell rates. */
