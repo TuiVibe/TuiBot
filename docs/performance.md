@@ -21,6 +21,7 @@ src/
   commands/
     command.ts          parse /command[@bot]
     giavang.ts          bảng giá vàng /giavang
+    coin.ts             bảng giá tiền điện tử /coin + tỉ giá Vietcombank (chỉ bản vi)
   jobs/
     process.ts          xử lý một job Queue (link → resolver → probe → publish)
   media/
@@ -207,6 +208,13 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 
 - Trang crawler x.com (UA `TelegramBot`) cắt `og:description` ở 300 ký tự và ảnh `og:image` chỉ là ảnh đại diện (`pbs.twimg.com/profile_images/...`) hoặc ảnh card liên kết (`pbs.twimg.com/card_img/...`) → `twitter-direct` không bao giờ trả bài chỉ chữ. FxEmbed trả `status.text` đầy đủ (kể cả note tweet dài, `is_note_tweet: true`) với `media: {}` → `fxembed.ts` trả `ResolvedPost` có `media: []` + description đầy đủ, `jobs/process.ts` đăng bằng `textPostMessage` (giới hạn 4096 ký tự của Telegram, giữ link nguồn) thay vì lỗi `no_media`.
 - vxTwitter có `text` bị cắt cụt với note tweet (đo thực tế: text chỉ còn "On") và báo ảnh card `card_img` là `media` → chỉ dùng vxTwitter cho media; `validateTwitterMediaUrl` từ chối `pbs.twimg.com/card_img/` và `/profile_images/` để không bao giờ đăng ảnh card/ảnh đại diện thay bài chữ. Không thêm subrequest nào: FxEmbed vốn đã nằm sau `twitter-direct` trong chuỗi.
+
+### 2.21 /coin: Binance ticker/price + Vietcombank cho bản tiếng Việt
+
+- `src/commands/coin.ts`: 8 coin (BTC, ETH, TRX, SOL, BNB, LTC, USDT, USDC) — mỗi coin gọi `https://api.binance.com/api/v3/ticker/price?symbol=<SYMBOL>` bằng `mapLimit(..., 4)` (giữ thứ tự hiển thị), `retries: 0`. Đo thực tế: Binance **không có** `TRXUSD` / `LTCUSD` (HTTP 400 `{"code":-1121,"msg":"Invalid symbol."}`) nhưng có `TRXUSDT` / `LTCUSDT`, nên mỗi coin có danh sách symbol thử lần lượt và dòng giá hiển thị đúng đơn vị nhận được (`USDT`) kèm ghi chú 1 USDT ≈ 1 USD; không giấu việc quy đổi.
+- `data-api.binance.vision` là mirror dữ liệu công khai của Binance, chỉ gọi khi `api.binance.com` lỗi mạng/429/5xx/bị chặn địa lý (451) — cùng symbol, cùng payload.
+- Bản `vi` gọi thêm `https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx` (XML ~2,5 KB, có Buy/Transfer/Sell cho USD và `DateTime` kiểu Mỹ) để in **Mua vào / Chuyển khoản / Bán ra**; feed ghi chú “Only one request every 5 minutes!” nên tỉ giá được cache ở module scope **5 phút mỗi isolate** (`resetCoinCaches()` cho test). Bản `en` không gọi Vietcombank. Tổng subrequest: 8 (en) hoặc 9 (vi) khi mọi thứ bình thường; tối đa 16 nếu mọi coin phải thử cả mirror — vẫn trong ngân sách 50 subrequest và /coin chạy trong `ctx.waitUntil` như /giavang.
+- Nhãn/nội dung nằm trong `locales/en.json` + `locales/vi.json` (khoá `coin_*`), định dạng số theo ngôn ngữ: en `49,164.77`, vi `49.164,77`; tiền điện tử ≥ 1 hiển thị 2 chữ số thập phân, < 1 hiển thị 4.
 
 ## 3. Giới hạn mạng và Queue cần nhớ
 

@@ -17,5 +17,16 @@
   "ai_thinking": "⏳ Đang suy nghĩ...",
   "ai_not_configured": "⚠️ AI chưa được cấu hình.",
   "ai_reply_failed": "❌ Không trả lời được. Vui lòng thử lại sau.",
-  "help_text": "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok, Reddit vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nGõ /giavang để xem giá vàng.\nTag tên bot hoặc reply câu trả lời AI của bot để chat với AI.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel."
+  "coin_title": "🪙💹 GIÁ TIỀN ĐIỆN TỬ HÔM NAY 💹🪙",
+  "coin_updated": "🕒 {time} · {date} (UTC+7)",
+  "coin_price": "   💵 {price} {unit}",
+  "coin_usdt_note": "ℹ️ USDT được dùng cho cặp không có thị trường USD trực tiếp (1 USDT ≈ 1 USD).",
+  "coin_vnd_title": "💱 TỶ GIÁ USD → VND (Vietcombank)",
+  "coin_vnd_buy": "   🟢 Mua vào: {price} đ",
+  "coin_vnd_transfer": "   🔵 Chuyển khoản: {price} đ",
+  "coin_vnd_sell": "   🔴 Bán ra: {price} đ",
+  "coin_vnd_updated": "   🕒 {time} · {date}",
+  "coin_vnd_unavailable": "⚠️ Không lấy được tỷ giá USD/VND từ Vietcombank.",
+  "coin_error": "❌ Không lấy được giá tiền điện tử. Vui lòng thử lại sau.",
+  "help_text": "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok, Reddit vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nGõ /giavang để xem giá vàng.\nGõ /coin để xem giá tiền điện tử.\nTag tên bot hoặc reply câu trả lời AI của bot để chat với AI.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel."
 }

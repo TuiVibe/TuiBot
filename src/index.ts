@@ -6,6 +6,7 @@ import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./lib/user-agent.ts";
 import { parseTelegramCommand } from "./commands/command.ts";
 import { LINKDEBUG_COMMAND_NAME, linkDebugSummary } from "./commands/linkdebug.ts";
 import { fetchGoldPriceMessage, GOLD_COMMAND_NAME, GOLD_ERROR_TEXT } from "./commands/giavang.ts";
+import { COIN_COMMAND_NAME, fetchCoinMessage } from "./commands/coin.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure, capPostMedia } from "./jobs/process.ts";
 import { chatCompletion } from "./ai/ai-client.ts";
@@ -448,6 +449,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "api.fxtwitter.com", "api.vxtwitter.com", "api.fixvx.com", "pbs.twimg.com", "video.twimg.com",
   "reddit.com", "www.reddit.com", "embed.reddit.com", "redd.it", "i.redd.it", "preview.redd.it", "packaged-media.redd.it", "v.redd.it",
   "vang.today", "www.vang.today",
+  "api.binance.com", "data-api.binance.vision", "portal.vietcombank.com.vn",
 ]);
 
 async function probeEgress(input: unknown): Promise<Record<string, unknown>[]> {
@@ -507,6 +509,10 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
       scheduleGoldReply(env, message, ctx);
       return new Response("OK");
     }
+    if (command?.name === COIN_COMMAND_NAME) {
+      scheduleCoinReply(env, message, config.noticeLanguage, ctx);
+      return new Response("OK");
+    }
     if (command && (command.name === "start" || command.name === "help")) {
       await adminCommand(env, message, command.name, config.adminUserId, config.noticeLanguage);
       return new Response("OK");
@@ -552,6 +558,10 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
   }
   if (command?.name === GOLD_COMMAND_NAME) {
     scheduleGoldReply(env, message, ctx);
+    return new Response("OK");
+  }
+  if (command?.name === COIN_COMMAND_NAME) {
+    scheduleCoinReply(env, message, config.noticeLanguage, ctx);
     return new Response("OK");
   }
   const links = extractSocialLinks(message);
@@ -614,6 +624,28 @@ async function replyGoldPrices(env: Env, message: TelegramMessage): Promise<void
   } catch (error) {
     console.error("Gold price command failed", error instanceof OperationError ? error.code : safePublicError(error));
     text = GOLD_ERROR_TEXT;
+  }
+  const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+  await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, text).catch(() => undefined);
+}
+
+/** Run the /coin reply in the background so the webhook returns immediately. */
+function scheduleCoinReply(env: Env, message: TelegramMessage, language: NoticeLanguage, ctx?: ExecutionContext): void {
+  const task = replyCoinPrices(env, message, language).catch((error) => {
+    console.error("Coin price reply failed", safePublicError(error));
+  });
+  if (ctx) ctx.waitUntil(task);
+  else void task;
+}
+
+/** Reply to the command message (same topic) with the localized coin board; any user may invoke it. */
+async function replyCoinPrices(env: Env, message: TelegramMessage, language: NoticeLanguage): Promise<void> {
+  let text: string;
+  try {
+    text = await fetchCoinMessage(language);
+  } catch (error) {
+    console.error("Coin price command failed", error instanceof OperationError ? error.code : safePublicError(error));
+    text = notice(language, "coin_error");
   }
   const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
   await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, text).catch(() => undefined);

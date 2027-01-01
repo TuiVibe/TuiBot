@@ -1,0 +1,326 @@
+// /coin — cryptocurrency prices from Binance (`/api/v3/ticker/price`) plus,
+// for the Vietnamese notice language only, the Vietcombank USD → VND rate.
+//
+// Unlike /giavang (always Vietnamese and outside the catalogs), every label
+// of this board comes from `locales/` so /coin follows `BOT_LANGUAGE`:
+// English by default, Vietnamese when `BOT_LANGUAGE=vi` — and only the
+// Vietnamese board shows the USD → VND exchange rate block.
+
+import { mapLimit } from "../lib/concurrency.ts";
+import { isObject } from "../lib/json.ts";
+import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
+import { PUBLIC_BOT_UA } from "../lib/user-agent.ts";
+import { DEFAULT_NOTICE_LANGUAGE, notice, type NoticeLanguage } from "../i18n/index.ts";
+
+export const COIN_COMMAND_NAME = "coin";
+/** Binance spot ticker endpoint the operator pointed at (one symbol per request). */
+export const BINANCE_TICKER_ORIGIN = "https://api.binance.com";
+/**
+ * Binance's public market-data mirror. Used only when the main API refuses the
+ * Worker (network error, 429/5xx or a geo block such as HTTP 451) — same
+ * symbols, same payload.
+ */
+export const BINANCE_DATA_ORIGIN = "https://data-api.binance.vision";
+/** Vietcombank exchange-rate feed (XML); the site asks clients to call it at most once every 5 minutes. */
+export const VIETCOMBANK_EXRATE_URL = "https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx";
+
+const COIN_FETCH_TIMEOUT_MS = 8_000;
+const COIN_FETCH_CONCURRENCY = 4;
+const BINANCE_MAX_BYTES = 4_000;
+const VIETCOMBANK_MAX_BYTES = 64_000;
+const VND_RATE_CACHE_TTL_MS = 5 * 60_000;
+/** Vietnam time (UTC+7, no DST): the board clock and the Vietcombank feed are both shown in it. */
+const DISPLAY_UTC_OFFSET_SECONDS = 7 * 3_600;
+
+export type CoinUnit = "USD" | "USDT";
+
+export interface CoinDefinition {
+  readonly code: string;
+  readonly name: string;
+  readonly emoji: string;
+  /**
+   * Binance symbols tried in order. `<CODE>USD` is the direct USD market the
+   * operator listed; Binance does not list every coin against USD (TRX and
+   * LTC answer `400 {"code":-1121,"msg":"Invalid symbol."}`), so the USDT
+   * market is the documented fallback and the row shows the unit it got.
+   */
+  readonly symbols: readonly string[];
+}
+
+/** The eight coins shown by /coin, in display order. */
+export const COIN_ITEMS: readonly CoinDefinition[] = [
+  { code: "BTC", name: "Bitcoin", emoji: "🟠", symbols: ["BTCUSD"] },
+  { code: "ETH", name: "Ethereum", emoji: "🔷", symbols: ["ETHUSD"] },
+  { code: "TRX", name: "TRON", emoji: "🔺", symbols: ["TRXUSD", "TRXUSDT"] },
+  { code: "SOL", name: "Solana", emoji: "🟣", symbols: ["SOLUSD"] },
+  { code: "BNB", name: "BNB", emoji: "🟡", symbols: ["BNBUSD"] },
+  { code: "LTC", name: "Litecoin", emoji: "⚪", symbols: ["LTCUSD", "LTCUSDT"] },
+  { code: "USDT", name: "Tether", emoji: "🟢", symbols: ["USDTUSD"] },
+  { code: "USDC", name: "USD Coin", emoji: "🔵", symbols: ["USDCUSD"] },
+];
+
+export interface CoinPrice {
+  readonly code: string;
+  readonly name: string;
+  readonly emoji: string;
+  /** The Binance symbol that answered (e.g. `BTCUSD`, or `TRXUSDT` for the fallback market). */
+  readonly symbol: string;
+  readonly unit: CoinUnit;
+  readonly price: number;
+}
+
+/** Vietcombank's USD board: cash buy, transfer buy and sell rates plus its publish time. */
+export interface VietcombankRate {
+  readonly buy?: number;
+  readonly transfer?: number;
+  readonly sell?: number;
+  /** `DD/MM/YYYY` as published by Vietcombank (Vietnam time). */
+  readonly date?: string;
+  /** `HH:MM` (24-hour) as published by Vietcombank. */
+  readonly time?: string;
+}
+
+export interface CoinSnapshot {
+  readonly prices: readonly CoinPrice[];
+  /** Epoch milliseconds of the price fetch (shown as UTC+7). */
+  readonly fetchedAt: number;
+  /** Vietcombank USD → VND rate; `null` when the Vietnamese board asked for it and the feed failed. */
+  readonly vnd: VietcombankRate | null;
+}
+
+/** Parse one Binance `ticker/price` answer; returns the positive price only for the requested symbol. */
+export function parseTickerPrice(raw: string, symbol: string): number | undefined {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(payload) || payload.symbol !== symbol) return undefined;
+  const price = typeof payload.price === "string"
+    ? Number(payload.price)
+    : typeof payload.price === "number" ? payload.price : Number.NaN;
+  return Number.isFinite(price) && price > 0 ? price : undefined;
+}
+
+async function fetchCoinPrice(coin: CoinDefinition, timeoutMs: number): Promise<CoinPrice | undefined> {
+  for (const symbol of coin.symbols) {
+    for (const origin of [BINANCE_TICKER_ORIGIN, BINANCE_DATA_ORIGIN]) {
+      let response: Response;
+      try {
+        response = await fetchWithBudget(new URL(`/api/v3/ticker/price?symbol=${encodeURIComponent(symbol)}`, origin), {
+          headers: { accept: "application/json", "user-agent": PUBLIC_BOT_UA },
+          redirect: "follow",
+        }, { timeoutMs, retries: 0 });
+      } catch {
+        // Network failure, 429 or 5xx from this host: the mirror is tried next.
+        continue;
+      }
+      if (response.status === 400) {
+        // The host answered: this pair is simply not listed there. Move to the next symbol.
+        await response.body?.cancel().catch(() => {});
+        break;
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        continue;
+      }
+      let price: number | undefined;
+      try {
+        price = parseTickerPrice(await readTextBounded(response, BINANCE_MAX_BYTES), symbol);
+      } catch {
+        price = undefined;
+      }
+      if (price !== undefined) {
+        return {
+          code: coin.code,
+          name: coin.name,
+          emoji: coin.emoji,
+          symbol,
+          unit: symbol.endsWith("USDT") ? "USDT" : "USD",
+          price,
+        };
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Fetch the ticker price of every coin (bounded concurrency, display order
+ * preserved). Coins that could not be fetched are omitted; an empty result is
+ * not an error here so the caller can decide (formatCoinMessage throws).
+ */
+export async function fetchCoinPrices(timeoutMs = COIN_FETCH_TIMEOUT_MS): Promise<CoinPrice[]> {
+  const prices = await mapLimit(COIN_ITEMS, COIN_FETCH_CONCURRENCY, (coin) => fetchCoinPrice(coin, timeoutMs));
+  return prices.filter((price): price is CoinPrice => price !== undefined);
+}
+
+const XML_ATTRIBUTE = /([A-Za-z][A-Za-z0-9]*)="([^"]*)"/g;
+const VCB_EXRATE_TAG = /<Exrate\b[^>]*>/g;
+const VCB_DATE_TIME = /<DateTime>([^<]*)<\/DateTime>/;
+const VCB_DATE_TIME_VALUE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*(AM|PM))?)?$/i;
+
+/** Parse the Vietcombank `pXML.aspx` feed and return the USD row's buy/transfer/sell rates. */
+export function parseVietcombankRate(xml: string): VietcombankRate {
+  for (const match of xml.matchAll(VCB_EXRATE_TAG)) {
+    const attributes: Record<string, string> = {};
+    XML_ATTRIBUTE.lastIndex = 0;
+    for (let attribute = XML_ATTRIBUTE.exec(match[0]); attribute; attribute = XML_ATTRIBUTE.exec(match[0])) {
+      attributes[attribute[1]!.toUpperCase()] = attribute[2]!.trim();
+    }
+    if (attributes.CURRENCYCODE?.toUpperCase() !== "USD") continue;
+    const buy = parseRateNumber(attributes.BUY);
+    const transfer = parseRateNumber(attributes.TRANSFER);
+    const sell = parseRateNumber(attributes.SELL);
+    if (buy === undefined && transfer === undefined && sell === undefined) break;
+    const published = parseVietcombankDate(xml.match(VCB_DATE_TIME)?.[1]);
+    return {
+      ...(buy !== undefined ? { buy } : {}),
+      ...(transfer !== undefined ? { transfer } : {}),
+      ...(sell !== undefined ? { sell } : {}),
+      ...(published.date !== undefined ? { date: published.date } : {}),
+      ...(published.time !== undefined ? { time: published.time } : {}),
+    };
+  }
+  throw new OperationError("Vietcombank feed has no USD rate", "invalid_resolver_response", false);
+}
+
+function parseRateNumber(value: string | undefined): number | undefined {
+  if (!value || value === "-") return undefined;
+  const parsed = Number(value.replaceAll(",", ""));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function parseVietcombankDate(value: string | undefined): { date?: string; time?: string } {
+  const match = (value || "").trim().match(VCB_DATE_TIME_VALUE);
+  if (!match) return {};
+  const [, month, day, year, hoursRaw, minutes, meridiem] = match;
+  let hours = hoursRaw !== undefined ? Number(hoursRaw) : undefined;
+  if (hours !== undefined && meridiem) {
+    const upper = meridiem.toUpperCase();
+    if (upper === "PM" && hours < 12) hours += 12;
+    if (upper === "AM" && hours === 12) hours = 0;
+  }
+  return {
+    date: `${day!.padStart(2, "0")}/${month!.padStart(2, "0")}/${year}`,
+    ...(hours !== undefined ? { time: `${String(hours).padStart(2, "0")}:${minutes}` } : {}),
+  };
+}
+
+// Public exchange rates only — module-scope cache so repeated /coin calls in
+// the same isolate respect Vietcombank's "one request every 5 minutes" note.
+let cachedVndRate: { at: number; rate: VietcombankRate } | null = null;
+
+/** Drop the in-memory Vietcombank rate cache (tests). */
+export function resetCoinCaches(): void {
+  cachedVndRate = null;
+}
+
+/** Fetch the Vietcombank USD → VND rate (cached for five minutes per isolate). */
+export async function fetchVietcombankRate(timeoutMs = COIN_FETCH_TIMEOUT_MS): Promise<VietcombankRate> {
+  if (cachedVndRate && Date.now() - cachedVndRate.at < VND_RATE_CACHE_TTL_MS) return cachedVndRate.rate;
+  let response: Response;
+  try {
+    response = await fetchWithBudget(VIETCOMBANK_EXRATE_URL, {
+      headers: { accept: "application/xml,text/xml;q=0.9,*/*;q=0.8", "user-agent": PUBLIC_BOT_UA },
+      redirect: "follow",
+    }, { timeoutMs, retries: 0 });
+  } catch (error) {
+    if (error instanceof OperationError) throw error;
+    throw new OperationError("Vietcombank feed request failed", "upstream_timeout", true);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new OperationError(`Vietcombank feed returned HTTP ${response.status}`, "upstream_http_error", false);
+  }
+  const rate = parseVietcombankRate(await readTextBounded(response, VIETCOMBANK_MAX_BYTES));
+  cachedVndRate = { at: Date.now(), rate };
+  return rate;
+}
+
+/**
+ * Collect everything the /coin board needs. The Vietcombank feed is only
+ * requested for the Vietnamese board (`language === "vi"`); a failed rate
+ * fetch leaves `vnd: null` so the board still shows the coin prices.
+ */
+export async function fetchCoinSnapshot(language: NoticeLanguage = DEFAULT_NOTICE_LANGUAGE, timeoutMs = COIN_FETCH_TIMEOUT_MS): Promise<CoinSnapshot> {
+  const [prices, vnd] = await Promise.all([
+    fetchCoinPrices(timeoutMs),
+    language === "vi" ? fetchVietcombankRate(timeoutMs).catch(() => null) : Promise.resolve(null),
+  ]);
+  return { prices, fetchedAt: Date.now(), vnd };
+}
+
+/**
+ * Render the /coin reply: decorated board like /giavang, labels and number
+ * formats from the locale catalog for `language`; the Vietcombank USD → VND
+ * block is shown on the Vietnamese board only. Throws when no price resolved.
+ */
+export function formatCoinMessage(snapshot: CoinSnapshot, language: NoticeLanguage = DEFAULT_NOTICE_LANGUAGE): string {
+  if (!snapshot.prices.length) {
+    throw new OperationError("Coin price API returned no prices", "invalid_resolver_response", false);
+  }
+  const blocks: string[] = [
+    `${notice(language, "coin_title")}\n${notice(language, "coin_updated", {
+      time: formatClock(snapshot.fetchedAt),
+      date: formatDay(snapshot.fetchedAt, language),
+    })}`,
+  ];
+  for (const price of snapshot.prices) {
+    blocks.push([
+      `${price.emoji} ${coinLabel(price)}`,
+      notice(language, "coin_price", { price: formatAmount(price.price, language), unit: price.unit }),
+    ].join("\n"));
+  }
+  if (snapshot.prices.some((price) => price.unit === "USDT")) {
+    blocks.push(notice(language, "coin_usdt_note"));
+  }
+  if (language === "vi") blocks.push(formatVndBlock(snapshot.vnd));
+  return blocks.join("\n\n");
+}
+
+/** Fetch and format the `/coin` reply for `language`. Throws OperationError when no price is available. */
+export async function fetchCoinMessage(language: NoticeLanguage = DEFAULT_NOTICE_LANGUAGE, timeoutMs = COIN_FETCH_TIMEOUT_MS): Promise<string> {
+  return formatCoinMessage(await fetchCoinSnapshot(language, timeoutMs), language);
+}
+
+function formatVndBlock(rate: VietcombankRate | null): string {
+  if (!rate) return notice("vi", "coin_vnd_unavailable");
+  const lines: string[] = [notice("vi", "coin_vnd_title")];
+  if (rate.buy !== undefined) lines.push(notice("vi", "coin_vnd_buy", { price: formatAmount(rate.buy, "vi") }));
+  if (rate.transfer !== undefined) lines.push(notice("vi", "coin_vnd_transfer", { price: formatAmount(rate.transfer, "vi") }));
+  if (rate.sell !== undefined) lines.push(notice("vi", "coin_vnd_sell", { price: formatAmount(rate.sell, "vi") }));
+  if (rate.time !== undefined || rate.date !== undefined) {
+    lines.push(notice("vi", "coin_vnd_updated", { time: rate.time ?? "", date: rate.date ?? "" }));
+  }
+  return lines.join("\n");
+}
+
+function coinLabel(coin: Pick<CoinPrice, "code" | "name">): string {
+  return coin.name === coin.code ? coin.name : `${coin.name} (${coin.code})`;
+}
+
+/**
+ * Grouped amount in the locale's convention: English `49,164.77`, Vietnamese
+ * `49.164,77`. Two decimals at ≥ 1 (BTC, USD/VND rate), four below 1 (TRX,
+ * USDT), six for very small values.
+ */
+function formatAmount(value: number, language: NoticeLanguage): string {
+  const decimals = value >= 1 ? 2 : value >= 0.01 ? 4 : 6;
+  const [whole = "", fraction] = value.toFixed(decimals).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, language === "vi" ? "." : ",");
+  return fraction ? `${grouped}${language === "vi" ? "," : "."}${fraction}` : grouped;
+}
+
+function formatClock(epochMs: number): string {
+  const local = new Date(epochMs + DISPLAY_UTC_OFFSET_SECONDS * 1_000);
+  return `${String(local.getUTCHours()).padStart(2, "0")}:${String(local.getUTCMinutes()).padStart(2, "0")}`;
+}
+
+function formatDay(epochMs: number, language: NoticeLanguage): string {
+  const local = new Date(epochMs + DISPLAY_UTC_OFFSET_SECONDS * 1_000);
+  const day = String(local.getUTCDate()).padStart(2, "0");
+  const month = String(local.getUTCMonth() + 1).padStart(2, "0");
+  return language === "vi" ? `${day}/${month}/${local.getUTCFullYear()}` : `${local.getUTCFullYear()}-${month}-${day}`;
+}

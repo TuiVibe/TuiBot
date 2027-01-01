@@ -6,6 +6,7 @@ import { network } from "./network.ts";
 import { testEnv, queuedMessages, queuedAiJobs, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 import { GOLD_API_URL, GOLD_ERROR_TEXT } from "../src/commands/giavang.ts";
+import { BINANCE_DATA_ORIGIN, BINANCE_TICKER_ORIGIN, VIETCOMBANK_EXRATE_URL, resetCoinCaches } from "../src/commands/coin.ts";
 import { notice } from "../src/i18n/index.ts";
 import { decodeCarrier, encodeCarrier, extractCarrier } from "../src/ai/chain.ts";
 import type { Env } from "../src/types.ts";
@@ -440,6 +441,161 @@ describe("Gold price command /giavang", () => {
       http.post(sendMessageUrl, () => { sent = true; return HttpResponse.json({ ok: true, result: { message_id: 1 } }); }),
     );
     await callWebhook(update);
+    expect(apiCalled).toBe(false);
+    expect(sent).toBe(false);
+    expect(queuedMessages()).toHaveLength(0);
+  });
+});
+
+describe("Coin price command /coin", () => {
+  const sendMessageUrl = "https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage";
+  const BINANCE_URL = `${BINANCE_TICKER_ORIGIN}/api/v3/ticker/price`;
+  const VCB_XML = `<ExrateList>
+  <DateTime>1/1/2027 8:51:43 AM</DateTime>
+  <Exrate CurrencyCode="USD" CurrencyName="US DOLLAR           " Buy="25,790.00" Transfer="25,820.00" Sell="26,200.00" />
+</ExrateList>`;
+  const PRICES: Record<string, number> = {
+    BTCUSD: 49164.77, ETHUSD: 1587.58, TRXUSDT: 0.2864, SOLUSD: 59.54,
+    BNBUSD: 462.3, LTCUSDT: 39.85, USDTUSD: 0.99901, USDCUSD: 1.00009,
+  };
+
+  beforeEach(() => {
+    resetCoinCaches();
+  });
+
+  function binanceOk() {
+    return http.get(BINANCE_URL, ({ request }) => {
+      const symbol = new URL(request.url).searchParams.get("symbol") || "";
+      const price = PRICES[symbol];
+      return price === undefined
+        ? HttpResponse.json({ code: -1121, msg: "Invalid symbol." }, { status: 400 })
+        : HttpResponse.json({ symbol, price: price.toFixed(8) });
+    });
+  }
+
+  function vcbOk() {
+    return http.get(VIETCOMBANK_EXRATE_URL, () => HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } }));
+  }
+
+  it("replies to /coin in the same group topic with the English board (default) and never calls Vietcombank", async () => {
+    const update = groupUpdate(504_000, 89);
+    update.message.text = "/coin";
+    let payload: Record<string, any> = {};
+    let vcbCalled = false;
+    network.use(
+      binanceOk(),
+      http.get(VIETCOMBANK_EXRATE_URL, () => { vcbCalled = true; return HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } }); }),
+      http.post(sendMessageUrl, async ({ request }) => {
+        payload = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 910 } });
+      }),
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(vcbCalled).toBe(false);
+    expect(payload).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 89,
+      reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+    });
+    const text = String(payload.text);
+    expect(text).toContain("🪙💹 CRYPTO PRICES TODAY 💹🪙");
+    expect(text).toContain("🟠 Bitcoin (BTC)\n   💵 49,164.77 USD");
+    expect(text).toContain("🔺 TRON (TRX)\n   💵 0.2864 USDT");
+    expect(text).toContain("USDT is used for pairs without a direct USD market");
+    expect(text).not.toContain("Vietcombank");
+    expect(text).not.toContain("VND");
+  });
+
+  it("renders the Vietnamese board with the Vietcombank USD → VND buy and sell rates when BOT_LANGUAGE=vi", async () => {
+    const update = groupUpdate(504_001, 90);
+    update.message.text = "/coin";
+    let payload: Record<string, any> = {};
+    const viCtx = createExecutionContext();
+    network.use(
+      binanceOk(),
+      vcbOk(),
+      http.post(sendMessageUrl, async ({ request }) => {
+        payload = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 911 } });
+      }),
+    );
+    expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: "vi" }, viCtx)).status).toBe(200);
+    await waitOnExecutionContext(viCtx);
+    const text = String(payload.text);
+    expect(text).toContain("🪙💹 GIÁ TIỀN ĐIỆN TỬ HÔM NAY 💹🪙");
+    expect(text).toContain("🟠 Bitcoin (BTC)\n   💵 49.164,77 USD");
+    expect(text).toContain("⚪ Litecoin (LTC)\n   💵 39,85 USDT");
+    expect(text).toContain("💱 TỶ GIÁ USD → VND (Vietcombank)");
+    expect(text).toContain("   🟢 Mua vào: 25.790,00 đ");
+    expect(text).toContain("   🔵 Chuyển khoản: 25.820,00 đ");
+    expect(text).toContain("   🔴 Bán ra: 26.200,00 đ");
+    expect(payload.reply_parameters).toMatchObject({ message_id: update.message.message_id, allow_sending_without_reply: true });
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("localizes the /coin failure reply with BOT_LANGUAGE and keeps the reply anchor", async () => {
+    const update = groupUpdate(504_002, 91);
+    update.message.text = "/coin";
+    let payload: Record<string, any> = {};
+    network.use(
+      http.get(BINANCE_URL, () => new HttpResponse(null, { status: 500 })),
+      http.get(`${BINANCE_DATA_ORIGIN}/api/v3/ticker/price`, () => new HttpResponse(null, { status: 500 })),
+      http.get(VIETCOMBANK_EXRATE_URL, () => new HttpResponse(null, { status: 500 })),
+      http.post(sendMessageUrl, async ({ request }) => {
+        payload = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 912 } });
+      }),
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(payload.text).toBe(notice("en", "coin_error"));
+    expect(payload.text).toContain("cryptocurrency prices");
+    expect(payload.reply_parameters).toEqual({ message_id: update.message.message_id, allow_sending_without_reply: true });
+    const viCtx = createExecutionContext();
+    expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: "vi" }, viCtx)).status).toBe(200);
+    await waitOnExecutionContext(viCtx);
+    expect(payload.text).toBe(notice("vi", "coin_error"));
+    expect(payload.text).toContain("giá tiền điện tử");
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("accepts the bot-mentioned command, answers any private user, and ignores other chats or mid-text mentions", async () => {
+    let payload: Record<string, any> = {};
+    const mentioned = groupUpdate(504_003, 92);
+    mentioned.message.text = "  /coin@tuibot_lite_bot  ";
+    network.use(
+      binanceOk(),
+      vcbOk(),
+      http.post(sendMessageUrl, async ({ request }) => {
+        payload = await request.json() as Record<string, any>;
+        return HttpResponse.json({ ok: true, result: { message_id: 913 } });
+      }),
+    );
+    await callWebhook(mentioned);
+    expect(payload.reply_parameters).toMatchObject({ message_id: mentioned.message.message_id });
+    expect(payload.message_thread_id).toBe(92);
+
+    const privateUpdate = privateAdminUpdate(987_654_321, "/coin", 504_004);
+    payload = {};
+    await callWebhook(privateUpdate);
+    expect(payload.chat_id).toBe("987654321");
+    expect(payload.reply_parameters).toMatchObject({ message_id: privateUpdate.message.message_id });
+    expect(String(payload.text)).toContain("Bitcoin (BTC)");
+
+    let apiCalled = false;
+    let sent = false;
+    network.resetHandlers();
+    network.use(
+      http.get(BINANCE_URL, () => { apiCalled = true; return HttpResponse.json({ symbol: "BTCUSD", price: "1" }); }),
+      http.post(sendMessageUrl, () => { sent = true; return HttpResponse.json({ ok: true, result: { message_id: 1 } }); }),
+    );
+    const outside = groupUpdate(504_005, 93);
+    outside.message.chat.id = -1009999999999;
+    outside.message.text = "/coin";
+    await callWebhook(outside);
+    const midText = groupUpdate(504_006, 94);
+    midText.message.text = "xem /coin hom nay khong";
+    await callWebhook(midText);
     expect(apiCalled).toBe(false);
     expect(sent).toBe(false);
     expect(queuedMessages()).toHaveLength(0);
