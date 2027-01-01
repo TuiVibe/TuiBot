@@ -58,5 +58,5 @@
   "weather_cond_thunderstorm": "Thunderstorm",
   "weather_cond_thunderstorm_hail": "Thunderstorm with hail",
   "weather_cond_unknown": "Unknown",
-  "help_text": "TuiBot sends public photos/videos from Facebook, Instagram, Threads, TikTok and Reddit into the right topic.\nSend a link in an allowlisted group so the bot can process it.\nType /giavang to see gold prices.\nType /coin to see cryptocurrency prices.\nType /weather <city> to see the weather.\nTag the bot or reply to the bot's AI answer to chat with the AI.\nNo-database build: no job history, no /status, /retry or /cancel."
+  "help_text": "TuiBot sends public photos/videos from Facebook, Instagram, Threads, TikTok and Reddit into the right topic.\nSend a link in an allowlisted group so the bot can process it.\nType /giavang to see gold prices.\nType /giaxang to see Petrolimex fuel prices.\nType /coin to see cryptocurrency prices.\nType /weather <city> to see the weather.\nTag the bot or reply to the bot's AI answer to chat with the AI.\nNo-database build: no job history, no /status, /retry or /cancel."
 }

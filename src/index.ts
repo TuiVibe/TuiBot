@@ -7,6 +7,7 @@ import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./lib/user-agent.ts";
 import { parseTelegramCommand } from "./commands/command.ts";
 import { LINKDEBUG_COMMAND_NAME, linkDebugSummary } from "./commands/linkdebug.ts";
 import { fetchGoldPriceMessage, GOLD_COMMAND_NAME, GOLD_ERROR_TEXT } from "./commands/giavang.ts";
+import { GAS_COMMAND_NAME, GAS_ERROR_TEXT, GAS_LOADING_TEXT, fetchGasPriceMessage } from "./commands/giaxang.ts";
 import { COIN_COMMAND_NAME, fetchCoinMessage } from "./commands/coin.ts";
 import { WEATHER_COMMAND_NAME, WEATHER_MAX_QUERY_CHARS, fetchWeatherSnapshot, formatWeatherMessage } from "./commands/weather.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
@@ -456,6 +457,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "api.kraken.com", "www.bitstamp.net", "open.er-api.com", "www.bidv.com.vn",
   "nominatim.openstreetmap.org", "api.open-meteo.com",
   "portals.petrolimex.com.vn", "www.petrolimex.com.vn",
+  "webgia.com", "baomoi.com", "dantocphattrien.vietnamnet.vn",
 ]);
 
 async function probeEgress(input: unknown): Promise<Record<string, unknown>[]> {
@@ -515,6 +517,10 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
       scheduleGoldReply(env, message, ctx);
       return new Response("OK");
     }
+    if (command?.name === GAS_COMMAND_NAME) {
+      scheduleGasReply(env, message, ctx);
+      return new Response("OK");
+    }
     if (command?.name === COIN_COMMAND_NAME) {
       scheduleCoinReply(env, message, config.noticeLanguage, ctx);
       return new Response("OK");
@@ -568,6 +574,10 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
   }
   if (command?.name === GOLD_COMMAND_NAME) {
     scheduleGoldReply(env, message, ctx);
+    return new Response("OK");
+  }
+  if (command?.name === GAS_COMMAND_NAME) {
+    scheduleGasReply(env, message, ctx);
     return new Response("OK");
   }
   if (command?.name === COIN_COMMAND_NAME) {
@@ -640,6 +650,42 @@ async function replyGoldPrices(env: Env, message: TelegramMessage): Promise<void
     text = GOLD_ERROR_TEXT;
   }
   const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+  await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, text).catch(() => undefined);
+}
+
+/** Run the /giaxang reply in the background so the webhook returns immediately. */
+function scheduleGasReply(env: Env, message: TelegramMessage, ctx?: ExecutionContext): void {
+  const task = replyGasPrices(env, message).catch((error) => {
+    console.error("Gas price reply failed", safePublicError(error));
+  });
+  if (ctx) ctx.waitUntil(task);
+  else void task;
+}
+
+/**
+ * Reply to `/giaxang` (same topic, any member may invoke it). Always
+ * Vietnamese like `/giavang`: a Vietnamese loading placeholder is posted first
+ * and edited into the Petrolimex board — or the failure line — once the API
+ * answers.
+ */
+async function replyGasPrices(env: Env, message: TelegramMessage): Promise<void> {
+  const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+  const placeholderId = await sendLoadingReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, GAS_LOADING_TEXT);
+  let text: string;
+  try {
+    text = await fetchGasPriceMessage();
+  } catch (error) {
+    console.error("Gas price command failed", error instanceof OperationError ? error.code : safePublicError(error));
+    text = GAS_ERROR_TEXT;
+  }
+  if (placeholderId !== undefined) {
+    try {
+      await editTopicMessage(env.TELEGRAM_BOT_TOKEN, topic.chatId, placeholderId, text);
+      return;
+    } catch {
+      // The placeholder could not be edited (deleted or too old): send a fresh reply.
+    }
+  }
   await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, text).catch(() => undefined);
 }
 

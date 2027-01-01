@@ -62,9 +62,11 @@ const LEGACY_NOTICE_PREFIXES = [
   "⏳",
   "❌ Không tải được",
   "❌ Không lấy được giá vàng",
+  "❌ Không lấy được giá xăng dầu",
   "❌ Không trả lời được",
   "⚠️ AI chưa được cấu hình",
   "🥇✨ GIÁ VÀNG HÔM NAY",
+  "⛽✨ GIÁ XĂNG DẦU PETROLIMEX HÔM NAY",
   "TuiBot gửi ảnh/video",
   "Đã gửi nội dung.",
 ];

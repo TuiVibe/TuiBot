@@ -6,6 +6,7 @@ import { network } from "./network.ts";
 import { testEnv, queuedMessages, queuedAiJobs, IncomingRequest, resetQueueMock } from "./test-env.ts";
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 import { GOLD_API_URL, GOLD_ERROR_TEXT } from "../src/commands/giavang.ts";
+import { GAS_ERROR_TEXT, GAS_LOADING_TEXT, PETROLIMEX_API_URL } from "../src/commands/giaxang.ts";
 import { BINANCE_DATA_ORIGIN, BINANCE_TICKER_ORIGIN, BINANCE_US_ORIGIN, BITSTAMP_TICKER_ORIGIN, COINBASE_SPOT_ORIGIN, VIETCOMBANK_EXRATE_URL, VIETCOMBANK_WEB_API_URL, resetCoinCaches } from "../src/commands/coin.ts";
 import { NOMINATIM_SEARCH_URL, OPEN_METEO_ECMWF_URL } from "../src/commands/weather.ts";
 import { notice } from "../src/i18n/index.ts";
@@ -918,6 +919,188 @@ describe("Weather command /weather", () => {
   });
 });
 
+describe("Fuel price command /giaxang", () => {
+  const sendMessageUrl = "https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage";
+  const editMessageUrl = "https://api.telegram.org/bottest-bot-token-not-a-real-token/editMessageText";
+  const PLACEHOLDER_ID = 970;
+  function petrolimexPayload() {
+    return {
+      Pagination: { TotalRecords: 6, TotalPages: 1, PageSize: 0, PageNumber: 1 },
+      Objects: [
+        { Title: "DO 0,001S-V", Zone1Price: 25760, Zone2Price: 26270, DIsplayOrder: 6, LastModified: "2026-12-31T17:00:13.49Z" },
+        { Title: "Xăng E10 RON 95-V", Zone1Price: 23090, Zone2Price: 23550, DIsplayOrder: 3, LastModified: "2026-12-31T16:58:41.093Z" },
+        { Title: "Xăng E5 RON 92-II", Zone1Price: 19950, Zone2Price: 20340, DIsplayOrder: 5, LastModified: "2026-12-31T16:57:37.595Z" },
+        { Title: "Dầu hỏa 2-K", Zone1Price: 23030, Zone2Price: 23490, DIsplayOrder: 8, LastModified: "2026-12-31T16:54:39.552Z" },
+      ],
+    };
+  }
+
+  function recordTelegram(options: { events?: string[]; editFails?: boolean } = {}) {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const sendMessage = http.post(sendMessageUrl, async ({ request }) => {
+      const payload = await request.json() as Record<string, any>;
+      calls.push({ method: "sendMessage", payload });
+      options.events?.push("sendMessage");
+      return HttpResponse.json({ ok: true, result: { message_id: PLACEHOLDER_ID } });
+    });
+    const editMessageText = http.post(editMessageUrl, async ({ request }) => {
+      const payload = await request.json() as Record<string, any>;
+      calls.push({ method: "editMessageText", payload });
+      options.events?.push("editMessageText");
+      if (options.editFails) {
+        return HttpResponse.json({ ok: false, error_code: 400, description: "Bad Request: message to edit not found" });
+      }
+      return HttpResponse.json({ ok: true, result: { message_id: payload.message_id, text: payload.text } });
+    });
+    return { calls, sendMessage, editMessageText };
+  }
+
+  function petrolimexOk(onCall?: () => void) {
+    return http.get(PETROLIMEX_API_URL, () => {
+      onCall?.();
+      return HttpResponse.json(petrolimexPayload());
+    });
+  }
+
+  it("posts the Vietnamese placeholder first, calls the Petrolimex API and edits the board in place", async () => {
+    const update = groupUpdate(506_000, 89);
+    update.message.text = "/giaxang";
+    const events: string[] = [];
+    let apiUrl = "";
+    const telegram = recordTelegram({ events });
+    network.use(
+      http.get(PETROLIMEX_API_URL, ({ request }) => {
+        apiUrl = request.url;
+        events.push("petrolimex");
+        return HttpResponse.json(petrolimexPayload());
+      }),
+      telegram.sendMessage,
+      telegram.editMessageText,
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(apiUrl).toContain("x-request=");
+    // Placeholder first, then the price API, then the edited board.
+    expect(events).toEqual(["sendMessage", "petrolimex", "editMessageText"]);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 89,
+      text: GAS_LOADING_TEXT,
+      reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(telegram.calls[0]!.payload.text).toBe("⏳ Đang tải giá xăng dầu...");
+    expect(telegram.calls[1]!.payload).toMatchObject({ chat_id: PRIVATE_CHAT_ID, message_id: PLACEHOLDER_ID });
+    const board = String(telegram.calls[1]!.payload.text);
+    expect(board).toContain("⛽✨ GIÁ XĂNG DẦU PETROLIMEX HÔM NAY ✨⛽");
+    expect(board).toContain("🕒 00:00 · 01/01/2027");
+    expect(board).toContain("⛽ Xăng E10 RON 95-V\n   🟠 Vùng 1: 23.090 đ/lít\n   🔵 Vùng 2: 23.550 đ/lít");
+    expect(board).toContain("🚛 DO 0,001S-V\n   🟠 Vùng 1: 25.760 đ/lít\n   🔵 Vùng 2: 26.270 đ/lít");
+    expect(board).toContain("🪔 Dầu hỏa 2-K");
+    // The fuel board is Vietnamese even though the default notice language is English.
+    expect(board).not.toContain("Fuel");
+    expect(board).not.toContain("Zone");
+  });
+
+  it("stays Vietnamese with BOT_LANGUAGE=vi and with BOT_LANGUAGE=en (Vietnamese-only command)", async () => {
+    const update = groupUpdate(506_001, 90);
+    update.message.text = "/giaxang";
+    const telegram = recordTelegram();
+    network.use(petrolimexOk(), telegram.sendMessage, telegram.editMessageText);
+    for (const language of ["vi", "en"]) {
+      const ctx = createExecutionContext();
+      expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: language }, ctx)).status).toBe(200);
+      await waitOnExecutionContext(ctx);
+    }
+    expect(telegram.calls).toHaveLength(4);
+    for (const index of [0, 2]) {
+      expect(telegram.calls[index]!.payload.text).toBe(GAS_LOADING_TEXT);
+    }
+    for (const index of [1, 3]) {
+      const board = String(telegram.calls[index]!.payload.text);
+      expect(board).toContain("⛽✨ GIÁ XĂNG DẦU PETROLIMEX HÔM NAY ✨⛽");
+      expect(board).toContain("🟠 Vùng 1: 23.090 đ/lít");
+    }
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("edits the placeholder into the Vietnamese failure text when the Petrolimex API fails", async () => {
+    const update = groupUpdate(506_002, 91);
+    update.message.text = "/giaxang";
+    const telegram = recordTelegram();
+    network.use(
+      http.get(PETROLIMEX_API_URL, () => new HttpResponse(null, { status: 500 })),
+      telegram.sendMessage,
+      telegram.editMessageText,
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload.text).toBe(GAS_LOADING_TEXT);
+    expect(telegram.calls[1]!.payload.text).toBe(GAS_ERROR_TEXT);
+    expect(telegram.calls[1]!.payload.message_id).toBe(PLACEHOLDER_ID);
+    expect(telegram.calls[1]!.payload.text).toContain("giá xăng dầu");
+    // Still Vietnamese in the English notice language.
+    const viCtx = createExecutionContext();
+    expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: "en" }, viCtx)).status).toBe(200);
+    await waitOnExecutionContext(viCtx);
+    expect(telegram.calls[3]!.payload.text).toBe(GAS_ERROR_TEXT);
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("falls back to a fresh reply when the placeholder can no longer be edited", async () => {
+    const update = groupUpdate(506_003, 92);
+    update.message.text = "/giaxang";
+    const telegram = recordTelegram({ editFails: true });
+    network.use(petrolimexOk(), telegram.sendMessage, telegram.editMessageText);
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText", "sendMessage"]);
+    expect(telegram.calls[0]!.payload.text).toBe(GAS_LOADING_TEXT);
+    const finalReply = telegram.calls[2]!.payload;
+    expect(finalReply).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 92,
+      reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(String(finalReply.text)).toContain("⛽✨ GIÁ XĂNG DẦU PETROLIMEX HÔM NAY ✨⛽");
+  });
+
+  it("answers private chats, accepts the bot-mentioned command, and ignores other chats or mid-text mentions", async () => {
+    const telegram = recordTelegram();
+    const mentioned = groupUpdate(506_004, 93);
+    mentioned.message.text = "  /giaxang@tuibot_lite_bot  ";
+    network.use(petrolimexOk(), telegram.sendMessage, telegram.editMessageText);
+    await callWebhook(mentioned);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload.reply_parameters).toMatchObject({ message_id: mentioned.message.message_id });
+    expect(telegram.calls[0]!.payload.message_thread_id).toBe(93);
+
+    const privateUpdate = privateAdminUpdate(987_654_321, "/giaxang", 506_005);
+    await callWebhook(privateUpdate);
+    expect(telegram.calls).toHaveLength(4);
+    expect(telegram.calls[2]!.payload.chat_id).toBe("987654321");
+    expect(telegram.calls[2]!.payload.reply_parameters).toMatchObject({ message_id: privateUpdate.message.message_id });
+    expect(String(telegram.calls[3]!.payload.text)).toContain("Vùng 1");
+
+    let apiCalled = false;
+    let sent = false;
+    network.resetHandlers();
+    network.use(
+      http.get(PETROLIMEX_API_URL, () => { apiCalled = true; return HttpResponse.json(petrolimexPayload()); }),
+      http.post(sendMessageUrl, () => { sent = true; return HttpResponse.json({ ok: true, result: { message_id: 1 } }); }),
+    );
+    const outside = groupUpdate(506_006, 94);
+    outside.message.chat.id = -1009999999999;
+    outside.message.text = "/giaxang";
+    await callWebhook(outside);
+    const midText = groupUpdate(506_007, 95);
+    midText.message.text = "xem /giaxang hom nay khong";
+    await callWebhook(midText);
+    expect(apiCalled).toBe(false);
+    expect(sent).toBe(false);
+    expect(queuedMessages()).toHaveLength(0);
+  });
+});
+
 describe("AI chat webhook triggers", () => {
   const sendMessageUrl = "https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage";
   const aiApiUrl = "https://ai.example.test/v1/chat/completions";
@@ -1077,6 +1260,9 @@ describe("AI chat webhook triggers", () => {
       { text: "⏳ Đang tải nội dung..." },
       { text: "❌ Không tải được nội dung." },
       { text: "🥇✨ GIÁ VÀNG HÔM NAY ✨🥇\n🕒 12:30 · 31/12/2026" },
+      { text: "⛽✨ GIÁ XĂNG DẦU PETROLIMEX HÔM NAY ✨⛽\n🕒 00:00 · 01/01/2027" },
+      { text: "⏳ Đang tải giá xăng dầu..." },
+      { text: "❌ Không lấy được giá xăng dầu. Vui lòng thử lại sau." },
       { text: "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok vào đúng topic." },
     ];
     for (const [index, reply] of replies.entries()) {

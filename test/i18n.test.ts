@@ -45,6 +45,8 @@ describe("Bot notice translations (locales/)", () => {
     expect(partialAlbumNotice(20)).toBe(notice("en", "partial_album", { count: 20 }));
     expect(partialAlbumNotice(3, "vi")).toBe("📸 Bài này có nhiều ảnh/video hơn mức bot có thể gửi; bot đã gửi 3 mục đầu tiên.");
     expect(notice("en", "help_text")).toContain("/giavang");
+    expect(notice("en", "help_text")).toContain("/giaxang");
+    expect(notice("vi", "help_text")).toContain("/giaxang");
     expect(notice("en", "help_text")).toContain("/coin");
     expect(notice("vi", "help_text")).toContain("/coin");
     expect(notice("en", "help_text")).toContain("/weather");

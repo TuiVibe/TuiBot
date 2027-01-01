@@ -58,5 +58,5 @@
   "weather_cond_thunderstorm": "Giông bão",
   "weather_cond_thunderstorm_hail": "Giông kèm mưa đá",
   "weather_cond_unknown": "Không rõ",
-  "help_text": "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok, Reddit vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nGõ /giavang để xem giá vàng.\nGõ /coin để xem giá tiền điện tử.\nGõ /weather <thành phố> để xem thời tiết.\nTag tên bot hoặc reply câu trả lời AI của bot để chat với AI.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel."
+  "help_text": "TuiBot gửi ảnh/video công khai Facebook, Instagram, Threads, TikTok, Reddit vào đúng topic.\nGửi link trong group được allowlist để bot xử lý.\nGõ /giavang để xem giá vàng.\nGõ /giaxang để xem giá xăng dầu Petrolimex.\nGõ /coin để xem giá tiền điện tử.\nGõ /weather <thành phố> để xem thời tiết.\nTag tên bot hoặc reply câu trả lời AI của bot để chat với AI.\nPhiên bản không database: không lưu lịch sử job, không có /status, /retry, /cancel."
 }
