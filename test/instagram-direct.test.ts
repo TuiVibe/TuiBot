@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import { resolveInstagramDirect } from "../src/resolver/instagram-direct.ts";
 import { resolvePost } from "../src/resolver/index.ts";
+import type { ResolverTrace } from "../src/resolver/index.ts";
 import type { SourceLink } from "../src/types.ts";
 import { network } from "./network.ts";
 
@@ -63,7 +64,7 @@ describe("Direct Instagram scraper", () => {
     expect(post.author).toBe("Lucas O’Keefe | Social Media Marketing (@thelucasokeefe)");
   });
 
-  it("falls back to OGInstagram when the direct page is a carousel", async () => {
+  it("falls back to OGInstagram when the direct page is a carousel and flags its single slide as truncated", async () => {
     let ogCalled = false;
     network.use(
       http.get("https://www.instagram.com/p/CAR2/", () => HttpResponse.html(feedHtml(CAROUSEL_IMAGE))),
@@ -79,5 +80,63 @@ describe("Direct Instagram scraper", () => {
     expect(ogCalled).toBe(true);
     expect(post.author).toBe("Carousel Author");
     expect(post.media[0]?.url).toBe("https://oginstagram.com/offload/CAR2/1?v=2");
+    // One slide of a confirmed carousel is a partial result, not the whole post.
+    expect(post.completeness).toBe("truncated");
+  });
+
+  it("keeps the chain going after a one-slide preview of a confirmed carousel until a resolver lists every slide", async () => {
+    let ogCalled = false;
+    network.use(
+      http.get("https://www.instagram.com/p/CAR3/", () => HttpResponse.html(feedHtml(CAROUSEL_IMAGE))),
+      http.get("https://www.instagram.com/p/CAR3/embed/", () => new HttpResponse(null, { status: 404 })),
+      http.get("https://toinstagram.com/p/CAR3/", () => HttpResponse.html('<meta property="og:title" content="@carouselcreator">')),
+      http.get("https://toinstagram.com/images/CAR3/1", () => new HttpResponse("img", { status: 200, headers: { "content-type": "image/jpeg" } })),
+      http.get("https://toinstagram.com/images/CAR3/2", () => new HttpResponse("img", { status: 200, headers: { "content-type": "image/jpeg" } })),
+      http.get("https://toinstagram.com/images/CAR3/3", () => new HttpResponse(null, { status: 404 })),
+      http.get("https://oginstagram.com/p/CAR3/", () => {
+        ogCalled = true;
+        return new HttpResponse(null, { status: 403 });
+      }),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(link("/p/CAR3/"), "https://facebed.com", trace);
+    expect(ogCalled).toBe(false);
+    expect(post.media.map((item) => item.url)).toEqual([
+      "https://toinstagram.com/images/CAR3/1",
+      "https://toinstagram.com/images/CAR3/2",
+    ]);
+    expect(post.completeness).toBe("complete");
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual([
+      "instagram_share:false",
+      "instagram_direct:false",
+      "instagram_embed:false",
+      "toinstagram:true",
+    ]);
+  });
+
+  it("marks a confirmed carousel whose only public preview is one slide as truncated after the whole chain", async () => {
+    network.use(
+      http.get("https://www.instagram.com/p/CAR4/", () => HttpResponse.html(feedHtml(CAROUSEL_IMAGE))),
+      http.get("https://www.instagram.com/p/CAR4/embed/", () => new HttpResponse(null, { status: 404 })),
+      http.get("https://toinstagram.com/p/CAR4/", () => HttpResponse.redirect("https://www.instagram.com/p/CAR4/", 302)),
+      http.get("https://oginstagram.com/p/CAR4/", () => HttpResponse.html(
+        '<meta property="og:title" content="Carousel Author (@carouselcreator)"><meta property="og:image" content="https://oginstagram.com/offload/CAR4/1?v=2">',
+      )),
+      http.get("https://instagramfix.com/p/CAR4/", () => new HttpResponse(null, { status: 403 })),
+      http.get("https://instagramfix.com/images/CAR4/1", () => new HttpResponse(null, { status: 404 })),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(link("/p/CAR4/"), "https://facebed.com", trace, {});
+    expect(post.media).toEqual([{ url: "https://oginstagram.com/offload/CAR4/1?v=2", kind: "image", sourceField: "instagram_photo" }]);
+    expect(post.author).toBe("Carousel Author (@carouselcreator)");
+    expect(post.completeness).toBe("truncated");
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual([
+      "instagram_share:false",
+      "instagram_direct:false",
+      "instagram_embed:false",
+      "toinstagram:false",
+      "oginstagram:true",
+      "instagramfix:false",
+    ]);
   });
 });

@@ -332,4 +332,57 @@ describe("Instagram fallback chain with the session resolver", () => {
     expect(counter.calls).toBe(0);
     expect(trace.some((entry) => entry.resolver === "instagram_session")).toBe(false);
   });
+
+  it("prefers the session resolver's full carousel over a one-slide public preview", async () => {
+    const code = "Carousel002";
+    const carouselImage = "https://scontent.cdninstagram.com/v/t51.82787-15/carousel.jpg?stp=c270.0.810.810a_dst-jpg_e35_s640x640_tt6&efg=eyJlZmdfdGFnIjoiQ0FST1VTRUxfSVRFTS5iZXN0X2ltYWdlX3VybGdlbi5DMyJ9";
+    const ogCalled: number[] = [];
+    network.use(
+      http.get(`https://www.instagram.com/p/${code}/`, () => HttpResponse.html(
+        `<meta property="og:title" content="Carousel Author (@carouselcre) on Instagram: &quot;Carousel caption&quot;"><meta property="og:image" content="${carouselImage.replaceAll("&", "&amp;")}">`,
+      )),
+      http.get(`https://www.instagram.com/p/${code}/embed/`, () => new HttpResponse(null, { status: 404 })),
+      http.get(`https://toinstagram.com/p/${code}/`, () => HttpResponse.redirect(`https://www.instagram.com/p/${code}/`, 302)),
+      http.get(`https://oginstagram.com/p/${code}/`, ({ request }) => {
+        const index = Number(new URL(request.url).searchParams.get("img_index"));
+        ogCalled.push(index);
+        if (index !== 1) return new HttpResponse(null, { status: 404 });
+        return HttpResponse.html(
+          '<meta property="og:title" content="Carousel Author (@carouselcre)"><meta property="og:image" content="https://oginstagram.com/offload/Carousel002/1?v=2">',
+        );
+      }),
+      http.get(`https://instagramfix.com/p/${code}/`, () => new HttpResponse(null, { status: 403 })),
+      http.get(`https://instagramfix.com/images/${code}/1`, () => new HttpResponse(null, { status: 404 })),
+      http.get("https://www.instagram.com/api/v1/media/2786499925173030198/info/", () => info({
+        items: [{
+          media_type: 8,
+          user: { username: "carouseluser" },
+          caption: { text: "Carousel caption" },
+          carousel_media: [
+            { media_type: 1, image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/c1.jpg", width: 1080 }] } },
+            { media_type: 1, image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/c2.jpg", width: 1080 }] } },
+            { media_type: 1, image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/c3.jpg", width: 1080 }] } },
+          ],
+        }],
+      })),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(instaLink(`/p/${code}/`), "https://facebed.com", trace, { instagramCookie: SESSION_COOKIE });
+    expect(post.media.map((item) => item.url)).toEqual([
+      "https://scontent.cdninstagram.com/c1.jpg",
+      "https://scontent.cdninstagram.com/c2.jpg",
+      "https://scontent.cdninstagram.com/c3.jpg",
+    ]);
+    expect(post.completeness).toBe("complete");
+    expect(ogCalled).toEqual([1, 2]);
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual([
+      "instagram_share:false",
+      "instagram_direct:false",
+      "instagram_embed:false",
+      "toinstagram:false",
+      "oginstagram:true",
+      "instagramfix:false",
+      "instagram_session:true",
+    ]);
+  });
 });

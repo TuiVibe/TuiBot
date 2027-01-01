@@ -11,6 +11,17 @@ import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 const MAX_HTML_BYTES = 2_000_000;
 
 /**
+ * Message prefix of the error thrown when the direct page confirms a carousel
+ * but exposes only one of its slides (the efg tag says CAROUSEL_ITEM).
+ */
+export const INSTAGRAM_CAROUSEL_PREVIEW_MESSAGE = "Instagram direct preview exposes only one CAROUSEL_ITEM";
+
+/** True when the direct preview proved the post is a carousel without listing every slide. */
+export function isCarouselPreviewError(error: unknown): boolean {
+  return error instanceof OperationError && error.code === "no_media" && error.message.startsWith(INSTAGRAM_CAROUSEL_PREVIEW_MESSAGE);
+}
+
+/**
  * Direct public Instagram scraper for single-photo posts. Instagram's logged-out
  * page only exposes Open Graph metadata; the signed og:image URL carries an efg
  * tag that identifies whether the post is a single FEED photo or an item of a

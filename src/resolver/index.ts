@@ -3,7 +3,7 @@ import type { ResolvedPost, SourceLink } from "../types.ts";
 import { resolveFacebed } from "./facebed.ts";
 import { resolveFacebookDirect } from "./facebook-direct.ts";
 import { resolveFacebookSession } from "./facebook-session.ts";
-import { resolveInstagramDirect } from "./instagram-direct.ts";
+import { isCarouselPreviewError, resolveInstagramDirect } from "./instagram-direct.ts";
 import { resolveInstagramEmbed } from "./instagram-embed.ts";
 import { resolveInstagramfix } from "./instagramfix.ts";
 import { resolveToInstagram } from "./toinstagram.ts";
@@ -68,7 +68,7 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string, trace
     // The logged-in session is the very last resort: public resolvers keep
     // serving every public post without spending the operator's account quota.
     if (cookie) attempts.push({ name: "instagram_session", run: () => resolveInstagramSession(instagram, cookie) });
-    return resolveWithFallback(attempts, trace);
+    return resolveInstagramChain(attempts, trace);
   }
   if (link.provider === "threads") {
     const cookie = options.threadsCookie?.trim() || "";
@@ -217,6 +217,32 @@ async function resolveTwitterWithFallback(link: SourceLink, trace?: ResolverTrac
     ? [directError, ...serviceErrors]
     : serviceErrors;
   throw chooseError(candidates.length ? candidates : [directError]);
+}
+
+async function resolveInstagramChain(attempts: Resolver[], trace?: ResolverTrace): Promise<ResolvedPost> {
+  const errors: unknown[] = [];
+  // The direct preview's efg tag tells us the post is a carousel even when it
+  // only exposes its first slide. A one-slide preview from any later resolver
+  // must not end the chain while another resolver may still list every slide
+  // (the logged-in session resolver reads the full carousel_media).
+  let carousel = false;
+  let partial: ResolvedPost | null = null;
+  for (const attempt of attempts) {
+    try {
+      const post = await attempt.run();
+      trace?.push({ resolver: attempt.name, ok: true, mediaCount: post.media.length, completeness: post.completeness });
+      if (!carousel || post.media.length > 1) return post;
+      if (!partial) partial = post;
+    } catch (error) {
+      trace?.push(traceEntry(attempt.name, error));
+      errors.push(error);
+      if (isCarouselPreviewError(error)) carousel = true;
+    }
+  }
+  // Only a single slide could be fetched for a confirmed carousel: publish it
+  // and flag the result as truncated so the partial-album notice is shown.
+  if (partial) return { ...partial, completeness: "truncated" };
+  throw chooseError(errors);
 }
 
 async function resolveWithFallback(attempts: Resolver[], trace?: ResolverTrace): Promise<ResolvedPost> {
