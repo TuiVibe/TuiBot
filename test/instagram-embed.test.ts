@@ -124,6 +124,37 @@ describe("Instagram embed resolver", () => {
     await expect(resolveInstagramEmbed(instagramLink("/reel/STILLREEL/", "reel"))).rejects.toMatchObject({ code: "no_media" });
   });
 
+  it("flags a GraphSidecar whose payload lists one slide or fewer as truncated", async () => {
+    network.use(http.get("https://www.instagram.com/p/ONESIDE/embed/", () => HttpResponse.html(embedPage({
+      gql_data: {
+        shortcode_media: {
+          __typename: "GraphSidecar",
+          is_video: false,
+          owner: { username: "sidecar" },
+          display_url: `${CDN}/v/cover.jpg`,
+        },
+      },
+    }))));
+    const post = await resolveInstagramEmbed(instagramLink("/p/ONESIDE/"));
+    expect(post.media).toEqual([{ url: `${CDN}/v/cover.jpg`, kind: "image", sourceField: "instagram_photo" }]);
+    expect(post.completeness).toBe("truncated");
+  });
+
+  it("keeps a single GraphImage payload complete", async () => {
+    network.use(http.get("https://www.instagram.com/p/SINGLEOK/embed/", () => HttpResponse.html(embedPage({
+      gql_data: {
+        shortcode_media: {
+          __typename: "GraphImage",
+          is_video: false,
+          owner: { username: "solo" },
+          display_url: `${CDN}/v/solo.jpg`,
+        },
+      },
+    }))));
+    const post = await resolveInstagramEmbed(instagramLink("/p/SINGLEOK/"));
+    expect(post.completeness).toBe("complete");
+  });
+
   it("retries the alternate /embed/captioned/ path when the embed page is forbidden", async () => {
     network.use(
       http.get("https://www.instagram.com/p/CAPT/embed/", () => new HttpResponse(null, { status: 403 })),

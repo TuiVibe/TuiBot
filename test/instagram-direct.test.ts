@@ -141,4 +141,35 @@ describe("Direct Instagram scraper", () => {
       "instagramfix:false",
     ]);
   });
+
+  it("marks a single preview image as truncated when the direct page failed without confirming a single photo", async () => {
+    network.use(
+      // A login-shell page without Open Graph metadata: direct cannot tell single photo from carousel.
+      http.get("https://www.instagram.com/p/CAR5/", () => HttpResponse.html("<html><title>Instagram</title></html>")),
+      http.get("https://www.instagram.com/p/CAR5/embed/", () => new HttpResponse(null, { status: 404 })),
+      http.get("https://toinstagram.com/p/CAR5/", () => HttpResponse.redirect("https://www.instagram.com/p/CAR5/", 302)),
+      http.get("https://oginstagram.com/p/CAR5/", ({ request }) => {
+        const index = Number(new URL(request.url).searchParams.get("img_index"));
+        if (index !== 1) return new HttpResponse(null, { status: 404 });
+        return HttpResponse.html(
+          '<meta property="og:title" content="Nguyễn Phạm Tú Uyên (@uynbaby03)"><meta property="og:description" content="A carousel caption"><meta property="og:image" content="https://oginstagram.com/offload/CAR5/1?v=2">',
+        );
+      }),
+      http.get("https://instagramfix.com/p/CAR5/", () => new HttpResponse(null, { status: 403 })),
+      http.get("https://instagramfix.com/images/CAR5/1", () => new HttpResponse(null, { status: 404 })),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(link("/p/CAR5/"), "https://facebed.com", trace, {});
+    expect(post.media).toEqual([{ url: "https://oginstagram.com/offload/CAR5/1?v=2", kind: "image", sourceField: "instagram_photo" }]);
+    expect(post.author).toBe("Nguyễn Phạm Tú Uyên (@uynbaby03)");
+    expect(post.completeness).toBe("truncated");
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual([
+      "instagram_share:false",
+      "instagram_direct:false",
+      "instagram_embed:false",
+      "toinstagram:false",
+      "oginstagram:true",
+      "instagramfix:false",
+    ]);
+  });
 });

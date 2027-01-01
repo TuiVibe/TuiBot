@@ -130,17 +130,23 @@ describe("toinstagram (InstaFix) Instagram fallback", () => {
         ogCalled = true;
         return HttpResponse.html('<meta property="og:title" content="Alice (@alice)"><meta property="og:description" content="OG caption"><meta property="og:image" content="https://oginstagram.com/offload/ChainPost/1?v=2">');
       }),
+      http.get("https://instagramfix.com/p/ChainPost/", () => new HttpResponse(null, { status: 403 })),
+      http.get("https://instagramfix.com/images/ChainPost/1", () => new HttpResponse(null, { status: 404 })),
     );
     const trace: ResolverTrace = [];
     const post = await resolvePost(link("photo_post", "/p/ChainPost/"), "https://facebed.com", trace);
     expect(ogCalled).toBe(true);
     expect(post.media[0]).toMatchObject({ url: "https://oginstagram.com/offload/ChainPost/1?v=2", kind: "image" });
+    // Without a resolver that parsed the post payload itself, one image is
+    // treated as a possibly-partial carousel preview, never as complete.
+    expect(post.completeness).toBe("truncated");
     expect(trace.map((entry) => `${entry.resolver}:${entry.ok}:${entry.code ?? ""}`)).toEqual([
       "instagram_share:false:",
       "instagram_direct:false:no_media",
       "instagram_embed:false:no_media",
       "toinstagram:false:no_media",
       "oginstagram:true:",
+      "instagramfix:false:access_denied",
     ]);
   });
 });

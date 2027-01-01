@@ -385,4 +385,51 @@ describe("Instagram fallback chain with the session resolver", () => {
       "instagram_session:true",
     ]);
   });
+
+  it("ignores a one-image preview from a public fallback when the direct page did not confirm a single photo", async () => {
+    const code = "Carousel002";
+    network.use(
+      http.get(`https://www.instagram.com/p/${code}/`, () => HttpResponse.html("<html><title>Instagram</title></html>")),
+      http.get(`https://www.instagram.com/p/${code}/embed/`, () => new HttpResponse(null, { status: 404 })),
+      http.get(`https://toinstagram.com/p/${code}/`, () => HttpResponse.redirect(`https://www.instagram.com/p/${code}/`, 302)),
+      http.get(`https://oginstagram.com/p/${code}/`, ({ request }) => {
+        const index = Number(new URL(request.url).searchParams.get("img_index"));
+        if (index !== 1) return new HttpResponse(null, { status: 404 });
+        return HttpResponse.html(
+          '<meta property="og:title" content="Nguyễn Văn A (@carouseluser)"><meta property="og:description" content="Carousel caption"><meta property="og:image" content="https://oginstagram.com/offload/Carousel002/1?v=2">',
+        );
+      }),
+      http.get(`https://instagramfix.com/p/${code}/`, () => new HttpResponse(null, { status: 403 })),
+      http.get(`https://instagramfix.com/images/${code}/1`, () => new HttpResponse(null, { status: 404 })),
+      http.get("https://www.instagram.com/api/v1/media/2786499925173030198/info/", () => info({
+        items: [{
+          media_type: 8,
+          user: { username: "carouseluser" },
+          caption: { text: "Carousel caption" },
+          carousel_media: [
+            { media_type: 1, image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/c1.jpg", width: 1080 }] } },
+            { media_type: 1, image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/c2.jpg", width: 1080 }] } },
+            { media_type: 1, image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/c3.jpg", width: 1080 }] } },
+          ],
+        }],
+      })),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(instaLink(`/p/${code}/`), "https://facebed.com", trace, { instagramCookie: SESSION_COOKIE });
+    expect(post.media.map((item) => item.url)).toEqual([
+      "https://scontent.cdninstagram.com/c1.jpg",
+      "https://scontent.cdninstagram.com/c2.jpg",
+      "https://scontent.cdninstagram.com/c3.jpg",
+    ]);
+    expect(post.completeness).toBe("complete");
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual([
+      "instagram_share:false",
+      "instagram_direct:false",
+      "instagram_embed:false",
+      "toinstagram:false",
+      "oginstagram:true",
+      "instagramfix:false",
+      "instagram_session:true",
+    ]);
+  });
 });

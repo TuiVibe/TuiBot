@@ -12,6 +12,8 @@ const MAX_EMBED_BYTES = 2_500_000;
 
 interface EmbedPost {
   media: MediaCandidate[];
+  /** GraphQL node says this is a sidecar/carousel post (media_type 8 or sidecar children). */
+  isCarousel?: boolean;
   author?: string;
   description?: string;
 }
@@ -63,7 +65,9 @@ export async function resolveInstagramEmbed(link: SourceLink, timeoutMs = 20_000
     return {
       link,
       media: post.media,
-      completeness: "complete",
+      // A carousel whose payload listed one slide or fewer is not the whole
+      // post; the chain must keep looking for a resolver that lists it fully.
+      completeness: post.isCarousel && post.media.length <= 1 ? "truncated" : "complete",
       ...(post.author ? { author: post.author } : {}),
       ...(post.description ? { description: post.description } : {}),
     };
@@ -85,6 +89,7 @@ function extractEmbedPost(html: string): EmbedPost | null {
 export function parseShortcodeMediaNode(shortcodeMedia: JsonObject): EmbedPost {
   return {
     media: embedMedia(shortcodeMedia),
+    isCarousel: sidecarChildren(shortcodeMedia).length > 0 || shortcodeMedia.__typename === "GraphSidecar" || shortcodeMedia.media_type === 8,
     author: embedAuthor(shortcodeMedia),
     description: embedCaption(shortcodeMedia),
   };

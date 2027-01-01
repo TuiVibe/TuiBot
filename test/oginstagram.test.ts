@@ -85,6 +85,8 @@ describe("OGInstagram resolver", () => {
     expect(post.author).toBe("@fallback");
     expect(post.media).toHaveLength(1);
     expect(post.media[0]?.kind).toBe("image");
+    // Only a preview service answered: one image cannot be trusted as the whole post.
+    expect(post.completeness).toBe("truncated");
   });
 
   it("reports an unavailable post instead of sending media", async () => {

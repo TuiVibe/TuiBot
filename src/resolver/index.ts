@@ -3,7 +3,7 @@ import type { ResolvedPost, SourceLink } from "../types.ts";
 import { resolveFacebed } from "./facebed.ts";
 import { resolveFacebookDirect } from "./facebook-direct.ts";
 import { resolveFacebookSession } from "./facebook-session.ts";
-import { isCarouselPreviewError, resolveInstagramDirect } from "./instagram-direct.ts";
+import { resolveInstagramDirect } from "./instagram-direct.ts";
 import { resolveInstagramEmbed } from "./instagram-embed.ts";
 import { resolveInstagramfix } from "./instagramfix.ts";
 import { resolveToInstagram } from "./toinstagram.ts";
@@ -68,7 +68,7 @@ export async function resolvePost(link: SourceLink, facebedOrigin: string, trace
     // The logged-in session is the very last resort: public resolvers keep
     // serving every public post without spending the operator's account quota.
     if (cookie) attempts.push({ name: "instagram_session", run: () => resolveInstagramSession(instagram, cookie) });
-    return resolveInstagramChain(attempts, trace);
+    return resolveInstagramChain(attempts, trace, instagram.kind);
   }
   if (link.provider === "threads") {
     const cookie = options.threadsCookie?.trim() || "";
@@ -219,29 +219,35 @@ async function resolveTwitterWithFallback(link: SourceLink, trace?: ResolverTrac
   throw chooseError(candidates.length ? candidates : [directError]);
 }
 
-async function resolveInstagramChain(attempts: Resolver[], trace?: ResolverTrace): Promise<ResolvedPost> {
+async function resolveInstagramChain(attempts: Resolver[], trace: ResolverTrace | undefined, kind: SourceLink["kind"]): Promise<ResolvedPost> {
   const errors: unknown[] = [];
-  // The direct preview's efg tag tells us the post is a carousel even when it
-  // only exposes its first slide. A one-slide preview from any later resolver
-  // must not end the chain while another resolver may still list every slide
-  // (the logged-in session resolver reads the full carousel_media).
-  let carousel = false;
+  // Resolvers that parse the post payload itself can vouch for a single-item
+  // result (confirmed single FEED photo, shortcode_media without sidecar
+  // children, media API media_type 1). The third-party preview services only
+  // ever expose one image of a carousel (oginstagram always serves slide 1,
+  // InstaFix returns an empty response for later slides), so a one-media
+  // "complete" from them must never end the chain: the logged-in session
+  // resolver can still list the full carousel_media.
+  const authoritativeSingle = new Set(["instagram_direct", "instagram_embed", "instagram_session"]);
   let partial: ResolvedPost | null = null;
   for (const attempt of attempts) {
     try {
       const post = await attempt.run();
       trace?.push({ resolver: attempt.name, ok: true, mediaCount: post.media.length, completeness: post.completeness });
-      if (!carousel || post.media.length > 1) return post;
-      if (!partial) partial = post;
+      if (post.completeness === "complete") {
+        const singleProven = authoritativeSingle.has(attempt.name) || (kind === "reel" && post.media.every((item) => item.kind === "video"));
+        if (post.media.length > 1 || singleProven) return post;
+      }
+      if (!partial || post.media.length > partial.media.length) partial = post;
     } catch (error) {
       trace?.push(traceEntry(attempt.name, error));
       errors.push(error);
-      if (isCarouselPreviewError(error)) carousel = true;
     }
   }
-  // Only a single slide could be fetched for a confirmed carousel: publish it
-  // and flag the result as truncated so the partial-album notice is shown.
-  if (partial) return { ...partial, completeness: "truncated" };
+  // Only a single slide could be fetched for a post the payload proves is a
+  // carousel: publish it and flag the result as truncated so the partial-album
+  // notice is shown instead of pretending the post is complete.
+  if (partial) return partial.completeness === "truncated" ? partial : { ...partial, completeness: "truncated" };
   throw chooseError(errors);
 }
 

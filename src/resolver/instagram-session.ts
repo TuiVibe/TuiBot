@@ -31,6 +31,8 @@ const INSTAGRAM_NODE_MEDIA: NodeMediaOptions = {
 interface SessionSuccess {
   ok: true;
   media: MediaCandidate[];
+  /** "truncated" when the payload proved a carousel but listed one slide or fewer. */
+  completeness?: "complete" | "truncated";
   author?: string;
   description?: string;
 }
@@ -114,7 +116,7 @@ export async function resolveInstagramSession(
         failures.push({ attempt: attempt.attempt, detail: "response had no media", cookieRejected: false, retryable: false });
         continue;
       }
-      const truncated = result.media.length > MAX_MEDIA_PER_POST;
+      const truncated = result.media.length > MAX_MEDIA_PER_POST || result.completeness === "truncated";
       return {
         link,
         media: result.media.slice(0, MAX_MEDIA_PER_POST),
@@ -229,6 +231,7 @@ async function runAttempt(attempt: SessionAttempt, cookieHeader: string, timeout
     return {
       ok: true,
       media: parsed.media,
+      ...(parsed.isCarousel && parsed.media.length <= 1 ? { completeness: "truncated" as const } : {}),
       ...(parsed.author ? { author: parsed.author } : {}),
       ...(parsed.description ? { description: parsed.description } : {}),
     };
@@ -244,9 +247,11 @@ async function runAttempt(attempt: SessionAttempt, cookieHeader: string, timeout
   if (!item) return { attempt: attempt.attempt, detail: "no post data in response", cookieRejected: false, retryable: false };
   const author = sessionAuthor(item);
   const description = sessionDescription(item);
+  const media = collectNodeMedia(item, INSTAGRAM_NODE_MEDIA);
   return {
     ok: true,
-    media: collectNodeMedia(item, INSTAGRAM_NODE_MEDIA),
+    media,
+    ...(item.media_type === 8 && media.length <= 1 ? { completeness: "truncated" as const } : {}),
     ...(author ? { author } : {}),
     ...(description ? { description } : {}),
   };
@@ -261,6 +266,7 @@ function classifyHtml(attempt: string, raw: string): SessionSuccess | SessionFai
         return {
           ok: true,
           media: parsed.media,
+          ...(parsed.isCarousel && parsed.media.length <= 1 ? { completeness: "truncated" as const } : {}),
           ...(parsed.author ? { author: parsed.author } : {}),
           ...(parsed.description ? { description: parsed.description } : {}),
         };
