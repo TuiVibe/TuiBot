@@ -67,7 +67,12 @@ function buildForecast() {
   };
 }
 
-function handlers(options: { nominatim?: (request: Request) => Response; forecast?: (request: Request) => Response } = {}) {
+interface CapturedRequest {
+  url: string;
+  headers: { get(name: string): string | null };
+}
+
+function handlers(options: { nominatim?: (request: CapturedRequest) => Response; forecast?: (request: CapturedRequest) => Response } = {}) {
   const nominatim = options.nominatim ?? (() => HttpResponse.json(nominatimPayload()));
   const forecast = options.forecast ?? (() => HttpResponse.json(buildForecast()));
   return [
