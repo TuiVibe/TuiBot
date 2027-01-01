@@ -19,14 +19,14 @@ const POST_ID_IN_PAGE = /"post_id":"(\d+)"/g;
 const LOGIN_PATH = /^\/(?:login|checkpoint|signin)(?:\.php|\/|$)/i;
 const LOGIN_FORM_HTML = /<input[^>]*\btype="password"|<input[^>]*\bname="pass"/i;
 
-interface PhotoNode {
+export interface PhotoNode {
   id?: string;
   url: string;
   width?: number;
   height?: number;
 }
 
-interface AlbumInfo {
+export interface AlbumInfo {
   count: number;
   nodes: PhotoNode[];
   token: string | null;
@@ -676,4 +676,29 @@ function thumbnailDimensions(url: URL): { width: number; height: number } | null
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
+}
+
+/** Numeric post id from a Facebook URL (posts/permalink/photos/`?fbid=`); shared with the session album resolver. */
+export function facebookPostIdFromUrl(value: string): string | null {
+  return numericPostIdFromUrl(value);
+}
+
+/**
+ * Photo album of a Facebook post HTML page (public or logged-in), scoped to
+ * `postId` so embedded/related posts on the same page are ignored. Returns
+ * null when no album is exposed, or "unsupported" for non-photo albums.
+ *
+ * Facebook can report `all_subattachments.count` higher than the nodes a
+ * logged-out page lists (measured 2027-01-01 on a group album: count 6, three
+ * nodes, and `/media/set` also answered only three photos with
+ * `has_next_page: false`), so callers must compare `nodes.length` to `count`.
+ */
+export function extractFacebookAlbumFromHtml(html: string, postId: string | null): AlbumInfo | "unsupported" | null {
+  const scope: PostScope = { mainPostId: postId, hasPostMarkers: /"post_id":"\d+"/.test(html) };
+  return extractMainAlbum(html, scope);
+}
+
+/** Photos listed on a `/media/set/?set=pcb.<post>` page (MediaContainerMediaSet edges). */
+export function extractFacebookMediaSetPhotos(html: string): PhotoNode[] | null {
+  return extractMediaSetEdges(html);
 }

@@ -22,6 +22,7 @@ import { cleanCaptionText, cleanText } from "../lib/text.ts";
 import { OperationError, fetchWithBudget, readTextBounded } from "../lib/util.ts";
 import { validateFacebookMediaUrl } from "../sources/media-url.ts";
 import { sessionRequestHeaders } from "../sources/shared.ts";
+import { extractFacebookAlbumFromHtml, extractFacebookMediaSetPhotos, facebookPostIdFromUrl, type PhotoNode } from "./facebook-direct.ts";
 import type { MediaCandidate, ResolvedPost, SourceLink } from "../types.ts";
 
 const WEB_ORIGIN = "https://www.facebook.com";
@@ -201,6 +202,105 @@ function cookieRejected(detail: string): OperationError {
     "access_denied",
     false,
   );
+}
+
+/**
+ * Album completion with the operator's session cookie. A logged-out Facebook
+ * page can report `all_subattachments.count` larger than the photos it lists
+ * (measured 2027-01-01 on a group album: count 6, three photo nodes, and the
+ * public `/media/set/?set=pcb.<post>` page answered the same three with
+ * `has_next_page:false`). This resolver loads the logged-in post page and the
+ * logged-in media-set page and returns every photo the session exposes, in
+ * album order. The Facebook chain only calls it when the public resolvers came
+ * back truncated; the cookie travels only in the request header.
+ */
+export async function resolveFacebookSessionAlbum(
+  link: SourceLink,
+  cookieHeader: string,
+  timeoutMs = 20_000,
+): Promise<ResolvedPost> {
+  if (link.provider !== "facebook") {
+    throw new OperationError("Facebook session album resolver only handles Facebook links", "no_media", false);
+  }
+  if (link.kind !== "photo_post") {
+    throw new OperationError("Facebook session album resolver only handles photo posts", "no_media", false);
+  }
+  let canonical: URL;
+  try {
+    canonical = new URL(link.canonicalUrl);
+  } catch {
+    throw new OperationError("Facebook session album resolver got an invalid link", "no_media", false);
+  }
+  const postId = facebookPostIdFromUrl(link.canonicalUrl) ?? facebookPostIdFromUrl(link.originalUrl);
+  if (!postId) {
+    throw new OperationError("Facebook session album resolver could not read the post id from this link", "no_media", false);
+  }
+
+  let photos: PhotoNode[] = [];
+  let count: number | null = null;
+  let failure: FetchFailure | null = null;
+
+  const pageUrl = new URL(canonical.pathname, WEB_ORIGIN);
+  const page = await fetchStoryPage(pageUrl, cookieHeader, timeoutMs, "www-album");
+  if (page.ok) {
+    if (LOGIN_FORM_HTML.test(page.html)) throw cookieRejected("www-album: HTML login form");
+    const album = extractFacebookAlbumFromHtml(page.html, postId);
+    if (album && album !== "unsupported") {
+      count = album.count;
+      photos = album.nodes;
+    }
+  } else {
+    failure = page;
+  }
+
+  // The media-set page is the album listing; it can expose photos the post
+  // page only previews.
+  if (!photos.length || count === null || photos.length < count) {
+    const setUrl = new URL(`${WEB_ORIGIN}/media/set/?set=${encodeURIComponent(`pcb.${postId}`)}&type=1`);
+    const set = await fetchStoryPage(setUrl, cookieHeader, timeoutMs, "www-mediaset");
+    if (set.ok) {
+      if (LOGIN_FORM_HTML.test(set.html)) throw cookieRejected("www-mediaset: HTML login form");
+      const edges = extractFacebookMediaSetPhotos(set.html);
+      if (edges?.length && edges.length >= photos.length) {
+        photos = edges;
+        failure = null;
+      }
+    } else if (!photos.length) {
+      failure ??= set;
+    }
+  }
+
+  if (!photos.length) {
+    const detail = (failure ? failure.detail : "no album data in the logged-in pages").slice(0, MAX_DETAIL_CHARS);
+    if (failure?.cookieRejected) throw cookieRejected(detail);
+    if (failure?.retryable) {
+      throw new OperationError(`Facebook session album page is temporarily unavailable (${detail})`, "upstream_http_error", true);
+    }
+    throw new OperationError(`Facebook session album did not expose photos (${detail})`, "no_media", false);
+  }
+
+  const media: MediaCandidate[] = [];
+  const seen = new Set<string>();
+  for (const photo of photos) {
+    const url = safeFacebookMedia(photo.url);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    media.push({
+      url,
+      kind: "image",
+      sourceField: "facebook_photo",
+      ...(photo.width !== undefined ? { width: photo.width } : {}),
+      ...(photo.height !== undefined ? { height: photo.height } : {}),
+    });
+  }
+  if (!media.length) {
+    throw new OperationError("Facebook session album did not expose Facebook CDN photos", "no_media", false);
+  }
+  return {
+    link,
+    media,
+    completeness: count !== null && media.length < count ? "truncated" : "complete",
+  };
 }
 
 function safeUrl(value: string): URL | null {

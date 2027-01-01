@@ -2,7 +2,7 @@ import { OperationError } from "../lib/util.ts";
 import type { ResolvedPost, SourceLink } from "../types.ts";
 import { resolveFacebed } from "./facebed.ts";
 import { resolveFacebookDirect } from "./facebook-direct.ts";
-import { resolveFacebookSession } from "./facebook-session.ts";
+import { resolveFacebookSession, resolveFacebookSessionAlbum } from "./facebook-session.ts";
 import { resolveInstagramDirect } from "./instagram-direct.ts";
 import { resolveInstagramEmbed } from "./instagram-embed.ts";
 import { resolveInstagramfix } from "./instagramfix.ts";
@@ -134,22 +134,39 @@ async function resolveFacebookWithFallback(link: SourceLink, facebedOrigin: stri
     facebedError = error;
     trace?.push(traceEntry("facebed", error));
   }
-  if (facebed) {
-    if (!direct) return facebed;
-    if (facebed.media.length > direct.media.length) {
-      return {
-        ...facebed,
-        author: direct.author ?? facebed.author,
-        description: direct.description ?? facebed.description,
-      };
-    }
-    return {
-      ...direct,
-      author: direct.author ?? facebed.author,
-      description: direct.description ?? facebed.description,
-    };
+  let resolved: ResolvedPost | null = null;
+  if (facebed && direct) {
+    resolved = facebed.media.length > direct.media.length
+      ? { ...facebed, author: direct.author ?? facebed.author, description: direct.description ?? facebed.description }
+      : { ...direct, author: direct.author ?? facebed.author, description: direct.description ?? facebed.description };
+  } else {
+    resolved = facebed ?? direct ?? null;
   }
-  if (direct) return direct;
+  // A public album can be incomplete: Facebook reports a subattachment count
+  // larger than the photos it lists logged-out (measured: count 6, three
+  // photos, media/set has_next_page false). With FACEBOOK_COOKIE configured,
+  // ask the logged-in session for the remaining photos before publishing —
+  // and only then: complete public results never touch the cookie.
+  const albumTruncated = resolved !== null && (resolved.completeness === "truncated" || direct?.completeness === "truncated");
+  if (resolved && albumTruncated) {
+    const cookie = facebookCookie?.trim() || "";
+    if (cookie) {
+      try {
+        const session = await resolveFacebookSessionAlbum(link, cookie);
+        trace?.push({ resolver: "facebook_session", ok: true, mediaCount: session.media.length, completeness: session.completeness });
+        if (session.media.length > resolved.media.length) {
+          return {
+            ...session,
+            author: resolved.author ?? session.author,
+            description: resolved.description ?? session.description,
+          };
+        }
+      } catch (error) {
+        trace?.push(traceEntry("facebook_session", error));
+      }
+    }
+  }
+  if (resolved) return resolved;
   throw chooseError([directError, facebedError]);
 }
 

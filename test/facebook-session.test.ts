@@ -4,6 +4,7 @@ import {
   facebookStoryLocation,
   parseFacebookStoryHtml,
   resolveFacebookSession,
+  resolveFacebookSessionAlbum,
 } from "../src/resolver/facebook-session.ts";
 import { resolvePost } from "../src/resolver/index.ts";
 import type { ResolverTrace } from "../src/resolver/index.ts";
@@ -340,6 +341,213 @@ describe("Facebook story chain with the session resolver", () => {
     const link: SourceLink = { originalUrl: canonical, canonicalUrl: canonical, kind: "photo_post", provider: "facebook", position: 0 };
     const post = await resolvePost(link, "https://facebed.com", trace, { facebookCookie: STORY_COOKIE });
     expect(post.media.length).toBeGreaterThan(0);
+    expect(cookieSeen).toBe(false);
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual(["facebook_direct:true"]);
+  });
+});
+
+const GROUP_ID = "1192320988742427";
+const GROUP_POST_ID = "1851794829461703";
+const GROUP_POST_URL = `https://www.facebook.com/groups/${GROUP_ID}/posts/${GROUP_POST_ID}/`;
+const FACEBED_GROUP_URL = `https://facebed.com/groups/${GROUP_ID}/posts/${GROUP_POST_ID}/`;
+const MEDIA_SET_URL = `https://www.facebook.com/media/set/?set=pcb.${GROUP_POST_ID}&type=1`;
+const ALBUM_IDS = [
+  "1509840184619780", "1509840191286446", "1509840177953114",
+  "1509840200000001", "1509840200000002", "1509840200000003",
+];
+
+function albumPostPage(ids: string[], count: number, options: { postId?: string } = {}): string {
+  const postId = options.postId ?? GROUP_POST_ID;
+  const nodes = ids.map((id, index) => ({
+    deduplication_key: `k${index}`,
+    media: {
+      __typename: "Photo",
+      is_playable: false,
+      id,
+      image: { uri: `https://scontent.xx.fbcdn.net/v/album-thumb-${id}.jpg?oh=${index}`, width: 394, height: 590 },
+      viewer_image: { uri: `https://scontent.xx.fbcdn.net/v/album-${id}.jpg?oh=${index}`, width: 1366, height: 2048 },
+    },
+    url: `https://www.facebook.com/photo.php?fbid=${id}&set=gm.1851794832795036&type=3`,
+  }));
+  return [
+    `<meta property="og:title" content="Ur reels story | Post | Facebook">`,
+    `<meta property="og:description" content="Album caption">`,
+    `<meta property="og:image" content="https://scontent.xx.fbcdn.net/v/og-preview.jpg?oh=1">`,
+    `<script type="application/json" data-sjs>${JSON.stringify({
+      post_id: postId,
+      attachments: [{
+        styles: {
+          __typename: "StoryAttachmentAlbumStyleRenderer",
+          attachment: { mediaset_token: `pcb.${postId}`, all_subattachments: { count, nodes } },
+        },
+      }],
+    })}</script>`,
+  ].join("");
+}
+
+function mediaSetPage(ids: string[]): string {
+  const edges = ids.map((id, index) => ({
+    node: {
+      __typename: "Photo",
+      __isMedia: "Photo",
+      id,
+      image: { height: 960, width: 640, uri: `https://scontent.xx.fbcdn.net/v/set-${id}.jpg?oh=${index}` },
+    },
+  }));
+  return `<script type="application/json" data-sjs>${JSON.stringify({
+    data: { album: { __typename: "MediaContainerMediaSet", media: { edges, page_info: { has_next_page: false } } } },
+  })}</script>`;
+}
+
+function facebedAlbumPage(ids: string[]): string {
+  return [
+    `<meta property="og:title" content="Ur reels story | Post | Facebook">`,
+    ...ids.map((id, index) => `<meta property="og:image" content="https://scontent.xx.fbcdn.net/v/facebed-${id}.jpg?oh=${index}">`),
+  ].join("");
+}
+
+function albumLink(): SourceLink {
+  return { originalUrl: GROUP_POST_URL, canonicalUrl: GROUP_POST_URL, kind: "photo_post", provider: "facebook", position: 0 };
+}
+
+describe("Facebook album completion with the session cookie", () => {
+  it("reads every album photo from the logged-in post page and sends the cookie only in the header", async () => {
+    let sessionCookie: string | null = null;
+    let sessionUrl = "";
+    network.use(
+      http.get(GROUP_POST_URL, ({ request }) => {
+        sessionCookie = request.headers.get("cookie");
+        sessionUrl = request.url;
+        return HttpResponse.html(albumPostPage(ALBUM_IDS, 6));
+      }),
+    );
+    const post = await resolveFacebookSessionAlbum(albumLink(), STORY_COOKIE);
+    expect(sessionCookie).toBe(STORY_COOKIE);
+    expect(sessionUrl).toBe(GROUP_POST_URL);
+    expect(post.media.map((item) => item.url)).toEqual(ALBUM_IDS.map((id, index) => `https://scontent.xx.fbcdn.net/v/album-${id}.jpg?oh=${index}`));
+    expect(post.completeness).toBe("complete");
+  });
+
+  it("uses the logged-in media-set listing when the post page only previews three photos", async () => {
+    let setCookie: string | null = null;
+    let setUrl = "";
+    network.use(
+      http.get(GROUP_POST_URL, () => HttpResponse.html(albumPostPage(ALBUM_IDS.slice(0, 3), 6))),
+      http.get("https://www.facebook.com/media/set/", ({ request }) => {
+        setCookie = request.headers.get("cookie");
+        setUrl = request.url;
+        return HttpResponse.html(mediaSetPage(ALBUM_IDS));
+      }),
+    );
+    const post = await resolveFacebookSessionAlbum(albumLink(), STORY_COOKIE);
+    expect(setUrl).toBe(MEDIA_SET_URL);
+    expect(setCookie).toBe(STORY_COOKIE);
+    expect(post.media.map((item) => item.url)).toEqual(ALBUM_IDS.map((id, index) => `https://scontent.xx.fbcdn.net/v/set-${id}.jpg?oh=${index}`));
+    expect(post.completeness).toBe("complete");
+  });
+
+  it("reports truncated when the session still exposes fewer photos than the album count", async () => {
+    network.use(
+      http.get(GROUP_POST_URL, () => HttpResponse.html(albumPostPage(ALBUM_IDS.slice(0, 3), 6))),
+      http.get("https://www.facebook.com/media/set/", () => HttpResponse.html(mediaSetPage(ALBUM_IDS.slice(0, 3)))),
+    );
+    const post = await resolveFacebookSessionAlbum(albumLink(), STORY_COOKIE);
+    expect(post.media).toHaveLength(3);
+    expect(post.completeness).toBe("truncated");
+  });
+
+  it("reports a rejected cookie as access_denied mentioning FACEBOOK_COOKIE", async () => {
+    network.use(
+      http.get(GROUP_POST_URL, () => HttpResponse.redirect("https://www.facebook.com/login.php?next=%2Fgroups%2F", 302)),
+      http.get("https://www.facebook.com/media/set/", () => HttpResponse.redirect("https://www.facebook.com/login.php?next=%2Fmedia%2Fset%2F", 302)),
+    );
+    const error = await resolveFacebookSessionAlbum(albumLink(), STORY_COOKIE).catch((caught) => caught);
+    expect(error).toMatchObject({ code: "access_denied", retryable: false });
+    expect(error.message).toContain("FACEBOOK_COOKIE");
+  });
+
+  it("rejects non-photo links and links without a post id", async () => {
+    await expect(resolveFacebookSessionAlbum({ ...albumLink(), provider: "instagram" }, STORY_COOKIE))
+      .rejects.toMatchObject({ code: "no_media", retryable: false });
+    await expect(resolveFacebookSessionAlbum({ ...albumLink(), kind: "reel" }, STORY_COOKIE))
+      .rejects.toMatchObject({ code: "no_media", retryable: false });
+    const noId = "https://www.facebook.com/share/1DemoFbPost/";
+    await expect(resolveFacebookSessionAlbum({ originalUrl: noId, canonicalUrl: noId, kind: "photo_post", provider: "facebook", position: 0 }, STORY_COOKIE))
+      .rejects.toMatchObject({ code: "no_media", retryable: false });
+  });
+
+  it("replaces the truncated public album with the session's full album in the Facebook chain", async () => {
+    const postPageCookies: boolean[] = [];
+    const setCookies: boolean[] = [];
+    network.use(
+      http.get(GROUP_POST_URL, ({ request }) => {
+        postPageCookies.push(Boolean(request.headers.get("cookie")));
+        return HttpResponse.html(albumPostPage(ALBUM_IDS.slice(0, 3), 6));
+      }),
+      http.get("https://www.facebook.com/media/set/", ({ request }) => {
+        const withCookie = Boolean(request.headers.get("cookie"));
+        setCookies.push(withCookie);
+        // Logged-out media/set lists only the three public photos; the session sees all six.
+        return HttpResponse.html(mediaSetPage(withCookie ? ALBUM_IDS : ALBUM_IDS.slice(0, 3)));
+      }),
+      http.get(FACEBED_GROUP_URL, () => HttpResponse.html(facebedAlbumPage(ALBUM_IDS.slice(0, 3)))),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(albumLink(), "https://facebed.com", trace, { facebookCookie: STORY_COOKIE });
+    expect(post.media.map((item) => item.url)).toEqual(ALBUM_IDS.map((id, index) => `https://scontent.xx.fbcdn.net/v/set-${id}.jpg?oh=${index}`));
+    expect(post.completeness).toBe("complete");
+    expect(post.author).toBe("Ur reels story");
+    expect(post.description).toBe("Album caption");
+    // Only the session fetch carries the cookie: public direct first without it, then session with it.
+    expect(postPageCookies).toEqual([false, true]);
+    expect(setCookies).toEqual([false, true]);
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}:${entry.mediaCount ?? ""}`)).toEqual([
+      "facebook_direct:true:3",
+      "facebed:true:3",
+      "facebook_session:true:6",
+    ]);
+  });
+
+  it("keeps the public three-photo album (truncated) without a cookie and never calls the session", async () => {
+    let sessionSeen = false;
+    network.use(
+      http.get(GROUP_POST_URL, ({ request }) => {
+        if (request.headers.get("cookie")) sessionSeen = true;
+        return HttpResponse.html(albumPostPage(ALBUM_IDS.slice(0, 3), 6));
+      }),
+      http.get("https://www.facebook.com/media/set/", ({ request }) => {
+        if (request.headers.get("cookie")) sessionSeen = true;
+        return HttpResponse.html(mediaSetPage(ALBUM_IDS.slice(0, 3)));
+      }),
+      http.get(FACEBED_GROUP_URL, () => HttpResponse.html(facebedAlbumPage(ALBUM_IDS.slice(0, 3)))),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(albumLink(), "https://facebed.com", trace, {});
+    expect(post.media).toHaveLength(3);
+    expect(post.completeness).toBe("truncated");
+    expect(sessionSeen).toBe(false);
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual([
+      "facebook_direct:true",
+      "facebed:true",
+    ]);
+  });
+
+  it("does not touch the session cookie for a complete public album", async () => {
+    let cookieSeen = false;
+    network.use(
+      http.get(GROUP_POST_URL, ({ request }) => {
+        if (request.headers.get("cookie")) cookieSeen = true;
+        return HttpResponse.html(albumPostPage(ALBUM_IDS.slice(0, 3), 3));
+      }),
+      http.get("https://www.facebook.com/media/set/", ({ request }) => {
+        if (request.headers.get("cookie")) cookieSeen = true;
+        return HttpResponse.html(mediaSetPage(ALBUM_IDS.slice(0, 3)));
+      }),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(albumLink(), "https://facebed.com", trace, { facebookCookie: STORY_COOKIE });
+    expect(post.media).toHaveLength(3);
+    expect(post.completeness).toBe("complete");
     expect(cookieSeen).toBe(false);
     expect(trace.map((entry) => `${entry.resolver}:${entry.ok}`)).toEqual(["facebook_direct:true"]);
   });
