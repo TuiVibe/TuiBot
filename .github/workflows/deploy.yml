@@ -41,7 +41,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          npm test -- --reporter=default --reporter=github-actions 2>&1 | tee "${RUNNER_TEMP}/vitest.log"
+          # Only the default reporter: the github-actions reporter emits workflow commands
+          # straight from vitest, and a failing expectation containing emoji (UTF-16 surrogate
+          # pairs) crashed the runner process before it saved any log. Failure details are
+          # published by report-test-failure.mjs below, which escapes surrogates so the
+          # annotation text is always printable.
+          npm test -- --reporter=default 2>&1 | tee "${RUNNER_TEMP}/vitest.log"
       - name: Report runtime test errors as annotations
         if: failure()
         run: node scripts/ci/report-test-failure.mjs "${RUNNER_TEMP}/vitest.log"
