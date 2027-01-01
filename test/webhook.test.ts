@@ -449,6 +449,7 @@ describe("Gold price command /giavang", () => {
 
 describe("Coin price command /coin", () => {
   const sendMessageUrl = "https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage";
+  const editMessageUrl = "https://api.telegram.org/bottest-bot-token-not-a-real-token/editMessageText";
   const BINANCE_URL = `${BINANCE_TICKER_ORIGIN}/api/v3/ticker/price`;
   const VCB_XML = `<ExrateList>
   <DateTime>1/1/2027 8:51:43 AM</DateTime>
@@ -458,13 +459,15 @@ describe("Coin price command /coin", () => {
     BTCUSD: 49164.77, ETHUSD: 1587.58, TRXUSDT: 0.2864, SOLUSD: 59.54,
     BNBUSD: 462.3, LTCUSDT: 39.85, USDTUSD: 0.99901, USDCUSD: 1.00009,
   };
+  const PLACEHOLDER_ID = 950;
 
   beforeEach(() => {
     resetCoinCaches();
   });
 
-  function binanceOk() {
+  function binanceOk(onCall?: () => void) {
     return http.get(BINANCE_URL, ({ request }) => {
+      onCall?.();
       const symbol = new URL(request.url).searchParams.get("symbol") || "";
       const price = PRICES[symbol];
       return price === undefined
@@ -473,32 +476,66 @@ describe("Coin price command /coin", () => {
     });
   }
 
-  function vcbOk() {
-    return http.get(VIETCOMBANK_EXRATE_URL, () => HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } }));
+  function vcbOk(onCall?: () => void) {
+    return http.get(VIETCOMBANK_EXRATE_URL, () => {
+      onCall?.();
+      return HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } });
+    });
   }
 
-  it("replies to /coin in the same group topic with the English board (default) and never calls Vietcombank", async () => {
+  /** MSW handlers that record every Telegram sendMessage / editMessageText payload in order. */
+  function recordTelegram(options: { editFails?: boolean; events?: string[] } = {}) {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const sendMessage = http.post(sendMessageUrl, async ({ request }) => {
+      const payload = await request.json() as Record<string, any>;
+      calls.push({ method: "sendMessage", payload });
+      options.events?.push("sendMessage");
+      return HttpResponse.json({ ok: true, result: { message_id: PLACEHOLDER_ID } });
+    });
+    const editMessageText = http.post(editMessageUrl, async ({ request }) => {
+      const payload = await request.json() as Record<string, any>;
+      calls.push({ method: "editMessageText", payload });
+      options.events?.push("editMessageText");
+      if (options.editFails) {
+        return HttpResponse.json({ ok: false, error_code: 400, description: "Bad Request: message to edit not found" });
+      }
+      return HttpResponse.json({ ok: true, result: { message_id: payload.message_id, text: payload.text } });
+    });
+    return { calls, sendMessage, editMessageText };
+  }
+
+  const allHostsDown = () => new HttpResponse(null, { status: 500 });
+
+  it("posts a localized loading placeholder first and edits it into the English board (no Vietcombank call)", async () => {
     const update = groupUpdate(504_000, 89);
     update.message.text = "/coin";
-    let payload: Record<string, any> = {};
+    const events: string[] = [];
     let vcbCalled = false;
+    const telegram = recordTelegram({ events });
     network.use(
-      binanceOk(),
-      http.get(VIETCOMBANK_EXRATE_URL, () => { vcbCalled = true; return HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } }); }),
-      http.post(sendMessageUrl, async ({ request }) => {
-        payload = await request.json() as Record<string, any>;
-        return HttpResponse.json({ ok: true, result: { message_id: 910 } });
-      }),
+      binanceOk(() => events.push("ticker")),
+      vcbOk(() => { vcbCalled = true; }),
+      telegram.sendMessage,
+      telegram.editMessageText,
     );
     expect((await callWebhook(update)).status).toBe(200);
     expect(queuedMessages()).toHaveLength(0);
     expect(vcbCalled).toBe(false);
-    expect(payload).toMatchObject({
+    // The placeholder goes out before the tickers are fetched, the board replaces it at the end.
+    expect(events[0]).toBe("sendMessage");
+    expect(events).toContain("ticker");
+    expect(events[events.length - 1]).toBe("editMessageText");
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload).toMatchObject({
       chat_id: PRIVATE_CHAT_ID,
       message_thread_id: 89,
+      text: notice("en", "coin_loading"),
       reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
     });
-    const text = String(payload.text);
+    expect(telegram.calls[0]!.payload.text).toContain("Loading cryptocurrency prices");
+    const edited = telegram.calls[1]!.payload;
+    expect(edited).toMatchObject({ chat_id: PRIVATE_CHAT_ID, message_id: PLACEHOLDER_ID });
+    const text = String(edited.text);
     expect(text).toContain("🪙💹 CRYPTO PRICES TODAY 💹🪙");
     expect(text).toContain("🟠 Bitcoin (BTC)\n   💵 49,164.77 USD");
     expect(text).toContain("🔺 TRON (TRX)\n   💵 0.2864 USDT");
@@ -507,22 +544,23 @@ describe("Coin price command /coin", () => {
     expect(text).not.toContain("VND");
   });
 
-  it("renders the Vietnamese board with the Vietcombank USD → VND buy and sell rates when BOT_LANGUAGE=vi", async () => {
+  it("uses the Vietnamese placeholder and edits it into the Vietnamese board with Vietcombank when BOT_LANGUAGE=vi", async () => {
     const update = groupUpdate(504_001, 90);
     update.message.text = "/coin";
-    let payload: Record<string, any> = {};
+    const telegram = recordTelegram();
     const viCtx = createExecutionContext();
-    network.use(
-      binanceOk(),
-      vcbOk(),
-      http.post(sendMessageUrl, async ({ request }) => {
-        payload = await request.json() as Record<string, any>;
-        return HttpResponse.json({ ok: true, result: { message_id: 911 } });
-      }),
-    );
+    network.use(binanceOk(), vcbOk(), telegram.sendMessage, telegram.editMessageText);
     expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: "vi" }, viCtx)).status).toBe(200);
     await waitOnExecutionContext(viCtx);
-    const text = String(payload.text);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 90,
+      text: notice("vi", "coin_loading"),
+      reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(telegram.calls[0]!.payload.text).toBe("⏳ Đang tải giá tiền điện tử...");
+    const text = String(telegram.calls[1]!.payload.text);
     expect(text).toContain("🪙💹 GIÁ TIỀN ĐIỆN TỬ HÔM NAY 💹🪙");
     expect(text).toContain("🟠 Bitcoin (BTC)\n   💵 49.164,77 USD");
     expect(text).toContain("⚪ Litecoin (LTC)\n   💵 39,85 USDT");
@@ -530,61 +568,76 @@ describe("Coin price command /coin", () => {
     expect(text).toContain("   🟢 Mua vào: 25.790,00 đ");
     expect(text).toContain("   🔵 Chuyển khoản: 25.820,00 đ");
     expect(text).toContain("   🔴 Bán ra: 26.200,00 đ");
-    expect(payload.reply_parameters).toMatchObject({ message_id: update.message.message_id, allow_sending_without_reply: true });
     expect(queuedMessages()).toHaveLength(0);
   });
 
-  it("localizes the /coin failure reply with BOT_LANGUAGE and keeps the reply anchor", async () => {
+  it("replaces the placeholder with the localized failure text when every price source fails", async () => {
     const update = groupUpdate(504_002, 91);
     update.message.text = "/coin";
-    let payload: Record<string, any> = {};
+    const telegram = recordTelegram();
     network.use(
-      http.get(BINANCE_URL, () => new HttpResponse(null, { status: 500 })),
-      http.get(`${BINANCE_DATA_ORIGIN}/api/v3/ticker/price`, () => new HttpResponse(null, { status: 500 })),
-      http.get(`${BINANCE_US_ORIGIN}/api/v3/ticker/price`, () => new HttpResponse(null, { status: 500 })),
-      http.get(`${COINBASE_SPOT_ORIGIN}/v2/prices/:pair/spot`, () => new HttpResponse(null, { status: 500 })),
-      http.get(`${BITSTAMP_TICKER_ORIGIN}/api/v2/ticker/:pair/`, () => new HttpResponse(null, { status: 500 })),
-      http.get(VIETCOMBANK_EXRATE_URL, () => new HttpResponse(null, { status: 500 })),
-      http.get(VIETCOMBANK_WEB_API_URL, () => new HttpResponse(null, { status: 500 })),
-      http.post(sendMessageUrl, async ({ request }) => {
-        payload = await request.json() as Record<string, any>;
-        return HttpResponse.json({ ok: true, result: { message_id: 912 } });
-      }),
+      http.get(BINANCE_URL, allHostsDown),
+      http.get(`${BINANCE_DATA_ORIGIN}/api/v3/ticker/price`, allHostsDown),
+      http.get(`${BINANCE_US_ORIGIN}/api/v3/ticker/price`, allHostsDown),
+      http.get(`${COINBASE_SPOT_ORIGIN}/v2/prices/:pair/spot`, allHostsDown),
+      http.get(`${BITSTAMP_TICKER_ORIGIN}/api/v2/ticker/:pair/`, allHostsDown),
+      http.get(VIETCOMBANK_EXRATE_URL, allHostsDown),
+      http.get(VIETCOMBANK_WEB_API_URL, allHostsDown),
+      telegram.sendMessage,
+      telegram.editMessageText,
     );
     expect((await callWebhook(update)).status).toBe(200);
-    expect(payload.text).toBe(notice("en", "coin_error"));
-    expect(payload.text).toContain("cryptocurrency prices");
-    expect(payload.reply_parameters).toEqual({ message_id: update.message.message_id, allow_sending_without_reply: true });
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload.text).toBe(notice("en", "coin_loading"));
+    expect(telegram.calls[1]!.payload.text).toBe(notice("en", "coin_error"));
+    expect(telegram.calls[1]!.payload.text).toContain("cryptocurrency prices");
+    expect(telegram.calls[1]!.payload.message_id).toBe(PLACEHOLDER_ID);
+
     const viCtx = createExecutionContext();
     expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: "vi" }, viCtx)).status).toBe(200);
     await waitOnExecutionContext(viCtx);
-    expect(payload.text).toBe(notice("vi", "coin_error"));
-    expect(payload.text).toContain("giá tiền điện tử");
+    expect(telegram.calls).toHaveLength(4);
+    expect(telegram.calls[2]!.payload.text).toBe(notice("vi", "coin_loading"));
+    expect(telegram.calls[3]!.payload.text).toBe(notice("vi", "coin_error"));
+    expect(telegram.calls[3]!.payload.text).toContain("giá tiền điện tử");
     expect(queuedMessages()).toHaveLength(0);
   });
 
+  it("falls back to a fresh reply when the placeholder can no longer be edited", async () => {
+    const update = groupUpdate(504_007, 95);
+    update.message.text = "/coin";
+    const telegram = recordTelegram({ editFails: true });
+    network.use(binanceOk(), vcbOk(), telegram.sendMessage, telegram.editMessageText);
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText", "sendMessage"]);
+    expect(telegram.calls[0]!.payload.text).toBe(notice("en", "coin_loading"));
+    const finalReply = telegram.calls[2]!.payload;
+    expect(finalReply).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 95,
+      reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(String(finalReply.text)).toContain("🪙💹 CRYPTO PRICES TODAY 💹🪙");
+    expect(String(finalReply.text)).toContain("Bitcoin (BTC)");
+  });
+
   it("accepts the bot-mentioned command, answers any private user, and ignores other chats or mid-text mentions", async () => {
-    let payload: Record<string, any> = {};
+    const telegram = recordTelegram();
     const mentioned = groupUpdate(504_003, 92);
     mentioned.message.text = "  /coin@tuibot_lite_bot  ";
-    network.use(
-      binanceOk(),
-      vcbOk(),
-      http.post(sendMessageUrl, async ({ request }) => {
-        payload = await request.json() as Record<string, any>;
-        return HttpResponse.json({ ok: true, result: { message_id: 913 } });
-      }),
-    );
+    network.use(binanceOk(), vcbOk(), telegram.sendMessage, telegram.editMessageText);
     await callWebhook(mentioned);
-    expect(payload.reply_parameters).toMatchObject({ message_id: mentioned.message.message_id });
-    expect(payload.message_thread_id).toBe(92);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload.reply_parameters).toMatchObject({ message_id: mentioned.message.message_id });
+    expect(telegram.calls[0]!.payload.message_thread_id).toBe(92);
+    expect(String(telegram.calls[1]!.payload.text)).toContain("Bitcoin (BTC)");
 
     const privateUpdate = privateAdminUpdate(987_654_321, "/coin", 504_004);
-    payload = {};
     await callWebhook(privateUpdate);
-    expect(payload.chat_id).toBe("987654321");
-    expect(payload.reply_parameters).toMatchObject({ message_id: privateUpdate.message.message_id });
-    expect(String(payload.text)).toContain("Bitcoin (BTC)");
+    expect(telegram.calls).toHaveLength(4);
+    expect(telegram.calls[2]!.payload.chat_id).toBe("987654321");
+    expect(telegram.calls[2]!.payload.reply_parameters).toMatchObject({ message_id: privateUpdate.message.message_id });
+    expect(String(telegram.calls[3]!.payload.text)).toContain("Bitcoin (BTC)");
 
     let apiCalled = false;
     let sent = false;

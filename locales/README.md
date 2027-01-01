@@ -8,7 +8,9 @@ error notices, and the `/help` text.
 and is deliberately not part of these catalogs. `/coin` (the cryptocurrency
 board and its failure line) IS part of them: its labels are the `coin_*` keys
 — the English board never shows the USD → VND block, the Vietnamese board
-appends the Vietcombank rates (`coin_vnd_*`).
+appends the Vietcombank rates (`coin_vnd_*`). The `/coin` loading placeholder
+is `coin_loading` (English `⏳ Loading cryptocurrency prices...`, Vietnamese
+`⏳ Đang tải giá tiền điện tử...`) and follows the same language.
 
 - **English (`en.json`) is the default.** When the `BOT_LANGUAGE` secret is
   unset (or invalid), every notice is sent in English.

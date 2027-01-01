@@ -17,6 +17,7 @@
   "ai_thinking": "⏳ Đang suy nghĩ...",
   "ai_not_configured": "⚠️ AI chưa được cấu hình.",
   "ai_reply_failed": "❌ Không trả lời được. Vui lòng thử lại sau.",
+  "coin_loading": "⏳ Đang tải giá tiền điện tử...",
   "coin_title": "🪙💹 GIÁ TIỀN ĐIỆN TỬ HÔM NAY 💹🪙",
   "coin_updated": "🕒 {time} · {date} (UTC+7)",
   "coin_price": "   💵 {price} {unit}",

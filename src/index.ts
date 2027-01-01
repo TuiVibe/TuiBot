@@ -23,7 +23,7 @@ import { notice, type NoticeLanguage } from "./i18n/index.ts";
 import { telegramJson } from "./telegram/client.ts";
 import type { AiJob, Env, LinkJob, QueueJob, SourceLink } from "./types.ts";
 import type { TelegramMessage, TelegramUpdate } from "./links.ts";
-import { editTopicMessage, editTopicRichMessage, deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
+import { editTopicMessage, editTopicRichMessage, deleteTopicMessage, publishPost, sendLoadingPlaceholder, sendLoadingReply, sendSourceReply, sendTopicMessage } from "./telegram/publisher.ts";
 import { captionForPost, textPostMessage } from "./telegram/presentation.ts";
 import { sanitizeRichMarkdown, richMessageMarkdown } from "./ai/rich.ts";
 import { decodeCarrier, encodeCarrier, extractCarrier } from "./ai/chain.ts";
@@ -640,8 +640,16 @@ function scheduleCoinReply(env: Env, message: TelegramMessage, language: NoticeL
   else void task;
 }
 
-/** Reply to the command message (same topic) with the localized coin board; any user may invoke it. */
+/**
+ * Reply to the command message (same topic) with the localized coin board; any
+ * user may invoke it. A localized loading placeholder is posted first (like the
+ * media and AI placeholders) and then edited into the board — or the failure
+ * text — once the price APIs answer, so the command never looks ignored while
+ * the eight tickers and the exchange rate are being fetched.
+ */
 async function replyCoinPrices(env: Env, message: TelegramMessage, language: NoticeLanguage): Promise<void> {
+  const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+  const placeholderId = await sendLoadingReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, notice(language, "coin_loading"));
   let text: string;
   try {
     text = await fetchCoinMessage(language);
@@ -649,7 +657,14 @@ async function replyCoinPrices(env: Env, message: TelegramMessage, language: Not
     console.error("Coin price command failed", error instanceof OperationError ? error.code : safePublicError(error));
     text = notice(language, "coin_error");
   }
-  const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+  if (placeholderId !== undefined) {
+    try {
+      await editTopicMessage(env.TELEGRAM_BOT_TOKEN, topic.chatId, placeholderId, text);
+      return;
+    } catch {
+      // The placeholder could not be edited (deleted or too old): send a fresh reply.
+    }
+  }
   await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, text).catch(() => undefined);
 }
 

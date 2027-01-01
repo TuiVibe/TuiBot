@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runtimeConfig } from "../src/config.ts";
 import { DEFAULT_NOTICE_LANGUAGE, SUPPORTED_NOTICE_LANGUAGES, notice, noticeCatalog, noticePrefixes, parseNoticeLanguage } from "../src/i18n/index.ts";
+import { formatCoinMessage } from "../src/commands/coin.ts";
 import { downloadErrorText, limitationMessage, partialAlbumNotice } from "../src/telegram/client.ts";
 import { testEnv } from "./test-env.ts";
 
@@ -61,9 +62,23 @@ describe("Bot notice translations (locales/)", () => {
       notice("en", "download_failed"), notice("vi", "download_failed"),
       notice("en", "ai_thinking"), notice("vi", "ai_thinking"),
       notice("en", "ai_not_configured"), notice("en", "partial_album", { count: 2 }),
+      notice("en", "coin_loading"), notice("vi", "coin_loading"),
+      notice("en", "coin_error"), notice("vi", "coin_error"),
+      formatCoinMessage({
+        fetchedAt: Date.UTC(2027, 0, 1, 2, 5),
+        prices: [{ code: "BTC", name: "Bitcoin", emoji: "🟠", symbol: "BTCUSD", unit: "USD", price: 49164.77 }],
+        vnd: null,
+      }, "en"),
+      formatCoinMessage({
+        fetchedAt: Date.UTC(2027, 0, 1, 2, 5),
+        prices: [{ code: "BTC", name: "Bitcoin", emoji: "🟠", symbol: "BTCUSD", unit: "USD", price: 49164.77 }],
+        vnd: null,
+      }, "vi"),
     ]) {
       expect(prefixes.some((prefix) => text.toUpperCase().startsWith(prefix))).toBe(true);
     }
     expect(prefixes).toContain("⏳ THINKING...");
+    expect(notice("en", "coin_loading")).toBe("⏳ Loading cryptocurrency prices...");
+    expect(notice("vi", "coin_loading")).toBe("⏳ Đang tải giá tiền điện tử...");
   });
 });

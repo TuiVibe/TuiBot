@@ -17,6 +17,7 @@
   "ai_thinking": "⏳ Thinking...",
   "ai_not_configured": "⚠️ AI is not configured yet.",
   "ai_reply_failed": "❌ Couldn't answer. Please try again later.",
+  "coin_loading": "⏳ Loading cryptocurrency prices...",
   "coin_title": "🪙💹 CRYPTO PRICES TODAY 💹🪙",
   "coin_updated": "🕒 {time} · {date} (UTC+7)",
   "coin_price": "   💵 {price} {unit}",
