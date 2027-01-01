@@ -3,6 +3,7 @@
 TuiBot tải ảnh và video từ link công khai của **Facebook, Instagram, Threads, TikTok và Reddit** được gửi trong group/forum Telegram đã cho phép, rồi đăng lại media vào **đúng topic** và trả lời đúng tin nhắn chứa link. Hỗ trợ X/Twitter cũ qua FxEmbed vẫn còn như tính năng phụ.
 
 - **English:** [README.md](../README.md)
+- **Hướng dẫn lệnh & cách dùng (English · Tiếng Việt):** [commands.md](commands.md)
 - **Hiệu năng & quy tắc module:** [performance.md](performance.md), [AGENTS.md](../AGENTS.md)
 - **Checklist kiểm thử thật:** [acceptance.md](acceptance.md)
 
@@ -97,25 +98,9 @@ Link hỗ trợ: `/r/<sub>/comments/<id>/<slug>/` (bỏ query theo dõi `utm_*`,
 
 Link bài TikTok (`/@user/video/<id>`, `/@user/photo/<id>`, `/v/<id>.html`) tải qua FxTikTok (`tnktok.com`, ưu tiên), EmbedEZ (`tiktokez.com`, dự phòng), trang bài chính thức (`tiktok_page`: đọc `webapp.video-detail` từ `www.tiktok.com`; vì CDN TikTok đòi header `Referer` của TikTok mà Telegram không gửi, Worker tự tải video về kèm header đó rồi upload lên Telegram dạng multipart) và cuối cùng là tikwm (`www.tikwm.com/api`, fallback cuối). Link rút gọn (`vt.tiktok.com/<code>`, `vm.tiktok.com/<code>`, `/t/<code>`) chỉ là chuyển hướng: Worker đi theo header `Location` (không tải body) tới URL bài chuẩn trước khi resolve. Link rút gọn trỏ tới trang **âm thanh** TikTok (`/music/<id>` — trang “âm thanh gốc” khi chia sẻ từ app) hoặc trang cá nhân không phải bài đăng nên nhận câu báo lỗi như cũ; thẻ lỗi của EmbedEZ (“Couldn't load this post” / “Try again in a minute.”) và ảnh placeholder của EmbedEZ không bao giờ bị đăng thay media.
 
-### Ngôn ngữ thông báo của bot (tùy chọn)
+### Ngôn ngữ thông báo, lệnh và cách dùng (tùy chọn)
 
-Các thông báo cố định bot gửi — placeholder `⏳ Loading content...`, tin báo lỗi khi tải (kèm dòng lý do theo mã lỗi, ví dụ thông báo link TikTok là trang âm thanh), placeholder `⏳ Thinking...` của AI, thông báo AI chưa cấu hình/lỗi AI và `/help` — **mặc định là tiếng Anh**. (`/giavang` và dòng báo lỗi của nó luôn giữ tiếng Việt ở mọi ngôn ngữ; `/giaxang` và placeholder/dòng báo lỗi của nó cũng vậy; bảng `/coin` và tin báo lỗi của nó được dịch.) Đặt secret `BOT_LANGUAGE` = `vi` để chuyển toàn bộ sang tiếng Việt; giá trị không hỗ trợ sẽ quay về tiếng Anh (và giá trị sai làm bước validate deploy fail trước khi upload).
-
-Nội dung dịch nằm trong [`locales/`](locales/README.md): `en.json` (bản gốc), `vi.json`, và các ngôn ngữ thêm sau này. Muốn đóng góp bản dịch: sao `locales/en.json` thành `locales/<mã>.json`, dịch phần giá trị (giữ nguyên emoji, khoá và `{placeholder}`), khai báo trong `src/i18n/index.ts` và `SUPPORTED_NOTICE_LANGUAGES` trong `scripts/ci/lib.mjs` — test sẽ fail nếu thiếu khoá hoặc placeholder. Câu trả lời của AI không bị ảnh hưởng: model vẫn trả lời theo ngôn ngữ của người dùng.
-
-### /coin — giá tiền điện tử
-
-Gõ `/coin` trong group được allowlist hoặc chat riêng bất kỳ để xem bảng giá thiết kế giống `/giavang` cho **Bitcoin (BTC), Ethereum (ETH), TRON (TRX), Solana (SOL), BNB, Litecoin (LTC), Tether (USDT) và USD Coin (USDC)**. Giá lấy từ Binance `GET https://api.binance.com/api/v3/ticker/price?symbol=<SYMBOL>` (`BTCUSD`, `ETHUSD`, `SOLUSD`, `BNBUSD`, `USDTUSD`, `USDCUSD`). Binance.com không có cặp `TRXUSD` / `LTCUSD` (HTTP 400 `Invalid symbol`), nên hai coin này tự lùi sang `TRXUSDT` / `LTCUSDT`; dòng giá ghi đơn vị thực nhận và có dòng chú thích 1 USDT ≈ 1 USD. Egress của Cloudflare Worker bị Binance chặn theo khu vực (`api.binance.com` trả HTTP 451, `data-api.binance.vision` 403), nên cùng các mã đó được đọc từ **Binance US** (`api.binance.us`, có đủ 8 cặp `*USD`), và nếu mọi host Binance đều hỏng thì lần lượt lấy từ Coinbase spot (`api.coinbase.com/v2/prices/<CODE>-USD/spot`) rồi Bitstamp (`www.bitstamp.net/api/v2/ticker/<code>usd/`).
-
-Bảng giá có đa ngôn ngữ — nhãn, định dạng số và placeholder đang tải đều theo `BOT_LANGUAGE` (mặc định tiếng Anh, đặt `BOT_LANGUAGE=vi` để dùng tiếng Việt). `/coin` gửi placeholder theo ngôn ngữ trước (`⏳ Loading cryptocurrency prices...` / `⏳ Đang tải giá tiền điện tử...`) rồi sửa chính tin đó thành bảng giá — hoặc dòng báo lỗi — khi có giá. **Chỉ bảng tiếng Việt** mới hiển thị thêm tỉ giá USD → VND của Vietcombank (`https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx` trước, hoặc endpoint JSON của chính trang tỷ giá Vietcombank `https://www.vietcombank.com.vn/api/exchangerates?date=` khi host portal không truy cập được): mua vào (tiền mặt), chuyển khoản và bán ra, được cache 5 phút mỗi isolate vì feed yêu cầu gọi tối đa một lần mỗi 5 phút. Không cần cookie hay secret nào.
-
-### /weather — thời tiết theo thành phố
-
-Gõ `/weather <thành phố>` (ví dụ `/weather ho chi minh`, `/weather hồ chí minh`, `/weather Hà Nội`) trong group được allowlist hoặc chat riêng. Bot lấy toạ độ bằng **OpenStreetMap Nominatim** (`https://nominatim.openstreetmap.org/search?q=<thành phố>&format=json&limit=5`, kèm header `Accept-Language` theo `BOT_LANGUAGE` để tên địa điểm là tiếng Anh hoặc tiếng Việt) rồi đọc dự báo từ **Open-Meteo ECMWF** (`https://api.open-meteo.com/v1/ecmwf`, `timezone=auto`, 3 ngày). Bảng hiển thị giờ hiện tại, các giờ còn lại của hôm nay (tối đa 10 — ít hơn khi gần hết ngày) kèm emoji thời tiết, nhiệt độ và khả năng mưa từng giờ, rồi tới ngày mai và ngày mốt với hiện tượng, nhiệt độ thấp → cao và khả năng mưa. Tên hiện tượng theo `BOT_LANGUAGE`, và placeholder theo ngôn ngữ (`⏳ Loading weather...` / `⏳ Đang tải thời tiết...`) được sửa thành bảng hoặc tin báo lỗi/không tìm thấy thành phố khi API trả lời. `/weather` không kèm thành phố sẽ trả lời cách dùng. Không cần cookie hay secret nào.
-
-### /giaxang — giá xăng dầu Petrolimex
-
-Gõ `/giaxang` trong group được allowlist hoặc chat riêng để xem **bảng giá bán lẻ xăng dầu Petrolimex** (chỉ tiếng Việt, giống `/giavang`; placeholder `⏳ Đang tải giá xăng dầu...` được sửa thành bảng hoặc dòng báo lỗi). Giá lấy từ đúng nguồn mà menu **“Giá bán lẻ xăng dầu”** trên petrolimex.com.vn dùng: API VieApps portals `https://portals.petrolimex.com.vn/~apis/portals/cms.item/search?x-request=<base64url JSON filter>` (các dòng: Xăng E10 RON 95-V, E10 RON 95-III, E5 RON 92-II, DO 0,001S-V, DO 0,05S-II, Dầu hỏa 2-K; giá Vùng 1 và Vùng 2, đồng/lít) kèm thời gian cập nhật làm tròn như script của chính trang. Vì egress của Cloudflare Worker không tới được petrolimex.com.vn (cả portals. và www. đều timeout), lệnh tự lùi sang trang Petrolimex của **webgia.com** (`https://webgia.com/gia-xang-dau/petrolimex/` — cùng bảng giá Petrolimex, HTML thuần, truy cập được từ Cloudflare); sau một lần timeout mạng của Petrolimex thì dùng thẳng bản mirror trong 5 phút trước khi thử lại API chính thức. Không cần cookie hay secret nào.
+Ngôn ngữ thông báo (`BOT_LANGUAGE`) và **hướng dẫn đầy đủ mọi lệnh, cách dùng bot** — `/giavang`, `/giaxang`, `/coin`, `/weather`, `/help`, `/aiquote`, `/linkdebug`, chat AI, ngữ cảnh reply, vision, giới hạn và toàn bộ văn bản thông báo — nằm trong **[commands.md](commands.md)** (English · Tiếng Việt).
 
 ## Deploy bằng GitHub Actions
 

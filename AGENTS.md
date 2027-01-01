@@ -1,6 +1,6 @@
 # AGENTS.md — TuiBot coding rules
 
-TuiBot is a TypeScript Worker on **Cloudflare Workers Free + Queues** (no D1/KV). It reads public **Facebook, Instagram, Threads, TikTok and Reddit** links in allowlisted Telegram forum groups and publishes the media into the same topic (X/Twitter support via FxEmbed is an extra). Other docs: `README.md`, `docs/README.vi.md`, `docs/performance.md`, `docs/acceptance.md`.
+TuiBot is a TypeScript Worker on **Cloudflare Workers Free + Queues** (no D1/KV). It reads public **Facebook, Instagram, Threads, TikTok and Reddit** links in allowlisted Telegram forum groups and publishes the media into the same topic (X/Twitter support via FxEmbed is an extra). Other docs: `README.md`, `docs/README.vi.md`, `docs/commands.md` (commands & usage guide, English + Tiếng Việt), `docs/performance.md`, `docs/acceptance.md`.
 
 The rules below are mandatory when adding or changing code, so the code stays **fast, modular and free of duplicated logic**.
 
@@ -65,7 +65,7 @@ If a behavior will be used in ≥2 places: **move it into `lib/` (pure) or `sour
 2. Update `src/sources/media-url.ts` if there is a new CDN (exact hostname allowlist; never loosen hosts).
 3. Update `src/links.ts` to recognize/canonicalize the new URLs; do not duplicate host parsers.
 4. Wire it into the fallback chain in `src/resolver/index.ts` (primary resolver first, fallbacks after; never call providers in parallel).
-5. Add tests with mocked network; update README/README.vi if users see a change.
+5. Add tests with mocked network; update README/README.vi (setup) and docs/commands.md (commands, notices, usage) if users see a change.
 6. Do not copy third-party source code or require login-backed DOM/userscripts; only use public HTTP/embed protocols.
 
 ## 2. Mandatory performance rules
@@ -132,7 +132,7 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 - **GitHub Actions is the primary build/test/deploy environment**; do not rely on local build/test. Standard flow: commit → push `main` → the **Build and deploy production** workflow (`deploy.yml`) runs `validate` → approve/wait for `production`. Pull requests run `validate` only. The workflows are not restricted to an upstream repository: forks run `validate` and deploy with their own secrets (never add a `github.repository` guard back — Dependabot version updates are already off in forks by GitHub default).
 - You may use `gh run list`, `gh run view <id> --log`, `gh run watch <id>` and other `gh` CLI commands; never read/print/copy credentials.
 - Behavior changes need new/updated tests in `test/` (mocked network/Queue) or `test-ci/` (workflow rehearsals); never delete tests to hide failures.
-- After resolver/link fixes, verify real links through `diagnose.yml` when possible (test media is auto-deleted), and update `docs/acceptance.md`/README when behavior or configuration changes.
+- After resolver/link fixes, verify real links through `diagnose.yml` when possible (test media is auto-deleted), and update `docs/acceptance.md`/README/docs/commands.md when behavior or configuration changes.
 - Do not delete real Cloudflare/GitHub resources on your own, do not bypass the required reviewer on the `production` environment, and never commit or log secrets.
 - Never commit real deployment hostnames (the account's `*.workers.dev` origin), personal post/share links, chat/user IDs or tokens: tests and docs use neutral fixtures (`tui-bot.example.workers.dev`, `demo_*`), and CI masks the resolved Worker origin (`::add-mask::`) and redacts Wrangler output so Actions logs never echo it.
 
@@ -172,5 +172,5 @@ Core principle: **measure the real production path, cut useless subrequests/CPU,
 - [ ] `parseOpenGraph`/`runtimeConfig` are not called redundantly; no secret caching.
 - [ ] Telegram media send timeout stays 90 s + 1 attempt; text/edit/delete keep short timeouts.
 - [ ] Tests added for new behavior; no secrets/chat IDs/signed URLs leaked in logs.
-- [ ] README/README.vi/docs updated when configuration, secrets, user-visible behavior or fallbacks change.
+- [ ] README/README.vi (setup) and docs/commands.md (commands, usage, notices) plus other docs updated when configuration, secrets, user-visible behavior or fallbacks change.
 - [ ] Push to `main` and confirm Validate + production deploy are green using `gh` CLI.
