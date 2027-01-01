@@ -147,8 +147,9 @@ describe("Facebook story HTML parsing", () => {
 
   it("picks the first named owner object without being distracted by nameless viewer owner objects", () => {
     const html = [
-      '<script type="application/json">{"viewer":{"owner":{"__typename":"User","profile_picture":{"uri":"https://scontent.xx.fbcdn.net/v/avatar.jpg"},"id":"1"}}}</script>',
-      '<script type="application/json">{"story":{"owner":{"__typename":"User","id":"2","name":"Real Story Owner"}}}</script>',
+      // Several nameless viewer owner objects come first (as on a live story page).
+      '<script type="application/json">{"bucket":{"owner":{"__typename":"User","profile_picture":{"uri":"https://scontent.xx.fbcdn.net/v/avatar1.jpg"},"id":"1"}}}</script>',
+      '<script type="application/json">{"bucket":{"owner":{"__typename":"User","profile_picture":{"uri":"https://scontent.xx.fbcdn.net/v/avatar2.jpg"},"id":"2"}}}</script>',
       PHOTO_STORY_PAGE,
     ].join("");
     // The photo page's own owner comes last; nameless viewer objects must not stop the scan.
