@@ -427,4 +427,72 @@ describe("Text-only posts", () => {
     expect(text.endsWith(`\n\n🔗 ${url}`)).toBe(true);
     expect(text).toContain("...");
   });
+
+  it("publishes a text-only X/Twitter (note) tweet as one message with FxEmbed's full text", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const url = "https://x.com/demo_author/status/1800000000000000041";
+    const fullText = ("A long text-only tweet whose crawler preview is cut at 300 characters. "
+      + "The complete statement must be published through FxEmbed's text field. ").repeat(5).trim();
+    network.use(
+      http.get(url, () => HttpResponse.html([
+        '<meta property="og:title" content="Demo Author (@demo_author) on X">',
+        '<meta property="og:description" content="A long text-only tweet whose crawler preview is cut...">',
+        '<meta property="og:image" content="https://pbs.twimg.com/profile_images/1/demo_400x400.jpg">',
+      ].join(""))),
+      http.get("https://api.fxtwitter.com/2/status/1800000000000000041", () => HttpResponse.json({
+        code: 200,
+        status: { type: "status", text: fullText, author: { name: "Demo Author", screen_name: "demo_author" }, media: {}, is_note_tweet: true },
+      })),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendMessage`, async ({ request }) => {
+        calls.push({ method: "sendMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: { message_id: 1005 } });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendPhoto`, () => { throw new Error("No photo must be sent for a text-only tweet"); }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/deleteMessage`, async ({ request }) => {
+        calls.push({ method: "deleteMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: true });
+      }),
+    );
+
+    await processJob(testEnv, job({ links: [{ originalUrl: url, canonicalUrl: url, kind: "photo_post", provider: "twitter", position: 0 }] }));
+
+    expect(calls.map((call) => call.method)).toEqual(["sendMessage", "deleteMessage"]);
+    expect(calls[0]!.payload).toMatchObject({
+      chat_id: CHAT_ID,
+      message_thread_id: 42,
+      disable_web_page_preview: true,
+      reply_parameters: { message_id: 555, allow_sending_without_reply: true },
+      text: `👤 Demo Author\n\n📝 ${fullText}\n\n🔗 ${url}`,
+    });
+    expect(calls[1]!.payload).toEqual({ chat_id: CHAT_ID, message_id: 777 });
+  });
+
+  it("caps a very long text-only tweet at Telegram's 4096-character message limit and keeps the source link", async () => {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const url = "https://x.com/demo_author/status/1800000000000000042";
+    const huge = "T".repeat(5000);
+    network.use(
+      http.get(url, () => HttpResponse.html([
+        '<meta property="og:title" content="Demo Author (@demo_author) on X">',
+        '<meta property="og:description" content="Short preview">',
+        '<meta property="og:image" content="https://pbs.twimg.com/profile_images/1/demo_400x400.jpg">',
+      ].join(""))),
+      http.get("https://api.fxtwitter.com/2/status/1800000000000000042", () => HttpResponse.json({
+        code: 200,
+        status: { type: "status", text: huge, author: { name: "Demo Author", screen_name: "demo_author" }, media: {} },
+      })),
+      http.post(`https://api.telegram.org/bot${TOKEN}/sendMessage`, async ({ request }) => {
+        calls.push({ method: "sendMessage", payload: await request.json() as Record<string, any> });
+        return HttpResponse.json({ ok: true, result: { message_id: 1006 } });
+      }),
+      http.post(`https://api.telegram.org/bot${TOKEN}/deleteMessage`, () => HttpResponse.json({ ok: true, result: true })),
+    );
+
+    await processJob(testEnv, job({ links: [{ originalUrl: url, canonicalUrl: url, kind: "photo_post", provider: "twitter", position: 0 }] }));
+
+    const text = String(calls[0]!.payload.text);
+    expect(text.length).toBeLessThanOrEqual(4096);
+    expect(text.endsWith(`\n\n🔗 ${url}`)).toBe(true);
+    expect(text).toContain("...");
+  });
 });

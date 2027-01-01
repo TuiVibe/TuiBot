@@ -135,7 +135,14 @@ export async function resolveFxEmbed(
     add(mediaBlock.mosaic.url || mediaBlock.mosaic.formats?.jpeg || mediaBlock.mosaic.formats?.webp, "image");
   }
 
-  if (!media.length) throw new OperationError("FxEmbed did not expose public media for this post", "no_media", false);
+  if (!media.length) {
+    // Text-only post (no photo/video at all): publish the full post text as a
+    // Telegram message instead of failing, like Facebook and Threads text-only
+    // posts. FxEmbed exposes the complete text even for long ("note") tweets,
+    // where the crawler og:description is truncated at 300 characters.
+    if (!description) throw new OperationError("FxEmbed did not expose public media for this post", "no_media", false);
+    return { link, media, completeness: "complete", author, description };
+  }
   return { link, media, completeness: "complete", author, description };
 }
 

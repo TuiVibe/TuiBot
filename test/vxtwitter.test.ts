@@ -99,6 +99,22 @@ describe("vxTwitter fallback resolver", () => {
     await expect(resolveVxTwitter(link(ID))).rejects.toMatchObject({ code: "no_media" });
   });
 
+  it("never publishes link-preview card images or profile pictures as tweet media", async () => {
+    network.use(http.get(API, () => HttpResponse.json({
+      tweetID: ID,
+      text: "On",
+      user_name: "Demo Author",
+      user_screen_name: "demo_author",
+      hasMedia: true,
+      mediaURLs: ["https://pbs.twimg.com/card_img/2138668186308341760/DemoCard?format=jpg&name=800x419"],
+      media_extended: [
+        { type: "image", url: "https://pbs.twimg.com/card_img/2138668186308341760/DemoCard?format=jpg&name=800x419", size: { width: 800, height: 419 } },
+        { type: "image", url: "https://pbs.twimg.com/profile_images/1/demo_400x400.jpg", size: { width: 400, height: 400 } },
+      ],
+    })));
+    await expect(resolveVxTwitter(link(ID))).rejects.toMatchObject({ code: "no_media", retryable: false });
+  });
+
   it("maps unknown posts (HTML 200), mismatches and HTTP errors", async () => {
     network.use(http.get(API, () => new HttpResponse("<!DOCTYPE html><html><title>vxTwitter / fixvx</title></html>", { status: 200, headers: { "content-type": "text/html" } })));
     await expect(resolveVxTwitter(link(ID))).rejects.toMatchObject({ code: "no_media", retryable: false });

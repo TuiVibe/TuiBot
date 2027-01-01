@@ -126,6 +126,35 @@ describe("X/Twitter resolver chain", () => {
     expect(vxCalled).toBe(false);
   });
 
+  it("publishes a text-only tweet's full text through FxEmbed when the crawler page only exposes the profile picture", async () => {
+    const fullText = ("A long text-only (note) tweet that the crawler og:description truncates at 300 characters. "
+      + "The rest of the statement must survive because FxEmbed returns the complete text. ").repeat(5).trim();
+    const crawlerHtml = [
+      '<meta property="og:title" content="Demo Author (@demo_author) on X">',
+      '<meta property="og:description" content="A long text-only (note) tweet that the crawler og:description...">',
+      '<meta property="og:image" content="https://pbs.twimg.com/profile_images/1/demo_400x400.jpg">',
+      '<script>headMetadata:{isQuoteOrReply:!1,mediaPreviewImageUrl:void 0}</script>',
+    ].join("");
+    network.use(
+      http.get(`https://x.com/demo_author/status/${ID}`, () => HttpResponse.html(crawlerHtml)),
+      http.get(`https://api.fxtwitter.com/2/status/${ID}`, () => HttpResponse.json({
+        code: 200,
+        status: { type: "status", text: fullText, author: { name: "Demo Author", screen_name: "demo_author" }, media: {}, is_note_tweet: true },
+      })),
+      http.get(`https://api.vxtwitter.com/i/status/${ID}`, () => { throw new Error("vxTwitter must not be called after FxEmbed succeeds"); }),
+    );
+    const trace: ResolverTrace = [];
+    const post = await resolvePost(link(ID), "https://facebed.com", trace);
+    expect(post.media).toEqual([]);
+    expect(post.completeness).toBe("complete");
+    expect(post.author).toBe("Demo Author");
+    expect(post.description).toBe(fullText);
+    expect(trace.map((entry) => `${entry.resolver}:${entry.ok}:${entry.code ?? ""}`)).toEqual([
+      "twitter_direct:false:no_media",
+      "fxembed:true:",
+    ]);
+  });
+
   it("falls back to vxTwitter when the post is age-restricted and FxEmbed tombstones it", async () => {
     const videoUrl = "https://video.twimg.com/amplify_video/1234567890/vid/avc1/720x1280/demo.mp4";
     const ageHtml = [

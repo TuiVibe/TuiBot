@@ -151,14 +151,34 @@ describe("FxEmbed resolver", () => {
       .rejects.toMatchObject({ code: "access_denied", retryable: false });
   });
 
-  it("throws a no-media error for unavailable or media-less posts", async () => {
+  it("throws a no-media error for unavailable or truly empty posts", async () => {
     network.use(http.get("https://api.fxtwitter.com/2/status/111", () => HttpResponse.json({
       code: 200,
       status: { type: "tombstone", provider: "twitter", reason: "deleted", message: "Deleted" },
     })));
     await expect(resolveFxEmbed(link("user", "111"))).rejects.toMatchObject({ code: "no_media" });
 
-    network.use(http.get("https://api.fxtwitter.com/2/status/222", () => HttpResponse.json({ code: 200, status: { type: "status", text: "No media", author: { name: "User" }, media: {} } })));
+    network.use(http.get("https://api.fxtwitter.com/2/status/222", () => HttpResponse.json({ code: 200, status: { type: "status", text: "", author: { name: "User" }, media: {} } })));
     await expect(resolveFxEmbed(link("user", "222"))).rejects.toMatchObject({ code: "no_media" });
+  });
+
+  it("returns a text-only post with FxEmbed's full note-tweet text when there is no media", async () => {
+    const fullText = ("First paragraph of a long note tweet about a public statement.\n\n"
+      + "Second paragraph with the rest of the text that the crawler page cuts off. ").repeat(6).trim();
+    network.use(http.get("https://api.fxtwitter.com/2/status/333", () => HttpResponse.json({
+      code: 200,
+      status: {
+        type: "status",
+        text: fullText,
+        author: { name: "Demo Author", screen_name: "demo_author" },
+        media: {},
+        is_note_tweet: true,
+      },
+    })));
+    const post = await resolveFxEmbed(link("demo_author", "333"));
+    expect(post.media).toEqual([]);
+    expect(post.completeness).toBe("complete");
+    expect(post.author).toBe("Demo Author");
+    expect(post.description).toBe(fullText);
   });
 });

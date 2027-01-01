@@ -34,7 +34,10 @@ describe("Resolver and source quality policy", () => {
     expect(validateMediaUrl("tiktok", "https://v16m-default.tiktokcdn-us.com/video.mp4").hostname).toBe("v16m-default.tiktokcdn-us.com");
     expect(validateMediaUrl("tiktok", "https://proxy.embedez.com/advanced.mp4").hostname).toBe("proxy.embedez.com");
     expect(validateMediaUrl("twitter", "https://video.twimg.com/v/video.mp4").hostname).toBe("video.twimg.com");
+    expect(validateMediaUrl("twitter", "https://pbs.twimg.com/media/DemoPhoto.jpg?name=orig").hostname).toBe("pbs.twimg.com");
     expect(() => validateMediaUrl("twitter", "https://twimg.com.attacker.example/video.mp4")).toThrow();
+    expect(() => validateMediaUrl("twitter", "https://pbs.twimg.com/card_img/2138668186308341760/DemoCard?format=jpg&name=800x419")).toThrow();
+    expect(() => validateMediaUrl("twitter", "https://pbs.twimg.com/profile_images/1/demo_400x400.jpg")).toThrow();
     expect(() => validateMediaUrl("threads", "https://fzthreads.com.evil.example/m/ABC/0")).toThrow();
     expect(() => validateMediaUrl("threads", "https://static.cdninstagram.com/rsrc.php/yd/r/placeholder.webp")).toThrow();
     expect(() => validateMediaUrl("instagram", "https://static.cdninstagram.com/rsrc.php/v4/yb/x.js")).toThrow();

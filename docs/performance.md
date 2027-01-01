@@ -203,6 +203,11 @@ Instagram và CDN đôi lúc trả HTTP 429/5xx hoặc lỗi mạng. Trước đ
 - `src/resolver/tiktok-page.ts` trả candidate `kind: "video"` có `referer`; `media/probe.ts` gửi Referer khi probe (GET range) và giữ nguyên URL `aweme/v1/play` làm `sourceUrl`; `telegram/publisher.ts` `uploadVideo` tải 1 lần trong Worker (giới hạn 20 MiB = direct-URL limit, `MEDIA_DOWNLOAD_TIMEOUT_MS` 30 s) rồi `sendVideo` multipart (`FormData`: chat_id, message_thread_id, caption, reply_parameters JSON string, supports_streaming, video File) — 2 subrequest (download + upload) mỗi bài, chỉ khi FxTikTok và EmbedEZ đều thất bại.
 - Thứ tự chuỗi TikTok: `tiktok_short` → `fxtiktok` → `embedez` → `tiktok_page` → `tikwm` (tikwm bị giới hạn theo IP nên từ Cloudflare có thể trả `Free Api Limit`; vẫn giữ làm cuối).
 
+### 2.20 X/Twitter chỉ có chữ (note tweet)
+
+- Trang crawler x.com (UA `TelegramBot`) cắt `og:description` ở 300 ký tự và ảnh `og:image` chỉ là ảnh đại diện (`pbs.twimg.com/profile_images/...`) hoặc ảnh card liên kết (`pbs.twimg.com/card_img/...`) → `twitter-direct` không bao giờ trả bài chỉ chữ. FxEmbed trả `status.text` đầy đủ (kể cả note tweet dài, `is_note_tweet: true`) với `media: {}` → `fxembed.ts` trả `ResolvedPost` có `media: []` + description đầy đủ, `jobs/process.ts` đăng bằng `textPostMessage` (giới hạn 4096 ký tự của Telegram, giữ link nguồn) thay vì lỗi `no_media`.
+- vxTwitter có `text` bị cắt cụt với note tweet (đo thực tế: text chỉ còn "On") và báo ảnh card `card_img` là `media` → chỉ dùng vxTwitter cho media; `validateTwitterMediaUrl` từ chối `pbs.twimg.com/card_img/` và `/profile_images/` để không bao giờ đăng ảnh card/ảnh đại diện thay bài chữ. Không thêm subrequest nào: FxEmbed vốn đã nằm sau `twitter-direct` trong chuỗi.
+
 ## 3. Giới hạn mạng và Queue cần nhớ
 
 - Mỗi lời gọi resolver → fetch trang → (tuỳ nguồn) fetch trang phụ như `media/set`, trang carousel `?img_index=N`, trang `/m/<code>/<n>` `/images/<code>/<n>` có thể là nhiều subrequest tuần tự. Chỉ chạy các bước đó khi resolver chính thất bại/không đủ; không gọi song song mọi fallback (sẽ nhân đôi traffic tới dịch vụ công khai).

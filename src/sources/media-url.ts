@@ -68,7 +68,15 @@ export function validateTikTokMediaUrl(value: string): URL {
 }
 
 export function validateTwitterMediaUrl(value: string): URL {
-  return validateWith(value, TWITTER_SOURCES, "the Twitter CDN");
+  const url = validateWith(value, TWITTER_SOURCES, "the Twitter CDN");
+  // pbs.twimg.com also serves profile pictures and link-preview ("card") images,
+  // which are not post media. vxTwitter reports a card image as media for
+  // text-only tweets that embed a link; those must never be published as photos.
+  const host = normalizeHost(url.hostname);
+  if (host === "pbs.twimg.com" && (url.pathname.startsWith("/card_img/") || url.pathname.startsWith("/profile_images/"))) {
+    throw new OperationError("Media URL is a Twitter card or profile image, not post media", "invalid_media", false);
+  }
+  return url;
 }
 
 export function validateRedditMediaUrl(value: string): URL {
