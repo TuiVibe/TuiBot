@@ -65,6 +65,9 @@ console.log(JSON.stringify({
   probed: payload.probed ?? null,
   workerSend: payload.workerSend ?? null,
   egress: payload.egress ?? null,
+  instagramSession: payload.instagramSession ?? null,
+  threadsSession: payload.threadsSession ?? null,
+  facebookSession: payload.facebookSession ?? null,
 }, null, 2));
 
 // The Worker-side publish check exercises the exact production publisher from
