@@ -10,6 +10,11 @@ try {
 }
 // Do not print control sequences or execute workflow commands from test output.
 text = text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+// Astral characters (emoji such as 🚛 / 🪔 in a failing expectation) are UTF-16
+// surrogate pairs: a GitHub runner whose trace writer uses a legacy code page
+// throws EncoderFallbackException on them and crashes the job without saving
+// its log. Escape surrogates as ASCII \uXXXX so failure reports always print.
+text = text.replace(/[\uD800-\uDFFF]/g, (char) => `\\u${char.charCodeAt(0).toString(16).toUpperCase()}`);
 for (const name of ["CLOUDFLARE_API_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_ADMIN_ID", "ALLOWED_CHAT_IDS"]) {
   const value = process.env[name];
   if (value) text = text.replaceAll(value, `[redacted ${name}]`);
