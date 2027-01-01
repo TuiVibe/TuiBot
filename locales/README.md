@@ -12,6 +12,12 @@ appends the Vietcombank rates (`coin_vnd_*`). The `/coin` loading placeholder
 is `coin_loading` (English `⏳ Loading cryptocurrency prices...`, Vietnamese
 `⏳ Đang tải giá tiền điện tử...`) and follows the same language.
 
+`/weather` is part of the catalogs too: its loading placeholder
+(`weather_loading`), usage hint, failure and city-not-found lines, board labels
+(`weather_*`) and the WMO condition names (`weather_cond_*`, 16 categories
+used by `weatherCondition` in `src/commands/weather.ts`) are translated in every
+catalog.
+
 - **English (`en.json`) is the default.** When the `BOT_LANGUAGE` secret is
   unset (or invalid), every notice is sent in English.
 - **`vi.json` is Vietnamese.** Set the repository secret `BOT_LANGUAGE` to `vi`

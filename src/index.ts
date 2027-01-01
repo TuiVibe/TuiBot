@@ -1,5 +1,6 @@
 import { isAdmin, runtimeConfig, type RuntimeConfig } from "./config.ts";
 import { normalizeHost } from "./lib/host.ts";
+import { cleanText, clipChars } from "./lib/text.ts";
 import { perLinkMediaLimit } from "./lib/limits.ts";
 import { readTextBounded, verifySecret, safePublicError, OperationError } from "./lib/util.ts";
 import { PUBLIC_BOT_UA, TELEGRAM_BOT_UA } from "./lib/user-agent.ts";
@@ -7,6 +8,7 @@ import { parseTelegramCommand } from "./commands/command.ts";
 import { LINKDEBUG_COMMAND_NAME, linkDebugSummary } from "./commands/linkdebug.ts";
 import { fetchGoldPriceMessage, GOLD_COMMAND_NAME, GOLD_ERROR_TEXT } from "./commands/giavang.ts";
 import { COIN_COMMAND_NAME, fetchCoinMessage } from "./commands/coin.ts";
+import { WEATHER_COMMAND_NAME, WEATHER_MAX_QUERY_CHARS, fetchWeatherSnapshot, formatWeatherMessage } from "./commands/weather.ts";
 import { canonicalSocialUrl, extractSocialLinks, hasSocialUrl } from "./links.ts";
 import { processJob, reportJobFailure, capPostMedia } from "./jobs/process.ts";
 import { chatCompletion } from "./ai/ai-client.ts";
@@ -452,6 +454,7 @@ const EGRESS_PROBE_HOSTS = new Set([
   "api.binance.com", "data-api.binance.vision", "portal.vietcombank.com.vn", "www.vietcombank.com.vn",
   "api.binance.us", "api1.binance.com", "api.coingecko.com", "api.coinbase.com", "www.okx.com", "api.bybit.com",
   "api.kraken.com", "www.bitstamp.net", "open.er-api.com", "www.bidv.com.vn",
+  "nominatim.openstreetmap.org", "api.open-meteo.com",
 ]);
 
 async function probeEgress(input: unknown): Promise<Record<string, unknown>[]> {
@@ -515,6 +518,10 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
       scheduleCoinReply(env, message, config.noticeLanguage, ctx);
       return new Response("OK");
     }
+    if (command?.name === WEATHER_COMMAND_NAME) {
+      scheduleWeatherReply(env, message, command.args, config.noticeLanguage, ctx);
+      return new Response("OK");
+    }
     if (command && (command.name === "start" || command.name === "help")) {
       await adminCommand(env, message, command.name, config.adminUserId, config.noticeLanguage);
       return new Response("OK");
@@ -564,6 +571,10 @@ async function handleTelegram(request: Request, env: Env, ctx?: ExecutionContext
   }
   if (command?.name === COIN_COMMAND_NAME) {
     scheduleCoinReply(env, message, config.noticeLanguage, ctx);
+    return new Response("OK");
+  }
+  if (command?.name === WEATHER_COMMAND_NAME) {
+    scheduleWeatherReply(env, message, command.args, config.noticeLanguage, ctx);
     return new Response("OK");
   }
   const links = extractSocialLinks(message);
@@ -656,6 +667,51 @@ async function replyCoinPrices(env: Env, message: TelegramMessage, language: Not
   } catch (error) {
     console.error("Coin price command failed", error instanceof OperationError ? error.code : safePublicError(error));
     text = notice(language, "coin_error");
+  }
+  if (placeholderId !== undefined) {
+    try {
+      await editTopicMessage(env.TELEGRAM_BOT_TOKEN, topic.chatId, placeholderId, text);
+      return;
+    } catch {
+      // The placeholder could not be edited (deleted or too old): send a fresh reply.
+    }
+  }
+  await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, text).catch(() => undefined);
+}
+
+/** Run the /weather reply in the background so the webhook returns immediately. */
+function scheduleWeatherReply(env: Env, message: TelegramMessage, city: string, language: NoticeLanguage, ctx?: ExecutionContext): void {
+  const task = replyWeather(env, message, city, language).catch((error) => {
+    console.error("Weather reply failed", safePublicError(error));
+  });
+  if (ctx) ctx.waitUntil(task);
+  else void task;
+}
+
+/**
+ * Reply to `/weather <city>` (same topic, any member may invoke it). Without a
+ * city only the localized usage hint is sent; otherwise a localized loading
+ * placeholder is posted first and edited into the weather board — or the
+ * city-not-found / failure text — once Nominatim and Open-Meteo answer.
+ */
+async function replyWeather(env: Env, message: TelegramMessage, rawCity: string, language: NoticeLanguage): Promise<void> {
+  const topic = { chatId: String(message.chat.id), threadId: message.message_thread_id ?? null };
+  const city = clipChars(cleanText(rawCity), WEATHER_MAX_QUERY_CHARS);
+  if (!city) {
+    await sendSourceReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, notice(language, "weather_usage")).catch(() => undefined);
+    return;
+  }
+  const placeholderId = await sendLoadingReply(env.TELEGRAM_BOT_TOKEN, topic, message.message_id, notice(language, "weather_loading"));
+  let text: string;
+  try {
+    text = formatWeatherMessage(await fetchWeatherSnapshot(city, language), language);
+  } catch (error) {
+    if (error instanceof OperationError && error.code === "weather_city_not_found") {
+      text = notice(language, "weather_city_not_found", { city });
+    } else {
+      console.error("Weather command failed", error instanceof OperationError ? error.code : safePublicError(error));
+      text = notice(language, "weather_error");
+    }
   }
   if (placeholderId !== undefined) {
     try {

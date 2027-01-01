@@ -47,6 +47,8 @@ describe("Bot notice translations (locales/)", () => {
     expect(notice("en", "help_text")).toContain("/giavang");
     expect(notice("en", "help_text")).toContain("/coin");
     expect(notice("vi", "help_text")).toContain("/coin");
+    expect(notice("en", "help_text")).toContain("/weather");
+    expect(notice("vi", "help_text")).toContain("/weather");
     expect(notice("en", "help_text")).toContain("Reddit");
   });
 
@@ -64,6 +66,8 @@ describe("Bot notice translations (locales/)", () => {
       notice("en", "ai_not_configured"), notice("en", "partial_album", { count: 2 }),
       notice("en", "coin_loading"), notice("vi", "coin_loading"),
       notice("en", "coin_error"), notice("vi", "coin_error"),
+      notice("en", "weather_loading"), notice("vi", "weather_loading"),
+      notice("en", "weather_error"), notice("vi", "weather_error"),
       formatCoinMessage({
         fetchedAt: Date.UTC(2027, 0, 1, 2, 5),
         prices: [{ code: "BTC", name: "Bitcoin", emoji: "🟠", symbol: "BTCUSD", unit: "USD", price: 49164.77 }],
@@ -80,5 +84,7 @@ describe("Bot notice translations (locales/)", () => {
     expect(prefixes).toContain("⏳ THINKING...");
     expect(notice("en", "coin_loading")).toBe("⏳ Loading cryptocurrency prices...");
     expect(notice("vi", "coin_loading")).toBe("⏳ Đang tải giá tiền điện tử...");
+    expect(notice("en", "weather_loading")).toBe("⏳ Loading weather...");
+    expect(notice("vi", "weather_loading")).toBe("⏳ Đang tải thời tiết...");
   });
 });

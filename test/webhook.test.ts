@@ -7,6 +7,7 @@ import { testEnv, queuedMessages, queuedAiJobs, IncomingRequest, resetQueueMock 
 import { PRIVATE_CHAT_ID, groupUpdate, privateAdminUpdate } from "./fixtures.ts";
 import { GOLD_API_URL, GOLD_ERROR_TEXT } from "../src/commands/giavang.ts";
 import { BINANCE_DATA_ORIGIN, BINANCE_TICKER_ORIGIN, BINANCE_US_ORIGIN, BITSTAMP_TICKER_ORIGIN, COINBASE_SPOT_ORIGIN, VIETCOMBANK_EXRATE_URL, VIETCOMBANK_WEB_API_URL, resetCoinCaches } from "../src/commands/coin.ts";
+import { NOMINATIM_SEARCH_URL, OPEN_METEO_ECMWF_URL } from "../src/commands/weather.ts";
 import { notice } from "../src/i18n/index.ts";
 import { decodeCarrier, encodeCarrier, extractCarrier } from "../src/ai/chain.ts";
 import type { Env } from "../src/types.ts";
@@ -652,6 +653,264 @@ describe("Coin price command /coin", () => {
     await callWebhook(outside);
     const midText = groupUpdate(504_006, 94);
     midText.message.text = "xem /coin hom nay khong";
+    await callWebhook(midText);
+    expect(apiCalled).toBe(false);
+    expect(sent).toBe(false);
+    expect(queuedMessages()).toHaveLength(0);
+  });
+});
+
+describe("Weather command /weather", () => {
+  const sendMessageUrl = "https://api.telegram.org/bottest-bot-token-not-a-real-token/sendMessage";
+  const editMessageUrl = "https://api.telegram.org/bottest-bot-token-not-a-real-token/editMessageText";
+  const PLACEHOLDER_ID = 960;
+  const NOMINATIM_RESULT = [{
+    place_id: 1,
+    lat: "10.7737261",
+    lon: "106.7166008",
+    display_name: "Thành phố Hồ Chí Minh, Việt Nam",
+    name: "Thành phố Hồ Chí Minh",
+  }];
+
+  /** Forecast covering the current UTC day plus two more days, so the board always has hours and days to show. */
+  function forecastAroundNow(now = Date.now(), offsetSeconds = 0) {
+    const local = new Date(now + offsetSeconds * 1000);
+    const dates = [0, 1, 2].map((add) => {
+      const day = new Date(local.getTime() + add * 86_400_000);
+      return `${day.getUTCFullYear()}-${String(day.getUTCMonth() + 1).padStart(2, "0")}-${String(day.getUTCDate()).padStart(2, "0")}`;
+    });
+    const time: string[] = [];
+    const temperature_2m: number[] = [];
+    const weather_code: number[] = [];
+    const precipitation_probability: number[] = [];
+    for (const date of dates) {
+      for (let hour = 0; hour < 24; hour++) {
+        time.push(`${date}T${String(hour).padStart(2, "0")}:00`);
+        temperature_2m.push(25 + hour / 4);
+        weather_code.push(2);
+        precipitation_probability.push(10);
+      }
+    }
+    return {
+      utc_offset_seconds: offsetSeconds,
+      timezone: "UTC",
+      hourly: { time, temperature_2m, weather_code, precipitation_probability },
+      daily: {
+        time: dates,
+        weather_code: [2, 1, 61],
+        temperature_2m_max: [31, 32, 30],
+        temperature_2m_min: [24, 23, 22],
+        precipitation_probability_max: [10, 20, 80],
+      },
+    };
+  }
+
+  function nominatimOk(onCall?: (url: string) => void) {
+    return http.get(NOMINATIM_SEARCH_URL, ({ request }) => {
+      onCall?.(request.url);
+      return HttpResponse.json(NOMINATIM_RESULT);
+    });
+  }
+
+  function forecastOk(onCall?: () => void) {
+    return http.get(OPEN_METEO_ECMWF_URL, () => {
+      onCall?.();
+      return HttpResponse.json(forecastAroundNow());
+    });
+  }
+
+  function recordTelegram(options: { events?: string[] } = {}) {
+    const calls: { method: string; payload: Record<string, any> }[] = [];
+    const sendMessage = http.post(sendMessageUrl, async ({ request }) => {
+      const payload = await request.json() as Record<string, any>;
+      calls.push({ method: "sendMessage", payload });
+      options.events?.push("sendMessage");
+      return HttpResponse.json({ ok: true, result: { message_id: PLACEHOLDER_ID } });
+    });
+    const editMessageText = http.post(editMessageUrl, async ({ request }) => {
+      const payload = await request.json() as Record<string, any>;
+      calls.push({ method: "editMessageText", payload });
+      options.events?.push("editMessageText");
+      return HttpResponse.json({ ok: true, result: { message_id: payload.message_id, text: payload.text } });
+    });
+    return { calls, sendMessage, editMessageText };
+  }
+
+  it("geocodes the city, posts the English placeholder and edits it into the weather board", async () => {
+    const update = groupUpdate(505_000, 89);
+    update.message.text = "/weather ho chi minh";
+    const events: string[] = [];
+    let nominatimUrl = "";
+    const telegram = recordTelegram({ events });
+    network.use(
+      nominatimOk((url) => { nominatimUrl = url; events.push("nominatim"); }),
+      forecastOk(() => events.push("forecast")),
+      telegram.sendMessage,
+      telegram.editMessageText,
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(queuedMessages()).toHaveLength(0);
+    expect(nominatimUrl).toContain("q=ho+chi+minh");
+    expect(nominatimUrl).toContain("format=json");
+    expect(nominatimUrl).toContain("limit=5");
+    // Placeholder first, then the APIs, then the edited board.
+    expect(events).toEqual(["sendMessage", "nominatim", "forecast", "editMessageText"]);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 89,
+      text: notice("en", "weather_loading"),
+      reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(telegram.calls[0]!.payload.text).toBe("⏳ Loading weather...");
+    expect(telegram.calls[1]!.payload).toMatchObject({ chat_id: PRIVATE_CHAT_ID, message_id: PLACEHOLDER_ID });
+    const board = String(telegram.calls[1]!.payload.text);
+    expect(board).toContain("🌦️ WEATHER\n📍 10.77°N · 106.72°E · 🕒");
+    expect(board).toContain("(local time)");
+    expect(board).toContain("📌 Thành phố Hồ Chí Minh, Việt Nam");
+    expect(board).toContain("🌡️ Now: ⛅");
+    expect(board).toContain("⏰ Next hours");
+    expect(board).toContain("🌅 Tomorrow (");
+    expect(board).toContain("🌇 Day after tomorrow (");
+    expect(board).toContain("💧");
+    expect(board).toMatch(/🕛|🕐|🕑|🕒|🕓|🕔|🕕|🕖|🕗|🕘|🕙|🕚/);
+  });
+
+  it("uses the Vietnamese placeholder and board when BOT_LANGUAGE=vi", async () => {
+    const update = groupUpdate(505_001, 90);
+    update.message.text = "/weather hồ chí minh";
+    let nominatimUrl = "";
+    const telegram = recordTelegram();
+    const viCtx = createExecutionContext();
+    network.use(
+      nominatimOk((url) => { nominatimUrl = url; }),
+      forecastOk(),
+      telegram.sendMessage,
+      telegram.editMessageText,
+    );
+    expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: "vi" }, viCtx)).status).toBe(200);
+    await waitOnExecutionContext(viCtx);
+    expect(nominatimUrl).toContain("q=h%E1%BB%93+ch%C3%AD+minh");
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload.text).toBe("⏳ Đang tải thời tiết...");
+    const board = String(telegram.calls[1]!.payload.text);
+    expect(board).toContain("🌦️ THỜI TIẾT\n📍 10.77°N · 106.72°E · 🕒");
+    expect(board).toContain("(giờ địa phương)");
+    expect(board).toContain("📌 Thành phố Hồ Chí Minh, Việt Nam");
+    expect(board).toContain("🌡️ Bây giờ: ⛅");
+    expect(board).toContain("⏰ Các giờ tới");
+    expect(board).toContain("🌅 Ngày mai (");
+    expect(board).toContain("🌇 Ngày mốt (");
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("replies with the localized usage hint (no placeholder, no API call) when the city is missing", async () => {
+    const update = groupUpdate(505_002, 91);
+    update.message.text = "/weather";
+    const telegram = recordTelegram();
+    let apiCalled = false;
+    network.use(
+      http.get(NOMINATIM_SEARCH_URL, () => { apiCalled = true; return HttpResponse.json(NOMINATIM_RESULT); }),
+      http.get(OPEN_METEO_ECMWF_URL, () => { apiCalled = true; return HttpResponse.json(forecastAroundNow()); }),
+      telegram.sendMessage,
+      telegram.editMessageText,
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(apiCalled).toBe(false);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage"]);
+    expect(telegram.calls[0]!.payload).toMatchObject({
+      chat_id: PRIVATE_CHAT_ID,
+      message_thread_id: 91,
+      text: notice("en", "weather_usage"),
+      reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+    });
+    expect(telegram.calls[0]!.payload.text).toContain("/weather");
+
+    const viCtx = createExecutionContext();
+    expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: "vi" }, viCtx)).status).toBe(200);
+    await waitOnExecutionContext(viCtx);
+    expect(telegram.calls[1]!.payload.text).toBe(notice("vi", "weather_usage"));
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("edits the placeholder into the localized city-not-found message", async () => {
+    const update = groupUpdate(505_003, 92);
+    update.message.text = "/weather zzzznowhere";
+    const telegram = recordTelegram();
+    let forecastCalled = false;
+    network.use(
+      http.get(NOMINATIM_SEARCH_URL, () => HttpResponse.json([])),
+      http.get(OPEN_METEO_ECMWF_URL, () => { forecastCalled = true; return HttpResponse.json(forecastAroundNow()); }),
+      telegram.sendMessage,
+      telegram.editMessageText,
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(forecastCalled).toBe(false);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload.text).toBe(notice("en", "weather_loading"));
+    expect(telegram.calls[1]!.payload.text).toBe(notice("en", "weather_city_not_found", { city: "zzzznowhere" }));
+    expect(telegram.calls[1]!.payload.text).toContain("zzzznowhere");
+
+    const viCtx = createExecutionContext();
+    expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: "vi" }, viCtx)).status).toBe(200);
+    await waitOnExecutionContext(viCtx);
+    expect(telegram.calls[3]!.payload.text).toBe(notice("vi", "weather_city_not_found", { city: "zzzznowhere" }));
+    expect(telegram.calls[3]!.payload.text).toContain("Không tìm thấy địa điểm");
+  });
+
+  it("edits the placeholder into the localized failure text when the forecast API fails", async () => {
+    const update = groupUpdate(505_004, 93);
+    update.message.text = "/weather Hanoi";
+    const telegram = recordTelegram();
+    network.use(
+      nominatimOk(),
+      http.get(OPEN_METEO_ECMWF_URL, () => new HttpResponse(null, { status: 500 })),
+      telegram.sendMessage,
+      telegram.editMessageText,
+    );
+    expect((await callWebhook(update)).status).toBe(200);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[1]!.payload.text).toBe(notice("en", "weather_error"));
+
+    const viCtx = createExecutionContext();
+    expect((await worker.fetch!(request(update), { ...testEnv, BOT_LANGUAGE: "vi" }, viCtx)).status).toBe(200);
+    await waitOnExecutionContext(viCtx);
+    expect(telegram.calls[3]!.payload.text).toBe(notice("vi", "weather_error"));
+    expect(telegram.calls[3]!.payload.text).toContain("Không lấy được thời tiết");
+    expect(queuedMessages()).toHaveLength(0);
+  });
+
+  it("answers private chats, accepts the bot-mentioned command, and ignores other chats or mid-text mentions", async () => {
+    const telegram = recordTelegram();
+    const mentioned = groupUpdate(505_005, 94);
+    mentioned.message.text = "  /weather@tuibot_lite_bot Da Nang  ";
+    network.use(nominatimOk(), forecastOk(), telegram.sendMessage, telegram.editMessageText);
+    await callWebhook(mentioned);
+    expect(telegram.calls.map((call) => call.method)).toEqual(["sendMessage", "editMessageText"]);
+    expect(telegram.calls[0]!.payload.reply_parameters).toMatchObject({ message_id: mentioned.message.message_id });
+    expect(telegram.calls[0]!.payload.message_thread_id).toBe(94);
+    expect(String(telegram.calls[1]!.payload.text)).toContain("Thành phố Hồ Chí Minh, Việt Nam");
+
+    const privateUpdate = privateAdminUpdate(987_654_321, "/weather Hue", 505_006);
+    await callWebhook(privateUpdate);
+    expect(telegram.calls).toHaveLength(4);
+    expect(telegram.calls[2]!.payload.chat_id).toBe("987654321");
+    expect(telegram.calls[2]!.payload.reply_parameters).toMatchObject({ message_id: privateUpdate.message.message_id });
+    expect(String(telegram.calls[3]!.payload.text)).toContain("Thành phố Hồ Chí Minh, Việt Nam");
+
+    let apiCalled = false;
+    let sent = false;
+    network.resetHandlers();
+    network.use(
+      http.get(NOMINATIM_SEARCH_URL, () => { apiCalled = true; return HttpResponse.json(NOMINATIM_RESULT); }),
+      http.post(sendMessageUrl, () => { sent = true; return HttpResponse.json({ ok: true, result: { message_id: 1 } }); }),
+    );
+    const outside = groupUpdate(505_007, 95);
+    outside.message.chat.id = -1009999999999;
+    outside.message.text = "/weather Hanoi";
+    await callWebhook(outside);
+    const midText = groupUpdate(505_008, 96);
+    midText.message.text = "xem /weather hom nay khong";
     await callWebhook(midText);
     expect(apiCalled).toBe(false);
     expect(sent).toBe(false);
