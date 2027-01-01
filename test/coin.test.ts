@@ -204,6 +204,8 @@ describe("Vietcombank exchange-rate feeds", () => {
     );
     expect(await fetchVietcombankRate()).toEqual({ buy: 25790, transfer: 25820, sell: 26200, date: "31/12/2026", time: "23:00" });
 
+    // Drop the five-minute cache before checking that both hosts failing is an error.
+    resetCoinCaches();
     network.resetHandlers();
     network.use(
       http.get(VIETCOMBANK_EXRATE_URL, () => new HttpResponse(null, { status: 500 })),
