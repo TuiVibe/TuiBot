@@ -100,17 +100,16 @@ interface BinanceOverride {
   onRequest?: (symbol: string) => Response | undefined;
 }
 
-function binanceResponse(prices: Readonly<Record<string, number>>, overrides: BinanceOverride = {}) {
-  return ({ request }: { request: Request }) => {
-    const symbol = new URL(request.url).searchParams.get("symbol") || "";
-    const custom = overrides.onRequest?.(symbol);
-    if (custom) return custom;
-    const price = prices[symbol];
-    if (price === undefined) {
-      return HttpResponse.json({ code: -1121, msg: "Invalid symbol." }, { status: 400 });
-    }
-    return HttpResponse.json({ symbol, price: price.toFixed(8) });
-  };
+/** Resolver body for a Binance-compatible `ticker/price` request (call it inside an inline handler). */
+function binanceResponse(prices: Readonly<Record<string, number>>, url: URL, overrides: BinanceOverride = {}): Response {
+  const symbol = url.searchParams.get("symbol") || "";
+  const custom = overrides.onRequest?.(symbol);
+  if (custom) return custom;
+  const price = prices[symbol];
+  if (price === undefined) {
+    return HttpResponse.json({ code: -1121, msg: "Invalid symbol." }, { status: 400 });
+  }
+  return HttpResponse.json({ symbol, price: price.toFixed(8) });
 }
 
 function coinbaseHandlers(overrides: Record<string, Response> = {}) {
@@ -301,9 +300,9 @@ describe("/coin board formatting", () => {
 describe("fetchCoinSnapshot / fetchCoinMessage", () => {
   it("fetches all eight coins (TRX and LTC fall back to USDT on Binance.com) and the Vietcombank rate for vi", async () => {
     network.use(
-      http.get(BINANCE_URL, binanceResponse(PRICES)),
-      http.get(BINANCE_MIRROR_URL, binanceResponse(PRICES)),
-      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
+      http.get(BINANCE_URL, ({ request }) => binanceResponse(PRICES, new URL(request.url))),
+      http.get(BINANCE_MIRROR_URL, ({ request }) => binanceResponse(PRICES, new URL(request.url))),
+      http.get(BINANCE_US_URL, ({ request }) => binanceResponse(PRICES_US, new URL(request.url))),
       http.get(VIETCOMBANK_EXRATE_URL, () => HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } })),
     );
     const result = await fetchCoinSnapshot("vi");
@@ -337,7 +336,7 @@ describe("fetchCoinSnapshot / fetchCoinMessage", () => {
     network.use(
       http.get(BINANCE_URL, () => HttpResponse.json({ code: 0, msg: "Service unavailable from a restricted location" }, { status: 451 })),
       http.get(BINANCE_MIRROR_URL, () => HttpResponse.html("<html>Access denied</html>", { status: 403 })),
-      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
+      http.get(BINANCE_US_URL, ({ request }) => binanceResponse(PRICES_US, new URL(request.url))),
     );
     const result = await fetchCoinSnapshot("en");
     expect(result.prices.map((price) => `${price.code}:${price.symbol}:${price.unit}`)).toEqual([
@@ -382,9 +381,9 @@ describe("fetchCoinSnapshot / fetchCoinMessage", () => {
   it("does not call the Vietcombank feed for the English board", async () => {
     let vcbCalls = 0;
     network.use(
-      http.get(BINANCE_URL, binanceResponse(PRICES)),
-      http.get(BINANCE_MIRROR_URL, binanceResponse(PRICES)),
-      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
+      http.get(BINANCE_URL, ({ request }) => binanceResponse(PRICES, new URL(request.url))),
+      http.get(BINANCE_MIRROR_URL, ({ request }) => binanceResponse(PRICES, new URL(request.url))),
+      http.get(BINANCE_US_URL, ({ request }) => binanceResponse(PRICES_US, new URL(request.url))),
       http.get(VIETCOMBANK_EXRATE_URL, () => { vcbCalls++; return HttpResponse.text(VCB_XML, { headers: { "content-type": "text/xml; charset=utf-8" } }); }),
       http.get(VIETCOMBANK_WEB_API_URL, () => { vcbCalls++; return HttpResponse.json(VCB_JSON); }),
     );
@@ -396,9 +395,9 @@ describe("fetchCoinSnapshot / fetchCoinMessage", () => {
 
   it("still shows the board when only the Vietcombank feeds fail", async () => {
     network.use(
-      http.get(BINANCE_URL, binanceResponse(PRICES)),
-      http.get(BINANCE_MIRROR_URL, binanceResponse(PRICES)),
-      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
+      http.get(BINANCE_URL, ({ request }) => binanceResponse(PRICES, new URL(request.url))),
+      http.get(BINANCE_MIRROR_URL, ({ request }) => binanceResponse(PRICES, new URL(request.url))),
+      http.get(BINANCE_US_URL, ({ request }) => binanceResponse(PRICES_US, new URL(request.url))),
       http.get(VIETCOMBANK_EXRATE_URL, () => new HttpResponse(null, { status: 503 })),
       http.get(VIETCOMBANK_WEB_API_URL, () => new HttpResponse(null, { status: 503 })),
     );
@@ -409,9 +408,9 @@ describe("fetchCoinSnapshot / fetchCoinMessage", () => {
 
   it("uses the Vietcombank JSON endpoint on the Vietnamese board when the portal XML times out", async () => {
     network.use(
-      http.get(BINANCE_URL, binanceResponse(PRICES)),
-      http.get(BINANCE_MIRROR_URL, binanceResponse(PRICES)),
-      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
+      http.get(BINANCE_URL, ({ request }) => binanceResponse(PRICES, new URL(request.url))),
+      http.get(BINANCE_MIRROR_URL, ({ request }) => binanceResponse(PRICES, new URL(request.url))),
+      http.get(BINANCE_US_URL, ({ request }) => binanceResponse(PRICES_US, new URL(request.url))),
       http.get(VIETCOMBANK_EXRATE_URL, () => HttpResponse.error()),
       http.get(VIETCOMBANK_WEB_API_URL, () => HttpResponse.json(VCB_JSON)),
     );
@@ -426,9 +425,9 @@ describe("fetchCoinSnapshot / fetchCoinMessage", () => {
   it("omits coins that could not be fetched and throws when none resolved", async () => {
     const failEth = (symbol: string) => (symbol === "ETHUSD" ? new HttpResponse(null, { status: 404 }) : undefined);
     network.use(
-      http.get(BINANCE_URL, binanceResponse(PRICES, { onRequest: failEth })),
-      http.get(BINANCE_MIRROR_URL, binanceResponse(PRICES, { onRequest: failEth })),
-      http.get(BINANCE_US_URL, binanceResponse(PRICES_US)),
+      http.get(BINANCE_URL, ({ request }) => binanceResponse(PRICES, new URL(request.url), { onRequest: failEth })),
+      http.get(BINANCE_MIRROR_URL, ({ request }) => binanceResponse(PRICES, new URL(request.url), { onRequest: failEth })),
+      http.get(BINANCE_US_URL, ({ request }) => binanceResponse(PRICES_US, new URL(request.url))),
       coinbaseHandlers({ "ETH-USD": new HttpResponse(null, { status: 503 }) }),
       bitstampHandlers({ ethusd: new HttpResponse(null, { status: 503 }) }),
     );
